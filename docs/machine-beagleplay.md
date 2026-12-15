@@ -1,7 +1,7 @@
 # BeaglePlay BSP
 
-This page documents the BeaglePlay board support in yoe: which units make up the
-BSP, how they cooperate at build time, and how the resulting artifacts are
+This page documents the BeaglePlay board support in `[yoe]`: which units make up
+the BSP, how they cooperate at build time, and how the resulting artifacts are
 arranged on the SD card or eMMC.
 
 The hardware is BeagleBoard.org's BeaglePlay, built on TI's AM625 SoC (quad
@@ -20,7 +20,7 @@ BY-SA 4.0._
 ## Running it on hardware
 
 After `yoe build --machine beagleplay base-image` (or whatever image you've
-picked), yoe produces a single disk image under
+picked), `[yoe]` produces a single disk image under
 `build/<image>.beagleplay/disk.img` (the exact path depends on the image's
 `disk` task). The next steps are: write it to a microSD card, connect serial
 
@@ -84,11 +84,11 @@ brick, and leaves the eMMC's contents alone. For production you'd flash a known
 image into eMMC (either by booting an SD-based installer or over USB-DFU) and
 ship without an SD card.
 
-The yoe image is identical for both paths — the boot chain on eMMC and on SD
-comes from the same `tiboot3.bin` / `tispl.bin` / `u-boot.img` artifacts. yoe's
-`uEnv.txt` hardcodes `root=/dev/mmcblk1p2` (eMMC); if you boot off SD without
-re-flashing eMMC, the kernel will still try to mount the eMMC's rootfs. Either
-flash both, or edit `bootargs` to `root=/dev/mmcblk0p2` for SD-only.
+The `[yoe]` image is identical for both paths — the boot chain on eMMC and on SD
+comes from the same `tiboot3.bin` / `tispl.bin` / `u-boot.img` artifacts.
+`[yoe]`'s `uEnv.txt` hardcodes `root=/dev/mmcblk1p2` (eMMC); if you boot off SD
+without re-flashing eMMC, the kernel will still try to mount the eMMC's rootfs.
+Either flash both, or edit `bootargs` to `root=/dev/mmcblk0p2` for SD-only.
 
 ### Power
 
@@ -503,8 +503,9 @@ partitions = [
 
 Image assembly scans the assembled rootfs (built from all `packages`) and
 matches each `contents` glob against `/boot/`. Every file listed lands in the
-FAT partition at the root level (yoe's vfat assembly flattens paths currently —
-that's why `uEnv.txt` is at the partition root, not under `extlinux/`).
+FAT partition at the root level (`[yoe]`'s vfat assembly flattens paths
+currently — that's why `uEnv.txt` is at the partition root, not under
+`extlinux/`).
 
 The MMC layout the AM625 ROM expects:
 
@@ -542,8 +543,8 @@ A few things are non-obvious and worth knowing if you go to change a unit:
 - **`ARCH=arm`, not `ARCH=arm64`, for U-Boot and OP-TEE.** Both upstreams keep
   all ARM code (32- and 64-bit) under `arch/arm/` in their source tree. The
   64-bit secure world / kernel selection happens via `CONFIG_*` or
-  `CFG_ARM64_core=y`, not via the directory layout. yoe exports `ARCH=arm64` as
-  the target arch in the build env, so each unit's make line overrides it
+  `CFG_ARM64_core=y`, not via the directory layout. `[yoe]` exports `ARCH=arm64`
+  as the target arch in the build env, so each unit's make line overrides it
   explicitly.
 - **No `CROSS_COMPILE` prefix in the A53 builds.** Inside the `target`
   container, plain `gcc`/`ld`/`ar` already target aarch64 (whether that's the
@@ -555,7 +556,7 @@ A few things are non-obvious and worth knowing if you go to change a unit:
   `tfa-k3` unit passes `CC=gcc LD=gcc AS=gcc AR=gcc-ar OC=objcopy OD=objdump` on
   the make line so detection finds the container's native tools. It also passes
   `CFLAGS= CPPFLAGS=` empty, because TF-A's `cflags.mk` merges the env values
-  into its compile line and yoe's `-I/build/sysroot/usr/include` would trip
+  into its compile line and `[yoe]`'s `-I/build/sysroot/usr/include` would trip
   `-Werror=missing-include-dirs`.
 - **OP-TEE TAs restricted to 64-bit.** `CFG_USER_TA_TARGETS=ta_arm64` skips
   building 32-bit Trusted Applications. With `CFG_ARM64_core=y` the default
@@ -563,10 +564,10 @@ A few things are non-obvious and worth knowing if you go to change a unit:
   toolchain that we don't carry. AM62x runs a 64-bit secure world so 32-bit TAs
   aren't needed.
 - **U-Boot's host tools want a sysroot.** `mkeficapsule` (and other
-  signing/binman helpers) link against gnutls/openssl. yoe's env doesn't reach
-  U-Boot's `HOSTCC`/`HOSTLD` path, so both U-Boot units pass
+  signing/binman helpers) link against gnutls/openssl. `[yoe]`'s env doesn't
+  reach U-Boot's `HOSTCC`/`HOSTLD` path, so both U-Boot units pass
   `HOSTCFLAGS="$CPPFLAGS"` and `HOSTLDFLAGS="$LDFLAGS"` on the make command line
-  — yoe's own flags, which already point at the sysroot include and lib dirs
+  — `[yoe]`'s own flags, which already point at the sysroot include and lib dirs
   (including the apt distros' multiarch `/usr/lib/<triplet>/` paths). They also
   export `SWIG_LIB` to redirect swig at the merged sysroot for pylibfdt
   generation.

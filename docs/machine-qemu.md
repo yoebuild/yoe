@@ -1,6 +1,6 @@
 # QEMU Machines
 
-yoe ships two QEMU machines that serve as the default development and CI
+`[yoe]` ships two QEMU machines that serve as the default development and CI
 targets: `qemu-arm64` and `qemu-x86_64`. Neither corresponds to physical
 hardware — both target QEMU's emulated `virt`/`q35` machines and exist to let
 you iterate on userspace and the kernel without booting real silicon each time.
@@ -75,9 +75,9 @@ installs a versioned `/boot/vmlinuz-<ver>` alongside an `initrd.img-<ver>` that
 QEMU also receives via `-initrd`. QEMU loads these straight into emulated DRAM
 on the `virt` machine and starts the A53 cores at the kernel entry point.
 
-This is the one place in yoe where direct-kernel boot is the correct path, not a
-shortcut. The `virt` machine has no analog in physical silicon — there is no
-ROM, no SPL, no need for U-Boot. (For physical aarch64 boards, see
+This is the one place in `[yoe]` where direct-kernel boot is the correct path,
+not a shortcut. The `virt` machine has no analog in physical silicon — there is
+no ROM, no SPL, no need for U-Boot. (For physical aarch64 boards, see
 [BeaglePlay](machine-beagleplay.md) for the full ROM → SPL → TF-A → U-Boot →
 kernel chain.)
 
@@ -233,7 +233,7 @@ The launcher in `internal/device/qemu.go`:
    container with the project bind-mounted at `/project` if the host doesn't
    have it installed.
 
-The image yoe passes is whatever the assembly step produced, attached
+The image `[yoe]` passes is whatever the assembly step produced, attached
 read-write. Restart-and-iterate workflows: rebuild, then re-run `yoe qemu` — the
 image is regenerated, the guest starts clean.
 

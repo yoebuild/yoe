@@ -131,9 +131,16 @@ against the feed automatically.
 
 ## Maintainer playbook: `yoe update-feeds`
 
-When Alpine cuts a new release or ships a security patch, the module-alpine
-maintainer refreshes the checked-in APKINDEX files with one command. Run it
-inside the module repo:
+Alpine's stable branches keep only the newest revision of each package, so a
+checked-in APKINDEX that falls behind names packages the mirror no longer
+serves, and builds that need them fail with HTTP 404. module-alpine's
+`Update Feeds` GitHub workflow runs `yoe update-feeds` on each release branch
+daily and pushes any change, so the feeds stay current without manual work. The
+workflow fails visibly on a signature error, which is the case that still needs
+a maintainer (see key rotation below).
+
+To refresh by hand, for example right after Alpine ships a security patch, run
+one command inside the module repo:
 
 ```bash
 cd path/to/module-alpine

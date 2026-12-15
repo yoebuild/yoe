@@ -115,7 +115,16 @@ bytes faithfully without TLS.
 
 ## Maintainer playbook
 
-The flow mirrors `module-alpine`'s. Inside a checked-out `module-debian`:
+Debian removes superseded package versions from the mirror at each point
+release, so a checked-in `Packages` snapshot that falls behind names packages
+the mirror no longer serves, and builds that need them fail with HTTP 404.
+module-debian's `Update Feeds` GitHub workflow runs `yoe update-feeds` on each
+release branch daily and pushes any change, so the snapshots stay current
+without manual work. The workflow fails visibly on a signature error, which is
+the case that still needs a maintainer (step 3 below).
+
+To refresh by hand, the flow mirrors `module-alpine`'s. Inside a checked-out
+`module-debian`:
 
 1. **Refresh in-tree `Packages` snapshots.** Run `yoe update-feeds` inside the
    module directory. The command peeks `MODULE.star` for every `apt_feed(...)`
