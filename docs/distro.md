@@ -1,18 +1,18 @@
 # Yoe and distributions
 
-Every yoe image targets exactly one **distro** — alpine, debian, ubuntu, or (in
-the future) something else. The choice determines the package format, the libc
-family, the toolchain container, the on-target package manager, and which
+Every `[yoe]` image targets exactly one **distro** — alpine, debian, ubuntu, or
+(in the future) something else. The choice determines the package format, the
+libc family, the toolchain container, the on-target package manager, and which
 prebuilt packages are reachable from the image's closure. This page is the
-orientation guide: what "distro" means inside yoe, when to pick which one, and
-how distros plug into the rest of the system. For per-distro detail, see
+orientation guide: what "distro" means inside `[yoe]`, when to pick which one,
+and how distros plug into the rest of the system. For per-distro detail, see
 [module-alpine](module-alpine.md), [module-debian](module-debian.md), and
 [module-ubuntu](module-ubuntu.md).
 
-## What a distro means in yoe
+## What a distro means in `[yoe]`
 
-A distro in yoe is a **runtime compatibility class**, not a brand preference.
-Choosing `distro = "alpine"` on an image means:
+A distro in `[yoe]` is a **runtime compatibility class**, not a brand
+preference. Choosing `distro = "alpine"` on an image means:
 
 - **Package format:** `.apk`. The image-time installer is `apk-tools`.
 - **Libc family:** `musl`. The toolchain container is `toolchain-musl`; every
@@ -38,7 +38,7 @@ image(
 )
 ```
 
-When unset, yoe resolves the effective distro through a three-level cascade:
+When unset, `[yoe]` resolves the effective distro through a three-level cascade:
 
 1. **The image's own `distro` field** — highest priority.
 2. **`local.star`'s `default_distro_override`** — a per-developer override (not
@@ -264,7 +264,7 @@ The picks are bounded today:
 
 | Distro | Status       | Release cadence                                                                                                         | Image assembly¹                                                                                                                                            | When it's the right choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ------------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Alpine | Production   | New stable branch ~every 6 months; ~2-year security support per branch. `edge` rolls continuously.                      | **~10 s** — a single `apk` extract, near-deterministic run to run.                                                                                         | Default for new projects. Small footprint, well-curated package set, all of yoe's tooling exercised against it. Picks up `module-alpine`'s ~12k main + community packages via passthrough; source-built userland from `module-core` links musl cleanly.                                                                                                                                                                                                                                                                                                                      |
+| Alpine | Production   | New stable branch ~every 6 months; ~2-year security support per branch. `edge` rolls continuously.                      | **~10 s** — a single `apk` extract, near-deterministic run to run.                                                                                         | Default for new projects. Small footprint, well-curated package set, all of `[yoe]`'s tooling exercised against it. Picks up `module-alpine`'s ~12k main + community packages via passthrough; source-built userland from `module-core` links musl cleanly.                                                                                                                                                                                                                                                                                                                  |
 | Debian | Experimental | New stable ~every 2 years; ~5-year support including LTS. `testing` and `unstable`/`sid` roll between releases.         | **~100 s** — `mmdebstrap` plus per-package `dpkg` maintainer scripts (and QEMU for a foreign arch); roughly 10× alpine, and noisier run to run (90–120 s). | Reach for it when an image needs glibc (CUDA, vendor drivers, enterprise software that hasn't been musl-ported), the broad apt ecosystem (debian main is ~50k packages), or compatibility with existing debian-based fleet management. End-to-end boot + SSH is exercised nightly in CI (QEMU, both arches), but production hardening is still light — treat it as experimental, not unproven. See [module-debian.md](module-debian.md) for current limitations and workarounds.                                                                                             |
 | Ubuntu | Experimental | LTS every 2 years (April of even years), interim releases every 6 months; 5-year LTS support, 10 with Ubuntu Pro / ESM. | **~100 s** — same `mmdebstrap` + `dpkg` path as Debian (Ubuntu rides the shared apt/dpkg backend).                                                         | Reach for it over Debian when you need Ubuntu's commercial hardware enablement (e.g. NVIDIA Jetson L4T is Ubuntu-based), certified-hardware driver stacks, or compatibility with an existing Ubuntu fleet. `module-ubuntu` wraps Ubuntu's archive via `apt_feed(distro = "ubuntu", ...)` and ships its own keyring + glibc toolchain. End-to-end boot + SSH is CI-verified alongside Debian, with the same experimental caveat. See [module-ubuntu.md](module-ubuntu.md) for Ubuntu specifics and [module-debian.md](module-debian.md) for the shared backend's limitations. |
 
@@ -282,7 +282,7 @@ tooling on either side (kernel, init, libc, shell, package manager, `sshd`,
 DHCP, one login user) — is about **85 MB on Alpine and ~405 MB on Debian** on a
 `qemu-x86_64` target (Debian trixie), roughly 4.8×. Most of the gap is the stock
 `linux-image-amd64` kernel, which ships a driver for every machine it might ever
-run on; Alpine here boots a kernel yoe built from source and tailored to the
+run on; Alpine here boots a kernel `[yoe]` built from source and tailored to the
 target, so its module tree is a few megabytes rather than ~107 MB. A production
 Debian image can swap in a tailored kernel too — out of the box, the distro
 kernel brings everything. The remainder is the platform itself: glibc and its
@@ -305,7 +305,8 @@ kernels, security review, a settled OTA story), not basic bring-up.
 ## Mixing distros in one project
 
 A project can define alpine images and debian images side-by-side. Each image's
-effective distro is independent — yoe doesn't enforce "one distro per project."
+effective distro is independent — `[yoe]` doesn't enforce "one distro per
+project."
 
 Cross-distro coexistence is handled in three parallel layers that all keep
 distros separated:
@@ -394,9 +395,9 @@ cache keys), and ship together as part of the same project release.
 
 Other multi-distro shapes exist (a product line with a small alpine edge device
 and a larger debian gateway, both shipped from one repo) but the
-alpine-app-in-debian-host pattern is the one yoe's distro mixing was designed to
-make ergonomic. For the practical current-state behavior of multi-distro
-projects on versions where catalog separation is still landing, see
+alpine-app-in-debian-host pattern is the one `[yoe]`'s distro mixing was
+designed to make ergonomic. For the practical current-state behavior of
+multi-distro projects on versions where catalog separation is still landing, see
 [module-debian.md known limitations](module-debian.md#known-limitations).
 
 ## How distros plug in (high-level)
@@ -415,8 +416,8 @@ Each distro is delivered as a module that the project pulls in:
   ships the Ubuntu archive keyring. It rides Debian's shared apt/dpkg/glibc
   backend. Source: [module-ubuntu.md](module-ubuntu.md).
 
-These modules use the same yoe primitives — `module_info()`, `alpine_feed()` /
-`apt_feed()`, `container()`, and a small `units/*-enable.star` companion layer
+These modules use the same `[yoe]` primitives — `module_info()`, `alpine_feed()`
+/ `apt_feed()`, `container()`, and a small `units/*-enable.star` companion layer
 for services the maintainer wants exposed at boot. The internal Go support —
 `internal/apkindex`, `internal/feeds/alpine`, `internal/dpkg`,
 `internal/feeds/debian` — is parallel by design: each distro has its own

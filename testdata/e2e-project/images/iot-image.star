@@ -1,6 +1,6 @@
 load("@core//classes/image.star", "image")
 
-# IoT gateway image — boot test for the monitoring stack.
+# IoT image — boot test for the monitoring stack.
 #
 # This lives in the project rather than in module-core because it exists to
 # exercise the monitoring units -- simpleiot-bin, victoria-metrics, grafana,
@@ -9,7 +9,7 @@ load("@core//classes/image.star", "image")
 # the room grafana needs: the machine's default 2 GB rootfs does not hold a
 # 930 MB Grafana alongside a dev userland.
 image(
-    name = "iot-gateway-image",
+    name = "iot-image",
     artifacts = [
         "linux", "bash", "ca-certificates", "curl", "less", "iproute2",
     ],
