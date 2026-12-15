@@ -1,4 +1,5 @@
 load("@core//classes/image.star", "image")
+load("@core//images/apt-base.star", "APT_SSH", "APT_TIME")
 
 # IoT image — boot test for the monitoring stack.
 #
@@ -11,26 +12,17 @@ load("@core//classes/image.star", "image")
 image(
     name = "iot-image",
     artifacts = [
-        "linux", "bash", "ca-certificates", "curl", "less", "iproute2",
+        "linux", "base-files", "bash", "ca-certificates", "curl", "less", "iproute2",
+        "simpleiot-bin", "victoria-metrics", "grafana",
+        "simpleiot-config", "grafana-config",
     ],
     distro_artifacts = {
         "alpine": [
-            "base-files", "busybox", "busybox-binsh", "musl", "kmod",
+            "busybox", "busybox-binsh", "musl", "kmod",
             "util-linux", "e2fsprogs", "eudev", "openrc",
             "network-config", "dhcpcd", "openssh", "procps-ng",
-            "simpleiot-bin", "victoria-metrics", "grafana",
-            "simpleiot-config", "grafana-config",
         ],
-        "debian": [
-            "systemd-sysv", "systemd-resolved", "init", "libc6", "libc-bin",
-            "base-files", "base-passwd", "dash", "diffutils", "coreutils",
-            "dpkg", "apt", "openssh-server", "network-manager", "procps",
-            # systemd only Recommends timesyncd and yoe builds with Recommends
-            # off, so name it or the image has no NTP client.
-            "systemd-timesyncd",
-            "simpleiot-bin", "victoria-metrics", "grafana",
-            "simpleiot-config", "grafana-config",
-        ],
+        "debian": APT_SSH + APT_TIME + ["procps"],
     },
     # Keep the machine's layout (the Pi and BeaglePlay boot from a FAT
     # partition ahead of the rootfs) and only grow the root partition.
