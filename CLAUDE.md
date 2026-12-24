@@ -314,9 +314,16 @@ page keeps only theme framing and a record of what has landed.
   right place to change something is an external module (e.g. `module-alpine`,
   `module-jetson`), edit the file in place under
   `testdata/<project>/cache/modules/<module>/...` rather than creating a local
-  override in `module-core`. Surface the full file path, then remind the user to
-  commit AND push upstream — the next `yoe build` does
-  `git fetch && git checkout FETCH_HEAD` and silently discards any uncommitted
-  or un-pushed local edits in the cache. Pause and wait for confirmation that
-  the push landed before re-running any command that triggers a module sync.
-  Never do the upstream commit/push yourself — the user manages those repos.
+  override in `module-core`. A pin-mode clone is reset on every sync — the next
+  `yoe build` does `git fetch && git checkout FETCH_HEAD` and silently discards
+  any uncommitted or un-pushed local edits in the cache. To test edits before
+  pushing, put the clone in dev mode first (tag `HEAD` as `yoe/pin`, write
+  `{"state":"dev"}` to `.yoe-state.json`, add that file to `.git/info/exclude`);
+  sync then leaves a dev clone with local work untouched. Once the change
+  builds, commit it in the module and push it upstream yourself (a new branch
+  with `git push -u origin <branch>`; never force push), then report what was
+  pushed. The yoebuild module repos (`module-alpine`, `module-debian`,
+  `module-ubuntu`, `module-jetson`, `module-qcom`) are pre-authorized for this.
+  These repos' default branch is the release branch the scheduled feed refresh
+  runs from, so a new release branch also needs adding to the
+  `update-feeds.yaml` matrix on the default branch.
