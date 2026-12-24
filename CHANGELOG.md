@@ -10,6 +10,8 @@ and this project adheres to
 
 - **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`
   to `3.25`; existing projects move by changing their module `ref` from `3.21`.
+- **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
+  legacy iptables tables they had on 6.6.
 
 ## [0.15.0] - 2026-10-14
 

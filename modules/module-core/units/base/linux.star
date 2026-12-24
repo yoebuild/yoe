@@ -1,9 +1,8 @@
 unit(
     name = "linux",
-    version = "6.6.87",
-    release = 2,
+    version = "7.3.11",
     source = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
-    tag = "v6.6.87",
+    tag = "v7.3.11",
     license = "GPL-2.0",
     description = "Linux kernel",
     deps = ["toolchain"],
