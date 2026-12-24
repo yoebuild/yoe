@@ -501,8 +501,8 @@ apt_feed(
     distro    = "ubuntu",                # stamped on every materialized unit
     url       = "http://archive.ubuntu.com/ubuntu",
     arch_urls = {"arm64": "http://ports.ubuntu.com/ubuntu-ports"},
-    suite     = "resolute",              # dists/<suite> path segment
-    codename  = "resolute",              # release the packages target
+    suite     = "stonking",              # dists/<suite> path segment
+    codename  = "stonking",              # release the packages target
     component = "main",
     arches    = ["amd64", "arm64"],
     index     = "feeds/main",            # dir holding <arch>/Packages

@@ -48,7 +48,7 @@ func RunInit(projectDir string, machine string) error {
         module("https://github.com/yoebuild/module-debian.git",
               ref = "13"),
         module("https://github.com/yoebuild/module-ubuntu.git",
-              ref = "26.04"),
+              ref = "26.10"),
         module("https://github.com/yoebuild/module-jetson.git",
               ref = "main"),
         module("https://github.com/yoebuild/module-qcom.git",

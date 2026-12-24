@@ -10,6 +10,9 @@ and this project adheres to
 
 - **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`
   to `3.25`; existing projects move by changing their module `ref` from `3.21`.
+- **Ubuntu images now build on Ubuntu 26.10 (Stonking Stingray).** New projects
+  pin `module-ubuntu` to `26.10`; existing projects move by changing their
+  module `ref` from `26.04`.
 - **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
   legacy iptables tables they had on 6.6.
 - **gperf updated to 3.3**, which builds with GCC 15.

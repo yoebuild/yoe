@@ -52,7 +52,7 @@ module("https://github.com/yoebuild/module-debian.git", ref = "13"),
 | `12`   | Debian 12      | `bookworm` |
 
 Version-named branches keep the Debian pin in the same shape as `module-alpine`
-(`ref = "3.25"`) and `module-ubuntu` (`ref = "26.04"`), so a project's module
+(`ref = "3.25"`) and `module-ubuntu` (`ref = "26.10"`), so a project's module
 list reads as a set of release pins rather than a mix of versions and branch
 names. Inside the module, the codename stays wherever Debian's archive expects
 it: the `codename` kwarg on each feed, the `dists/<codename>/` paths the feeds
