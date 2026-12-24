@@ -267,7 +267,7 @@ Or for the existing Alpine path:
 ```python
 project(
     name = "industrial-gateway",
-    base = alpine_rootfs(version = "v3.21"),
+    base = alpine_rootfs(version = "v3.25"),
     machines = [...],
     modules = [
         module("https://github.com/yoebuild/module-alpine.git", ref = "main"),

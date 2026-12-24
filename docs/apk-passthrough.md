@@ -56,7 +56,7 @@ arch.
 alpine_feed(
     name    = "main",
     url     = "https://dl-cdn.alpinelinux.org/alpine",
-    branch  = "v3.21",
+    branch  = "v3.25",
     section = "main",
     index   = "feeds/main",                            # in-tree APKINDEX dir
     keys    = ["keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"],

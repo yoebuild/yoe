@@ -68,7 +68,7 @@ named package; nothing else on the device changes.
 ## Branch matches the build
 
 The enabler points at the **same release the image was built against** — Alpine
-`v3.21`, Debian `trixie`, Ubuntu `resolute` — never "latest". A device pointed
+`v3.25`, Debian `trixie`, Ubuntu `resolute` — never "latest". A device pointed
 at a newer release than its musl/glibc was built for could pull a package
 needing libc symbols the running system lacks. The values are baked into the
 script to match the module's feed, so there is no release knob to get wrong.

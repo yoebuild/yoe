@@ -46,10 +46,10 @@ targets in the future — see [libc-and-init.md](libc-and-init.md).
 ## Alpine release coupling
 
 The Alpine release pinned in `MODULE.star` and `classes/alpine_pkg.star`
-(`_ALPINE_RELEASE = "v3.21"` at the time of writing) **must** match the
+(`_ALPINE_RELEASE = "v3.25"` at the time of writing) **must** match the
 `FROM alpine:<release>` line in
 `@module-core//containers/toolchain-musl/Dockerfile`. All currently point at
-`v3.21`.
+`v3.25`.
 
 The coupling is not aesthetic. Three things tie them together:
 
@@ -105,7 +105,7 @@ _ALPINE_KEYS = [
 alpine_feed(
     name    = "main",                                # synthetic module is alpine.main
     url     = "https://dl-cdn.alpinelinux.org/alpine",
-    branch  = "v3.21",                               # Alpine release tag
+    branch  = "v3.25",                               # Alpine release tag
     section = "main",                                # repo section
     index   = "feeds/main",                          # dir holding <arch>/APKINDEX
     keys    = _ALPINE_KEYS,
@@ -114,7 +114,7 @@ alpine_feed(
 alpine_feed(
     name    = "community",
     url     = "https://dl-cdn.alpinelinux.org/alpine",
-    branch  = "v3.21",
+    branch  = "v3.25",
     section = "community",
     index   = "feeds/community",
     keys    = _ALPINE_KEYS,
@@ -166,7 +166,7 @@ intended workflow is:
 yoe update-feeds                # refresh every feed
 git diff feeds/                 # spot-check version bumps, new packages, removals
 git add feeds/
-git commit -m "module-alpine: refresh feeds to Alpine v3.21.2"
+git commit -m "module-alpine: refresh feeds to Alpine v3.25.1"
 git push                        # ships to consumers on next `yoe build`
 ```
 

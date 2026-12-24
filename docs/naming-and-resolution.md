@@ -487,7 +487,7 @@ module_info(name = "alpine")
 alpine_feed(
     name    = "main",                    # synthetic module is alpine.main
     url     = "https://dl-cdn.alpinelinux.org/alpine",
-    branch  = "v3.21",
+    branch  = "v3.25",
     section = "main",
     index   = "feeds/main",              # dir holding <arch>/APKINDEX
     keys    = ["keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"],

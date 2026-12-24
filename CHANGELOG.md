@@ -8,6 +8,9 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`
+  to `3.25`; existing projects move by changing their module `ref` from `3.21`.
+
 ## [0.15.0] - 2026-10-14
 
 - **`simpleiot-bin` updated to Simple IoT 0.28.5.** The web portal now listens

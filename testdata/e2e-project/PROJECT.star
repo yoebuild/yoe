@@ -16,7 +16,7 @@ project(
     # so module-core wins over module-bsp and the Alpine/Jetson prebuilts.
     modules = [
         module("https://github.com/yoebuild/module-alpine.git",
-              ref = "3.21"),
+              ref = "3.25"),
         module("https://github.com/yoebuild/module-debian.git",
               ref = "13"),
         module("https://github.com/yoebuild/module-ubuntu.git",
