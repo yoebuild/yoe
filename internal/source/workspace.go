@@ -408,7 +408,17 @@ func extractTarball(tarPath, destDir string) error {
 				out.Close()
 				return err
 			}
-			out.Close()
+			if err := out.Close(); err != nil {
+				return err
+			}
+			// Keep the archive's mtimes, as tar itself does. Release
+			// tarballs ship generated files (configure, aclocal.m4,
+			// Makefile.in) that must stay newer than their inputs, or
+			// make tries to regenerate them with autotools versions the
+			// build container does not have.
+			if err := os.Chtimes(target, hdr.ModTime, hdr.ModTime); err != nil {
+				return err
+			}
 		case tar.TypeSymlink:
 			os.MkdirAll(filepath.Dir(target), 0755)
 			os.Symlink(hdr.Linkname, target)

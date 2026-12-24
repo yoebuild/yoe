@@ -13,6 +13,8 @@ and this project adheres to
 - **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
   legacy iptables tables they had on 6.6.
 - **gperf updated to 3.3**, which builds with GCC 15.
+- **Release tarballs keep their file timestamps when unpacked**, so packages
+  that ship a pre-generated `configure` no longer try to rerun autotools.
 
 ## [0.15.0] - 2026-10-14
 
