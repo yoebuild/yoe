@@ -15,6 +15,8 @@ and this project adheres to
 - **gperf updated to 3.3**, which builds with GCC 15.
 - **Release tarballs keep their file timestamps when unpacked**, so packages
   that ship a pre-generated `configure` no longer try to rerun autotools.
+- **Image assembly uses only the build container's own tools**, so an image that
+  includes e2fsprogs no longer fails at the `mkfs.ext4` step.
 
 ## [0.15.0] - 2026-10-14
 
