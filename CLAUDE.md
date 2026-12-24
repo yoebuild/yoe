@@ -27,6 +27,22 @@ architecture description live under `docs/` (start with `docs/intro.md` and
   mid-clone often enough to fail CI — where a release tarball with a `sha256` is
   the better source, since the project's `source_mirrors` table gives it a
   fallback host and a git source has none. See the `new-unit` skill.
+- **Prefer the latest stable release over LTS.** When adding or updating a unit,
+  track the newest stable upstream release (e.g. the current kernel stable
+  series, not the oldest LTS line). Moving forward continuously keeps security
+  fixes flowing without backports, keeps each update small, and avoids the large
+  jump that comes from sitting on an LTS line until it expires. This policy only
+  works if updates keep happening: a "latest" release that is left alone goes
+  out of support faster than an LTS one. Limits:
+  - Stable means a final release — never an RC, beta, or snapshot tag.
+  - Where upstream labels non-LTS lines as development or short-lived and not
+    meant for production (e.g. Node.js odd-numbered releases), use the newest
+    line upstream recommends for production.
+  - A board that needs a vendor BSP kernel or bootloader follows the vendor's
+    branch; this policy applies to the mainline units.
+  - If the latest release breaks dependents and the fix is not small, stay on
+    the previous release, say why in the unit, and file an issue to move
+    forward.
 - **Native builds only — no cross-compilation.** Cross-arch is handled by
   foreign-arch containers under QEMU user-mode (binfmt_misc); never propose a
   cross-compile toolchain instead.
