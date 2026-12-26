@@ -15,6 +15,11 @@ and this project adheres to
   module `ref` from `26.04`.
 - **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
   legacy iptables tables they had on 6.6.
+- **Debian and Ubuntu images get fixes released after the distro release.**
+  module-debian and module-ubuntu now include each release's security and
+  updates suites, and the newest version of a package wins, as with apt.
+- **`yoe update-feeds` checks every package index against the signed release
+  file**, and reads the `.xz` indexes that Debian's security suite publishes.
 - **Common packages now come from each distro instead of source builds.** curl,
   OpenSSL, openssh, bash, coreutils, util-linux, kmod, zlib and 26 other units
   are removed from `module-core`; images get the Alpine, Debian or Ubuntu

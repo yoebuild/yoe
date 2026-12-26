@@ -65,10 +65,19 @@ Ubuntu serves its architectures from two hosts: `amd64`/`i386` live on
 live on `http://ports.ubuntu.com/ubuntu-ports`. A single `apt_feed` spans both
 via the optional `arch_urls` map, which overrides the base `url` per
 architecture — used both when `yoe update-feeds` fetches each arch's `Packages`
-and when the build downloads each `.deb`. The InRelease is fetched once from
-`url` for signature verification; both mirrors ship an InRelease signed by the
-same Ubuntu archive key. Debian's single mirror serves every arch and needs no
-such override.
+and when the build downloads each `.deb`. Each mirror signs its own InRelease
+with the Ubuntu archive key, so `yoe update-feeds` verifies the InRelease of the
+mirror it fetches each arch from, and checks that arch's `Packages` against it.
+Debian's single mirror serves every arch and needs no such override.
+
+## Security and updates pockets
+
+Ubuntu freezes a release's suite on release day; every later fix lands in the
+`stonking-security` and `stonking-updates` pockets. module-ubuntu declares both
+for every component as feeds that `extends` the base component, so a lookup in
+`ubuntu.main` picks the highest version across the release and its pockets. See
+[module-debian](module-debian.md#security-and-updates-suites) for how `extends`
+works. The module's `Update Feeds` workflow refreshes all of them daily.
 
 ## Networking
 

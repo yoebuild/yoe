@@ -129,9 +129,11 @@ To refresh by hand, the flow mirrors `module-alpine`'s. Inside a checked-out
    module directory. The command peeks `MODULE.star` for every `apt_feed(...)`
    call, fetches each declared suite's `InRelease` from the pinned mirror,
    verifies it against `keys/debian-archive-keyring.gpg` with Valid-Until
-   enforcement, fetches per-arch `Packages.gz`, decompresses, and atomically
-   writes the result into `feeds/<component>/<arch>/Packages`. Writes only —
-   review with `git diff feeds/` and commit when ready.
+   enforcement, fetches per-arch `Packages.xz` (or `Packages.gz` where a suite
+   publishes no `.xz`), checks it against the checksum the signed `InRelease`
+   lists, decompresses, and atomically writes the result into
+   `feeds/<name>/<arch>/Packages`. Writes only — review with `git diff feeds/`
+   and commit when ready.
 2. **Push upstream.** yoe's external-module workflow (CLAUDE.md) fetches a
    pinned ref on every build, so the new `Packages` snapshot needs to land on
    the canonical remote before the next consumer's `yoe build` will see it.
@@ -206,11 +208,40 @@ thousand entries on the way to its closure — not the full 60k-entry catalog. S
 synthetic modules differ from real modules, lazy-Lookup contract, and the
 working-set sizes the resolver operates at).
 
-Multiple feeds compose: declaring `debian.main` plus security and updates
-overlays, or a vendor BSP repo (each with its own `apt_feed(...)` call, same
-codename, differing freely in suite, component, and mirror) gives apt-equivalent
-priority resolution on the project side. The closure walker consults each in
-declaration order; first match wins.
+Separate feeds compose: a vendor BSP repo gets its own `apt_feed(...)` call,
+with the same codename and its own suite, component, and mirror. The closure
+walker consults feeds in declaration order; first match wins.
+
+### Security and updates suites
+
+Debian publishes fixes between point releases in two more suites of the same
+release: `trixie-security` (on `security.debian.org`) and `trixie-updates`. A
+feed declared with `extends` adds one of these to a base feed:
+
+```python
+apt_feed(
+    name = "main-security",
+    distro = "debian",
+    url = "https://security.debian.org/debian-security",
+    suite = "trixie-security",
+    codename = "trixie",
+    component = "main",
+    arches = ["amd64", "arm64"],
+    index = "feeds/main-security",
+    keyring = "keys/debian-archive-keyring.gpg",
+    extends = "main",
+)
+```
+
+A pocket registers no module of its own. Looking up a package in `debian.main`
+checks `main` and every feed that extends it, and picks the highest version, as
+apt does; the `.deb` is fetched from the suite that carries that version. A
+package that exists only in a pocket, such as a kernel with a new ABI, resolves
+through `debian.main` too. A pocket must follow its base feed in `MODULE.star`
+and share its distro, codename, and component.
+
+module-debian declares the security and updates suites for every component, so
+images get Debian's fixes as soon as the daily feed refresh picks them up.
 
 ## Verifying a Debian image
 

@@ -2,6 +2,8 @@ package dpkg
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"crypto/sha512"
 	"fmt"
 	"strings"
 	"time"
@@ -150,4 +152,56 @@ type ValidUntilExpiredError struct {
 func (e *ValidUntilExpiredError) Error() string {
 	return fmt.Sprintf("dpkg verify: InRelease Valid-Until %s expired (now %s)",
 		e.ValidUntil.Format(time.RFC1123), e.Now.Format(time.RFC1123))
+}
+
+// ReleaseHashes returns the strongest checksum a verified Release body
+// lists for each file, keyed by path relative to dists/<suite>/. SHA512
+// is preferred over SHA256; Ubuntu 26.10 lists only SHA512 and Debian
+// 13 only SHA256. MD5Sum and SHA1 entries are ignored.
+func ReleaseHashes(body []byte) map[string]FileHash {
+	rank := map[string]int{"SHA256": 1, "SHA512": 2}
+	out := map[string]FileHash{}
+	algo := ""
+	for _, line := range strings.Split(string(body), "\n") {
+		if !strings.HasPrefix(line, " ") {
+			algo = strings.TrimSuffix(strings.TrimSpace(line), ":")
+			if rank[algo] == 0 {
+				algo = ""
+			}
+			continue
+		}
+		if algo == "" {
+			continue
+		}
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			continue
+		}
+		if cur, ok := out[f[2]]; ok && rank[cur.Algo] >= rank[algo] {
+			continue
+		}
+		out[f[2]] = FileHash{Algo: algo, Hex: strings.ToLower(f[0])}
+	}
+	return out
+}
+
+// FileHash is one Release checksum entry: the algorithm ("SHA256" or
+// "SHA512") and its lowercase hex digest.
+type FileHash struct {
+	Algo string
+	Hex  string
+}
+
+// Matches reports whether data hashes to h.
+func (h FileHash) Matches(data []byte) bool {
+	var got string
+	switch h.Algo {
+	case "SHA512":
+		got = fmt.Sprintf("%x", sha512.Sum512(data))
+	case "SHA256":
+		got = fmt.Sprintf("%x", sha256.Sum256(data))
+	default:
+		return false
+	}
+	return got == h.Hex
 }
