@@ -2,9 +2,9 @@ load("//classes/go.star", "go_binary")
 
 go_binary(
     name = "simpleiot",
-    version = "0.37.0",
+    version = "0.38.0",
     source = "https://github.com/simpleiot/simpleiot.git",
-    tag = "v0.37.0",
+    tag = "v0.38.0",
     branch = "master",
     go_package = "./cmd/siot",
     binary = "siot",

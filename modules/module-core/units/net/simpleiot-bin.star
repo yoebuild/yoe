@@ -14,7 +14,7 @@ load("//classes/binary.star", "binary")
 # rather than the Go-style default.
 binary(
     name = "simpleiot-bin",
-    version = "0.37.0",
+    version = "0.38.0",
     base_url = "https://github.com/simpleiot/simpleiot/releases/download/v{version}",
     asset = "simpleiot-v{version}-linux-{arch}",
     arch_map = {
@@ -23,9 +23,9 @@ binary(
         "riscv64": "riscv64",
     },
     sha256 = {
-        "x86_64":  "e9881a59849b5feab409870df9ce3e7150063dff1264e368619a759d4572df0d",
-        "arm64":   "2f2f41724e88e62aa00ac42485f455d736a503978cb13e7b0d145f3be8e52ab4",
-        "riscv64": "13cdd0eadf61727cf2d4be841116783c085c17506a95291ad15782eb78e13bac",
+        "x86_64":  "dbd90fb472f99f5dcd5b582dd6dc6fdf221431c069c0579ac9b2b1dd1f779753",
+        "arm64":   "6418a211dba8981ce2d75778a807b1453e61e3c3888510349f3deaebdb3a47fe",
+        "riscv64": "201a6c25ffb4b607bc293c889f71033fc07df7e8f30ce3e29ab4dc7ef9b9df57",
     },
     binaries = {"siot": "simpleiot-v{version}-linux-{arch}"},
     license = "Apache-2.0",

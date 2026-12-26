@@ -35,7 +35,7 @@ and this project adheres to
 - **Ubuntu images fit their root partition again.** The size check counted
   hard-linked firmware files once per path, which doubled the measured size.
 - **Go units build with Go 1.27**, and Grafana 13.4, VictoriaMetrics 1.159,
-  Simple IoT 0.37, Bun 1.5, yazi 26.9 and zellij 0.46 are the new prebuilt
+  Simple IoT 0.38, Bun 1.5, yazi 26.9 and zellij 0.46 are the new prebuilt
   versions.
 - **libiio updated to 1.0**, which renames the `iio_readdev` and `iio_writedev`
   tools to `iio_rwdev`.
