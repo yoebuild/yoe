@@ -17,6 +17,8 @@ and this project adheres to
   legacy iptables tables they had on 6.6.
 - **Rebuilds after a unit changes its source no longer reuse the old source
   tree**, which made a unit that switched to a distro package fail to build.
+- **Ubuntu images fit their root partition again.** The size check counted
+  hard-linked firmware files once per path, which doubled the measured size.
 - **gperf updated to 3.3**, which builds with GCC 15.
 - **Release tarballs keep their file timestamps when unpacked**, so packages
   that ship a pre-generated `configure` no longer try to rerun autotools.
