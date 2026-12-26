@@ -116,7 +116,7 @@ type Project struct {
 **`UnitsByModule` is the primary store.** Every Unit registration — eager from
 `.star` evaluation, lazy from a `SyntheticModule.Lookup` return — lands under
 its source module. Cross-module same-name registrations coexist; `module-core`'s
-`openssl` and `alpine.main`'s `openssl` live in separate buckets and never
+`syslinux` and `alpine.main`'s `syslinux` live in separate buckets and never
 overwrite each other.
 
 **`DistroViews` is what consumers query.** Built once at the end of the loader's
@@ -158,8 +158,8 @@ the collision.
 concerns. The catalog's job is to keep them separate: storage keys by module
 (the source-of-truth label), the views slice by distro (the
 runtime-compatibility class). This preserves the "module-core wins by default"
-semantics — `module-core`'s source-built `openssl` wins for any image's
-`openssl` lookup because `module-core` is the highest-priority module — while
+semantics — `module-core`'s source-built `syslinux` wins for any image's
+`syslinux` lookup because `module-core` is the highest-priority module — while
 letting `alpine.main`'s `libcap2` and `debian.main`'s `libcap2` coexist in
 separate candidate pools, each visible only to closures of its own distro.
 
@@ -383,12 +383,12 @@ configuration.
 
 Including effective distro in the hash gives every source-declared unit the
 **build-twice-along-the-libc-axis** property: a single source unit
-(`module-core/openssl`) builds once in `toolchain-musl` for an alpine image and
+(`module-core/libiio`) builds once in `toolchain-musl` for an alpine image and
 once in `toolchain-debian-13` for a debian image, producing two distinct binary
 outputs with two distinct cache entries. The catalog stores one `*Unit` (in
-`UnitsByModule["module-core"]["openssl"]`); the build artifacts live under
-per-distro paths on disk (`build/alpine/openssl.target/` vs
-`build/debian/openssl.target/`); the hash key disambiguates the cache entries so
+`UnitsByModule["module-core"]["libiio"]`); the build artifacts live under
+per-distro paths on disk (`build/alpine/libiio.target/` vs
+`build/debian/libiio.target/`); the hash key disambiguates the cache entries so
 a debian build never reads back a musl-linked binary the alpine build produced.
 
 For feed-materialized units, the `Distro` field on the materialized `*Unit` is
@@ -402,10 +402,10 @@ disambiguates — the unit definition is the same, but the cache key isn't.
 A representative measurement from the e2e-project (alpine-only, qemu-x86_64,
 base-image with the standard module set):
 
-- Source-declared real units registered during load: ~80 across module-core
-  (busybox, openssl, openssh, kernel, etc.), module-bsp, module-jetson, and the
-  project root. These land in `UnitsByModule["module-core"]`,
-  `UnitsByModule["module-bsp"]`, etc.
+- Source-declared real units registered during load: a few dozen across
+  module-core (kernel, base-files, init and config units, etc.), module-bsp,
+  module-jetson, and the project root. These land in
+  `UnitsByModule["module-core"]`, `UnitsByModule["module-bsp"]`, etc.
 - Synthetic modules registered: ~5 (alpine.main, alpine.community, debian.main
   when listed). Each is one `*SyntheticModule` struct plus a per-arch
   `archCache` that's loaded lazily.

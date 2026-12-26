@@ -10,9 +10,9 @@ load("//classes/binary.star", "binary")
 # its home directory, so the upstream layout is kept intact under
 # /usr/share/grafana and /usr/bin/grafana is a symlink into it.
 #
-# SIZE. Grafana is large — roughly 930 MB installed at this version, and it
+# SIZE. Grafana is large — roughly 1 GB installed at this version, and it
 # grows with each release (the 13.x tarballs are more than twice the size of
-# 11.x). Most of that is the server executable and the thirteen bundled data
+# 11.x). Most of that is the server executable and the fifteen bundled data
 # sources, each of which carries its own backend program. The `trim` task
 # below removes what is only useful to someone developing Grafana itself:
 # JavaScript source maps, the Swagger UI, the bundled documentation, and the
@@ -26,12 +26,12 @@ load("//classes/binary.star", "binary")
 # asset that does not exist.
 binary(
     name = "grafana",
-    version = "13.2.0",
+    version = "13.4.1",
     base_url = "https://dl.grafana.com/oss/release",
     asset = "grafana-{version}.linux-{arch}.tar.gz",
     sha256 = {
-        "x86_64": "4669384cdb0bb5b4a3f804927e57490d17f4cc47258cd1698fc124e99ee58265",
-        "arm64":  "28c0dfeedf4334e2170b423589224745ea5da6c709f2e401f11289f3381bcfb4",
+        "x86_64": "b5b19a018c5cd20bb94b6fdbe248a1572a04a51b060e9cf4ee16275ccc8f32ba",
+        "arm64":  "74eeb121a4b5a69802a7d497c0e931d3ba2bc79aa01f91f57863c2d500946e16",
     },
     install_tree = "$PREFIX/share/grafana",
     binaries = ["bin/grafana"],

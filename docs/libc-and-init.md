@@ -105,7 +105,7 @@ The two bases differ in whether they already do this:
 Alpine's `openrc` package ships `hwdrivers`, which performs exactly this sweep,
 but it cannot be used as-is: its `depend()` declares `need dev`, and nothing in
 a yoe image provides `dev`. `devfs` provides `dev-mount` and orders itself
-_before_ `dev`, and yoe builds eudev from source without the OpenRC scripts
+_before_ `dev`, and yoe images ship Alpine's `eudev` without the OpenRC scripts
 Alpine keeps in its separate `udev-init-scripts` package. `rc_need` in
 `/etc/conf.d` only ever adds dependencies, so the `need dev` cannot be relaxed
 from outside the script. Rather than pull a whole device manager into every
@@ -543,11 +543,11 @@ honest until the L4T base lands.
 For the Alpine path, the rubric stays as established in
 [module-alpine.md](module-alpine.md):
 
-- Yoe builds the easy stuff (small libraries, small userland tools) to preserve
-  libc-portability.
-- `module-alpine` ships Alpine-native (apk-tools, alpine-keys, musl) and
-  hard-to-build packages (when added — openssl, curl, openssh, qtwebengine,
-  python, llvm).
+- `module-alpine` ships Alpine-native packages (apk-tools, alpine-keys, musl)
+  and everything else Alpine packages, from small libraries and userland tools
+  to openssl, curl, openssh, python, and llvm.
+- Yoe builds from source only what defines the product (kernel, bootloader, base
+  files, init and config units) and what Alpine does not package.
 - Project-level shadowing remains the override hook for any individual package
   the project wants to swap.
 

@@ -22,20 +22,19 @@ adding a new feed/component.
 
 The same policy yoe follows for Alpine applies to Debian. The choice between the
 two is whether the image targets glibc (Debian) or musl (Alpine); the rest of
-the rubric — yoe builds the small stuff, the distro module ships the
-hard-to-build complexity — is identical.
+the rubric — prefer the distro package, build from source only what defines the
+product — is identical.
 
-1. **Yoe builds the easy stuff in `module-core`** regardless of distro target.
-   The same `zlib`, `xz`, `expat`, ... source units compile against either
-   toolchain via the `container = "toolchain"` virtual reference.
-2. **`module-debian` ships Debian-native and hard-to-build packages.**
-   Debian-native means `dpkg`, `apt`, `debianutils`, `base-files`,
-   `libc6`/`libc-bin`. Hard-to-build means packages where Debian's expertise
-   earns its keep: `openssl`, `openssh-server`, `curl`, `python3`, `clang`, and
-   the entire `linux-image-*` lineage when running stock kernels makes sense.
-3. **Keep building from source anything where the build defines the product.**
-   Toolchain, kernel (when custom), bootloader, init scripts, board-specific
-   firmware — these are not packages, they are the distribution.
+1. **Prefer the distro package.** `module-debian` ships Debian-native packages
+   (`dpkg`, `apt`, `debianutils`, `libc6`/`libc-bin`) and the base userland and
+   libraries (`openssl`, `openssh-server`, `curl`, `zlib1g`, `util-linux`, …),
+   along with larger stacks such as `python3`, `clang`, and the `linux-image-*`
+   lineage when running stock kernels makes sense.
+2. **Keep in `module-core` only what defines the product or what the distros do
+   not package.** Kernel (when custom), bootloader, init scripts, board-specific
+   firmware — these are not packages, they are the distribution. The same source
+   units compile against either toolchain via the `container = "toolchain"`
+   virtual reference.
 
 ## Release branches
 
@@ -220,11 +219,9 @@ End-to-end verification — does the image actually boot? — runs against the
 the smallest closure that boots in QEMU and accepts SSH: kernel, init,
 networking, openssh-server.
 
-`prefer_modules` is scoped per consuming distro, so the alpine pins in the
-e2e-project PROJECT.star (`xz`, `zstd`, `util-linux`, `curl` → `alpine.main`)
-don't bleed into the debian closure: a debian image build resolves those names
-through their distro-neutral module-core equivalents. The fixture builds out of
-the box on a mixed-distro project.
+`prefer_modules` is scoped per consuming distro, so an alpine pin never bleeds
+into a debian closure. The fixture builds out of the box on a mixed-distro
+project.
 
 ```sh
 cd testdata/e2e-project

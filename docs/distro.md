@@ -67,15 +67,15 @@ yoe build --distro debian base-image
 
 A unit declared with `unit(...)` (in `module-core` or anywhere else) defaults to
 distro-neutral: leave `distro` unset and the unit is visible to every consuming
-image regardless of its distro. The same `openssl` or `zlib` source unit builds
-against musl when consumed by an alpine image and against glibc when consumed by
-a debian image, producing two distinct binaries cached under two distinct hash
-keys. The unit's definition is the same; the build context (which toolchain,
-which libc) is different.
+image regardless of its distro. The same `libiio` or `simpleiot` source unit
+builds against musl when consumed by an alpine image and against glibc when
+consumed by a debian image, producing two distinct binaries cached under two
+distinct hash keys. The unit's definition is the same; the build context (which
+toolchain, which libc) is different.
 
-This is what lets a project share most of its source-built userland across
-distros while still producing libc-correct binaries. It's the common case for
-`module-core`'s userland units.
+This is what lets a project share its source-built units across distros while
+still producing libc-correct binaries. It's the common case for `module-core`'s
+units.
 
 But the `distro` field is available on every `unit(...)` declaration, including
 source-built ones. Set it explicitly when the unit genuinely is distro-specific
@@ -112,10 +112,9 @@ you.
 
 A source unit often works fine in both backends but needs different package
 _names_ for the same role. Alpine packages setuptools as `py3-setuptools`;
-debian splits it across `python3-setuptools` and friends. Alpine bundles
-headers + library in one apk (`zlib`); debian splits them (`zlib1g-dev` for
-build, `zlib1g` for runtime). The unit's behavior is the same; the dep names
-aren't.
+debian splits it across `python3-setuptools` and friends. Alpine packages
+OpenSSL headers as `openssl-dev`; debian names them `libssl-dev`. The unit's
+behavior is the same; the dep names aren't.
 
 `distro_deps` and `distro_runtime_deps` express that without resorting to two
 tagged copies of the same unit or per-project conditionals that bake one
@@ -124,12 +123,13 @@ walks:
 
 ```python
 unit(
-    name = "meson",
+    name = "linux-rpi4",
     ...
-    deps = ["samurai", "toolchain"],
+    deps = ["toolchain"],
     distro_deps = {
-        "alpine": ["python3", "py3-setuptools"],
-        "debian": ["python3.11", "python3-setuptools"],
+        "alpine": ["openssl-dev"],
+        "debian": ["libssl-dev"],
+        "ubuntu": ["libssl-dev"],
     },
 )
 ```
@@ -264,7 +264,7 @@ The picks are bounded today:
 
 | Distro | Status       | Release cadence                                                                                                         | Image assembly¹                                                                                                                                            | When it's the right choice                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------ | ------------ | ----------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Alpine | Production   | New stable branch ~every 6 months; ~2-year security support per branch. `edge` rolls continuously.                      | **~10 s** — a single `apk` extract, near-deterministic run to run.                                                                                         | Default for new projects. Small footprint, well-curated package set, all of `[yoe]`'s tooling exercised against it. Picks up `module-alpine`'s ~12k main + community packages via passthrough; source-built userland from `module-core` links musl cleanly.                                                                                                                                                                                                                                                                                                                  |
+| Alpine | Production   | New stable branch ~every 6 months; ~2-year security support per branch. `edge` rolls continuously.                      | **~10 s** — a single `apk` extract, near-deterministic run to run.                                                                                         | Default for new projects. Small footprint, well-curated package set, all of `[yoe]`'s tooling exercised against it. Picks up `module-alpine`'s ~12k main + community packages via passthrough; source-built units from `module-core` link musl cleanly.                                                                                                                                                                                                                                                                                                                      |
 | Debian | Experimental | New stable ~every 2 years; ~5-year support including LTS. `testing` and `unstable`/`sid` roll between releases.         | **~100 s** — `mmdebstrap` plus per-package `dpkg` maintainer scripts (and QEMU for a foreign arch); roughly 10× alpine, and noisier run to run (90–120 s). | Reach for it when an image needs glibc (CUDA, vendor drivers, enterprise software that hasn't been musl-ported), the broad apt ecosystem (debian main is ~50k packages), or compatibility with existing debian-based fleet management. End-to-end boot + SSH is exercised nightly in CI (QEMU, both arches), but production hardening is still light — treat it as experimental, not unproven. See [module-debian.md](module-debian.md) for current limitations and workarounds.                                                                                             |
 | Ubuntu | Experimental | LTS every 2 years (April of even years), interim releases every 6 months; 5-year LTS support, 10 with Ubuntu Pro / ESM. | **~100 s** — same `mmdebstrap` + `dpkg` path as Debian (Ubuntu rides the shared apt/dpkg backend).                                                         | Reach for it over Debian when you need Ubuntu's commercial hardware enablement (e.g. NVIDIA Jetson L4T is Ubuntu-based), certified-hardware driver stacks, or compatibility with an existing Ubuntu fleet. `module-ubuntu` wraps Ubuntu's archive via `apt_feed(distro = "ubuntu", ...)` and ships its own keyring + glibc toolchain. End-to-end boot + SSH is CI-verified alongside Debian, with the same experimental caveat. See [module-ubuntu.md](module-ubuntu.md) for Ubuntu specifics and [module-debian.md](module-debian.md) for the shared backend's limitations. |
 
@@ -329,7 +329,7 @@ distros separated:
 What this implies for builds — expected behavior, not a special case:
 
 - **Source-built units build once per consuming distro.** A source-built
-  `openssl` consumed by both an alpine and a debian image builds twice — once in
+  `libiio` consumed by both an alpine and a debian image builds twice — once in
   each toolchain container — producing two binaries cached separately. Building
   the same unit more than once along the distro axis is normal: musl-built and
   glibc-built binaries cannot share at the ABI level, so a libc-correct artifact
@@ -388,9 +388,9 @@ container(                                          # (planned)
 > three-layer separation — is current behavior; only the deployable-container
 > form of the `container(...)` builtin is future work.
 
-Both build from the same `PROJECT.star`, share the same source-built userland
-where applicable (a source unit consumed by both builds twice — once musl-linked
-for the alpine container, once glibc-linked for the debian host — under separate
+Both build from the same `PROJECT.star`, share the same source-built units where
+applicable (a source unit consumed by both builds twice — once musl-linked for
+the alpine container, once glibc-linked for the debian host — under separate
 cache keys), and ship together as part of the same project release.
 
 Other multi-distro shapes exist (a product line with a small alpine edge device

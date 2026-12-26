@@ -140,7 +140,7 @@ yoe-specific files become part of the project.
 The system project is what gets versioned for production. Mirrors how Rust
 workspaces and mono-repos handle service composition.
 
-**In-tree dev of an upstream unit.** `yoe dev openssh` checks out an upstream
+**In-tree dev of an upstream unit.** `yoe dev mdnsd` checks out an upstream
 unit's source into a working dir; subsequent builds use that dir until you
 commit or revert. Distinct from app dev — this is the "patch upstream and try
 it" workflow.

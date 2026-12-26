@@ -12,7 +12,7 @@ load("//classes/binary.star", "binary")
 # not Go-style amd64/arm64, so we override arch_map.
 binary(
     name = "bun",
-    version = "1.1.43",
+    version = "1.5.0",
     base_url = "https://github.com/oven-sh/bun/releases/download/bun-v{version}",
     asset = "bun-linux-{arch}-musl.zip",
     arch_map = {
@@ -20,8 +20,8 @@ binary(
         "arm64":  "aarch64",
     },
     sha256 = {
-        "x86_64": "b6333cd8665d3099c5f57663774c264a79eaf78127733689113bd39dc7a522c8",
-        "arm64":  "3f7a1f058f759bfce2a773a235e5f2b02af47169c2e53219c7bbd0cec5b43a5d",
+        "x86_64": "f8fbc2b0bdb495733e70306a627e4ea86d82ae6d4193b7f0a1c941a7c33f7d71",
+        "arm64":  "b5f0ded586b0df8b01e6ed6747c7e34fe3deed2f3e2a5600c5c43172b2af2d43",
     },
     binaries = {"bun": "bun"},
     symlinks = {

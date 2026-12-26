@@ -10,9 +10,9 @@ distros).
 
 This is an **experimentation / one-off mechanism, not a production update
 path**. Production devices keep updating from the signed project repo and
-full-image A/B. Mixing upstream prebuilt packages into yoe's source-built
-userland has sharp edges (see [Limitations](#limitations)); the feature is
-scoped accordingly.
+full-image A/B. Mixing newer upstream packages into the project's pinned base
+has sharp edges (see [Limitations](#limitations)); the feature is scoped
+accordingly.
 
 ## How it ships
 
@@ -48,9 +48,9 @@ are removed, and the keys return to untrusted.
 ## Held back by default
 
 The enabler adds the upstream feed **held back**, so it can never replace a
-package in yoe's source-built base. The base is what makes a yoe image
-reproducible; a blanket upgrade pulling newer upstream builds over it would
-defeat that. Each backend enforces this natively:
+package in the project's base. The base is what makes a yoe image reproducible;
+a blanket upgrade pulling newer upstream builds over it would defeat that. Each
+backend enforces this natively:
 
 - **Alpine** — the upstream repo is added with an apk **tag** (`@upstream`). A
   plain `apk add`/`apk upgrade` ignores tagged repos entirely; only an explicit
@@ -104,17 +104,16 @@ the trust anchor regardless.
 
 ## Limitations
 
-- **File-path conflicts with the source-built base.** yoe builds some packages
-  monolithically where the distro splits them — for example yoe's `util-linux`
-  ships `libmount.so.1`/`libblkid.so.1` directly, while Alpine splits them into
-  separate packages. If an upstream package transitively needs the split form,
-  the install fails on a file-path collision. That is an expected
-  "pick-a-different-package" outcome for experimentation; it is the main reason
-  this path is not for production. See [apk-passthrough.md](apk-passthrough.md)
-  for the worked example.
-- **No `-dev` packages.** yoe doesn't split headers out of its source-built
-  libraries, so on-device building against upstream `-dev` packages hits the
-  same wall.
+- **File-path conflicts with source-built units.** A library the project builds
+  from source ships its headers and shared library in one package, while the
+  distro may split them. If an upstream package transitively needs the distro's
+  split form of such a library, the install fails on a file-path collision. That
+  is an expected "pick-a-different-package" outcome for experimentation; it is
+  the main reason this path is not for production. See
+  [apk-passthrough.md](apk-passthrough.md) for the worked example.
+- **No `-dev` packages for source-built libraries.** yoe doesn't split headers
+  out of the libraries it builds from source, so on-device building against them
+  with upstream `-dev` packages hits the same wall.
 - **Networked verification.** A live upstream install needs connectivity to the
   mirror; there is no offline path for packages the project didn't build.
 

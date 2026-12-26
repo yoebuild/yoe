@@ -814,9 +814,7 @@ my-project/
 ├── units/
 │   ├── base-image.star         # image() class
 │   ├── dev-image.star          # image() class, extends base
-│   ├── openssh.star            # autotools() class
-│   ├── zlib.star
-│   ├── openssl.star
+│   ├── sensor-daemon.star      # autotools() class
 │   ├── myapp.star              # go_binary() class
 │   └── monitoring-agent.star
 ├── classes/                    # reusable build rule functions

@@ -136,8 +136,9 @@ There are also CLI variants of the above commands (`build`, `run`, etc.).
    x86_64 QEMU machine.
 2. On first build, `yoe` automatically built a Docker container with the
    toolchain (gcc, make, etc.) and fetched the default unit modules from GitHub.
-3. It built ~10 packages from source (busybox, linux kernel, openssl, etc.)
-   inside the container, each isolated in its own bubblewrap sandbox.
+3. It built the few packages that define the image (the Linux kernel, base
+   files) from source inside the container, each isolated in its own bubblewrap
+   sandbox, and pulled everything else as prebuilt distro packages.
 4. It assembled a bootable disk image from those packages.
 5. `yoe run` launched the image in QEMU with KVM acceleration.
 
@@ -205,7 +206,7 @@ this can:
 - **Create units from a URL or description** —
   `/new-unit https://github.com/example/myapp`
 - **Diagnose build failures** by reading logs and the dependency graph —
-  `/diagnose openssh`
+  `/diagnose mdnsd`
 - **Trace why a package is in your image** — `/why libssl`
 - **Simulate changes before building** — `/what-if remove networkmanager`
 - **Audit for CVEs and license compliance** — `/cve-check`, `/license-audit`

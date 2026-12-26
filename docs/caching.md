@@ -315,7 +315,7 @@ above.
 ### Build flow with cache
 
 ```
-yoe build openssh
+yoe build simpleiot
   │
   ├─ 1. Resolve DAG, compute input hashes for all units
   │     (internal/resolve/hash.go — already implemented)

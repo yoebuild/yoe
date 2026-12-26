@@ -20,7 +20,7 @@ image(
         "alpine": [
             "busybox", "busybox-binsh", "musl", "kmod",
             "util-linux", "e2fsprogs", "eudev", "openrc",
-            "network-config", "dhcpcd", "openssh", "procps-ng",
+            "network-config", "dhcpcd", "openssh", "sshd-enable", "procps-ng",
         ],
         "debian": APT_SSH + APT_TIME + ["procps"],
     },

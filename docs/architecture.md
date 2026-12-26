@@ -39,8 +39,8 @@ they need.
 
 Typical modules:
 
-- `module-core` — base classes (autotools, cmake, go), common units (busybox,
-  openssl, openssh, kernel), and reference images.
+- `module-core` — base classes (autotools, cmake, go), the units that define the
+  product (kernel, base files, init and config units), and reference images.
 - `module-bsp` and `module-jetson` — BSP modules with machine definitions
   (Raspberry Pi 4/5, BeaglePlay, NVIDIA Jetson) and the matching kernel /
   bootloader / firmware units.

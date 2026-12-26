@@ -328,12 +328,11 @@ Mechanics worth remembering:
   declares.** If util-linux installs after busybox and overwrites busybox's
   stubs, util-linux declares `replaces = ["busybox"]`. Declaring it on busybox
   would only help if busybox were the one installing later.
-- **apk install order is set by the dep graph.** ncurses precedes busybox in the
-  dev-image not because of the artifact list but because ncurses is a runtime
-  dep of util-linux, less, vim, htop, and procps-ng — apk has to install it
-  first. busybox is a dependency-graph leaf, so it lands later and is the one
-  whose `clear`/`reset` overwrite ncurses'. Hence `busybox` declares
-  `replaces = ["ncurses"]`.
+- **apk install order is set by the dep graph, not the artifact list.** A
+  library that many packages depend on at runtime (ncurses, say) installs first;
+  a dependency-graph leaf like busybox lands later and is the one whose files
+  (`clear`/`reset`) overwrite the library's. The leaf is therefore the one that
+  declares `replaces`.
 - **`replaces` is not a package fork.** The annotation lives on a single generic
   .apk that every project shares. apk uses it to decide who owns the file in
   `/lib/apk/db/installed`, so future operations on either package do the right
@@ -405,21 +404,21 @@ Modules extend upstream units without modifying them by importing the unit as a
 callable function:
 
 ```python
-# @module-core provides openssh as a function with a default name
-def openssh(name="openssh", extra_deps=[], **overrides):
-    autotools(name = name, deps = ["zlib", "openssl"] + extra_deps, **overrides)
+# @module-core provides mdnsd as a function with a default name
+def mdnsd(name="mdnsd", extra_deps=[], **overrides):
+    autotools(name = name, deps = extra_deps, **overrides)
 
-openssh()  # registers "openssh" — module-core works standalone
+mdnsd()  # registers "mdnsd" — module-core works standalone
 
 # @vendor-bsp extends it with a different name
-load("@module-core//units/openssh.star", "openssh")
-openssh(name = "openssh-vendor", extra_deps = ["vendor-crypto"])
+load("@module-core//units/net/mdnsd.star", "mdnsd")
+mdnsd(name = "mdnsd-vendor", extra_deps = ["vendor-lib"])
 ```
 
-The downstream unit has a distinct name (`openssh-vendor`), so there is no
-collision with the upstream `openssh`. Images that need the vendor variant
-reference `openssh-vendor` in their artifacts list. This is explicit and
-traceable — `grep` for the function call to find all extensions. See
+The downstream unit has a distinct name (`mdnsd-vendor`), so there is no
+collision with the upstream `mdnsd`. Images that need the vendor variant
+reference `mdnsd-vendor` in their artifacts list. This is explicit and traceable
+— `grep` for the function call to find all extensions. See
 [metadata-format.md](metadata-format.md) for details.
 
 ---
@@ -584,7 +583,7 @@ Within a single module (or within the project root), defining two units with the
 same name is a hard error at evaluation time:
 
 ```
-unit "zstd" already defined (first defined in module "module-core")
+unit "mdnsd" already defined (first defined in module "module-core")
 ```
 
 Across modules, a same-named unit is treated as a **shadow**: the

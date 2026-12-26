@@ -4,12 +4,13 @@ load("//classes/cmake.star", "cmake")
 # accelerometers, gyros, magnetometers, light and pressure sensors — the usual
 # sensor path on the boards yoe targets. The command-line tools are the
 # immediate value: iio_info enumerates devices and channels, iio_attr reads and
-# writes attributes, iio_readdev/iio_writedev stream buffers, and iiod serves a
-# board's sensors to a host over the network.
+# writes attributes, iio_rwdev streams buffers in either direction (it replaces
+# 0.x's iio_readdev/iio_writedev), and iiod serves a board's sensors to a host
+# over the network.
 #
-# The 0.x line is pinned deliberately rather than tracking the default branch:
-# libiio 1.x reworks the API and is not source compatible. v0.26 is the newest
-# 0.x release.
+# libiio 1.x reworks the API and is not source compatible with 0.x. Nothing in
+# yoe builds against libiio, so the 0.x compatibility library is left out; iiod
+# keeps its 0.x protocol support so older host tools can still connect.
 #
 # Backends are configure-time switches, and only the ones with a dependency
 # already in reach are on. Local (sysfs) and network cover the common cases;
@@ -32,28 +33,30 @@ load("//classes/cmake.star", "cmake")
 # address or by the hostname mdnsd already advertises.
 cmake(
     name = "libiio",
-    version = "0.26",
+    version = "1.0.0",
     source = "https://github.com/analogdevicesinc/libiio.git",
-    tag = "v0.26",
+    tag = "v1.0.0",
     license = "LGPL-2.1-or-later",
     description = "Library and command-line tools for the Linux industrial I/O (IIO) subsystem",
     deps = ["toolchain"],
     # libxml2 supplies the XML backend, and iiod's command parser is generated
     # from a lex/yacc grammar, so flex and bison have to be present at build
-    # time. All three are packaged by every backend distro, so take them from
-    # the distro feed rather than building them. The development packages share
-    # a name across the three; the runtime library does not. Ubuntu 26.04 ships
-    # libxml2 2.15, where the shared library moved to a SONAME-versioned
-    # package name, so the runtime dependency there is libxml2-16.
+    # time. libiio 1.0 also requires libzstd whenever iiod is built with a
+    # remote backend, even with WITH_ZSTD off. All of these are packaged by
+    # every backend distro, so take them from the distro feed rather than
+    # building them. The development packages share a name across the apt
+    # distros; the runtime library does not. Ubuntu 26.04 ships libxml2 2.15,
+    # where the shared library moved to a SONAME-versioned package name, so
+    # the runtime dependency there is libxml2-16.
     distro_deps = {
-        "alpine": ["libxml2-dev", "flex", "bison"],
-        "debian": ["libxml2-dev", "flex", "bison"],
-        "ubuntu": ["libxml2-dev", "flex", "bison"],
+        "alpine": ["libxml2-dev", "zstd-dev", "flex", "bison"],
+        "debian": ["libxml2-dev", "libzstd-dev", "flex", "bison"],
+        "ubuntu": ["libxml2-dev", "libzstd-dev", "flex", "bison"],
     },
     distro_runtime_deps = {
-        "alpine": ["libxml2"],
-        "debian": ["libxml2"],
-        "ubuntu": ["libxml2-16"],
+        "alpine": ["libxml2", "zstd-libs"],
+        "debian": ["libxml2", "libzstd1"],
+        "ubuntu": ["libxml2-16", "libzstd1"],
     },
     cmake_args = [
         # CMake does not read $CPPFLAGS/$LDFLAGS, and pkg-config alone is not
@@ -83,10 +86,17 @@ cmake(
         "WITH_USB_BACKEND=OFF",
         "WITH_SERIAL_BACKEND=OFF",
         "HAVE_DNS_SD=OFF",
-        # The command-line tools live in tests/ upstream, so this is what
-        # ships iio_info and friends — not a test-suite switch.
-        "WITH_TESTS=ON",
+        # libiio 1.0 moved the command-line tools from tests/ to utils/, so
+        # WITH_UTILS ships iio_info and friends and WITH_TESTS is now only
+        # the unit-test suite.
+        "WITH_UTILS=ON",
+        "WITH_TESTS=OFF",
+        "LIBIIO_COMPAT=OFF",
         "WITH_IIOD=ON",
+        "WITH_IIOD_NETWORK=ON",
+        # Lets 0.x clients on a development host talk to this iiod. This is
+        # what still needs flex and bison.
+        "WITH_IIOD_V0_COMPAT=ON",
         # iiod's own sub-features, all default-on upstream. Async I/O wants
         # libaio, which nothing else here needs; the gain is throughput on
         # large streaming buffers, which is not what a board's handful of
@@ -98,7 +108,9 @@ cmake(
         "WITH_IIOD_USBD=OFF",
         "WITH_IIOD_SERIAL=OFF",
         "WITH_HWMON=ON",
-        "WITH_ZSTD=OFF",
+        # libzstd is linked in either way (see distro_deps above), so turn on
+        # compressed context metadata rather than carry the library unused.
+        "WITH_ZSTD=ON",
         "WITH_EXAMPLES=OFF",
         # Upstream's own service files are declined in favour of the ones this
         # unit ships; see the install-service task below.
@@ -109,6 +121,5 @@ cmake(
         "WITH_MAN=OFF",
         "CPP_BINDINGS=OFF",
         "CSHARP_BINDINGS=OFF",
-        "PYTHON_BINDINGS=OFF",
     ],
 )

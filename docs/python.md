@@ -100,14 +100,20 @@ venv carries over cleanly.
 Pure-Python wheels (`pyfiglet`, `flask`, `click`, `requests` and its
 dependencies, etc.) install out of the box. Wheels with C extensions — `numpy`,
 `cryptography`, `pydantic-core`, anything with `cffi` — need their build-time
-libraries and headers in the toolchain container. Add them as `deps`:
+libraries and headers in the toolchain container. Add the distro's `-dev`
+packages through `distro_deps`, since their names differ per distro:
 
 ```python
 python_venv(
     name = "python-crypto-app",
     version = "1.0.0",
     pip_packages = ["cryptography==43.0.3"],
-    deps = ["openssl", "libffi"],  # cryptography links these
+    # cryptography links these
+    distro_deps = {
+        "alpine": ["openssl-dev", "libffi-dev"],
+        "debian": ["libssl-dev", "libffi-dev"],
+        "ubuntu": ["libssl-dev", "libffi-dev"],
+    },
 )
 ```
 

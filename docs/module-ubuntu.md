@@ -20,12 +20,12 @@ repeated here; this page covers what is Ubuntu-specific.
 
 ## When to reach for it
 
-The same "yoe builds the small stuff, the distro module ships the hard-to-build
-complexity" rubric from [module-debian](module-debian.md) applies. The only axis
+The same "prefer the distro package, build from source only what defines the
+product" rubric from [module-debian](module-debian.md) applies. The only axis
 that picks Ubuntu over Debian is the target: choose `module-ubuntu` when an
 image must match Ubuntu's userland, ABI, or vendor BSP expectations. Source
 units in `module-core` compile against either glibc toolchain through the
-`container = "toolchain"` virtual reference, so most of a closure is shared
+`container = "toolchain"` virtual reference, so a unit definition is shared
 regardless of which apt distro the image targets.
 
 ## Ubuntu is its own distro

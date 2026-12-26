@@ -1,10 +1,14 @@
 unit(
     name = "u-boot-beagleplay-r5",
-    version = "2025.10",
+    version = "2026.10",
     source = "https://github.com/beagleboard/u-boot.git",
-    # BeagleBoard's u-boot fork, branch matches what meta-ti's
-    # u-boot-bb.org_2025.10.bb pins for BeaglePlay.
-    branch = "v2025.10-Beagle",
+    # BeagleBoard's u-boot fork, newest final -Beagle release branch.
+    # Keep in step with the u-boot-beagleplay (A53) unit.
+    branch = "v2026.10-Beagle",
+    # Upstream U-Boot fix (6841b5986a35) for building the host signing
+    # tools against OpenSSL 4, which removed engines. Drop once the
+    # -Beagle branch carries it.
+    patches = ["u-boot-beagleplay/0001-lib-rsa-drop-support-for-engines-when-OpenSSL-doesn-t-support-them.patch"],
     license = "GPL-2.0-or-later",
     description = "U-Boot R5 SPL for BeaglePlay (AM625) — produces tiboot3.bin",
     # The R5 SPL targets Cortex-R5F (armv7-R), an ISA the native aarch64
@@ -15,6 +19,8 @@ unit(
     # folds into tiboot3.bin.
     deps = [
         "toolchain",
+        # binman signs the TI images with the openssl command.
+        "openssl",
         "ti-linux-firmware",
         # Common-named build tools (same package name on every backend).
         "gcc-arm-none-eabi",
@@ -24,8 +30,7 @@ unit(
         "yamllint",
         "swig",
         "p11-kit",
-        "libffi",
-        "openssl",
+        "libffi-dev",
     ],
     # Same build-time roles, distro-specific package names. Alpine bundles
     # headers+lib and uses py3-*; the apt distros split out -dev and use
@@ -35,6 +40,7 @@ unit(
     # bintools; libgnutls28-dev pulls gnutls' link closure on the apt side.
     distro_deps = {
         "alpine": [
+            "openssl-dev",
             "newlib-arm-none-eabi",
             "py3-setuptools", "py3-elftools", "py3-yaml", "py3-jsonschema",
             "py3-attrs", "py3-referencing", "py3-rpds-py",
@@ -43,6 +49,7 @@ unit(
             "gmp", "libunistring",
         ],
         "debian": [
+            "libssl-dev",
             "libnewlib-arm-none-eabi",
             "python3-setuptools", "python3-pyelftools", "python3-yaml",
             "python3-jsonschema", "python3-attr", "python3-referencing",
@@ -52,6 +59,7 @@ unit(
             "libgmp-dev", "libunistring-dev",
         ],
         "ubuntu": [
+            "libssl-dev",
             "libnewlib-arm-none-eabi",
             "python3-setuptools", "python3-pyelftools", "python3-yaml",
             "python3-jsonschema", "python3-attr", "python3-referencing",

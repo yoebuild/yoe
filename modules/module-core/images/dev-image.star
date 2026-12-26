@@ -60,7 +60,7 @@ image(
             # need no equivalent. See docs/libc-and-init.md.
             "coldplug",
             "network-config", "dhcpcd", "ntp-client", "mdnsd",
-            "openssh", "simpleiot", "procps-ng", "apk-tools",
+            "openssh", "sshd-enable", "simpleiot", "procps-ng", "apk-tools",
             "yazi", "zellij", "helix",
         ],
         "debian": _APT_BASE + _APT_DEV,

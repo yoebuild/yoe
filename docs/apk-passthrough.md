@@ -2,8 +2,8 @@
 
 How yoe consumes prebuilt Alpine packages through `module-alpine`, and the sharp
 edges around metadata, noarch routing, and `-dev` subpackages. Read this before
-adding a new feed, debugging a "no such package" install error, or expanding the
-Alpine surface beyond `module-core`'s source-built userland.
+adding a new feed, debugging a "no such package" install error, or mixing Alpine
+packages with `module-core`'s source-built units.
 
 See [Catalog and Materialization](catalog.md) for the resolver-side mechanics
 that back the passthrough path — how `alpine_feed` registers a synthetic module,
@@ -72,12 +72,13 @@ lookup flow. The materialized unit carries
 `PassthroughAPK = "<pkgname>-<pkgver>.apk"` and an `install` task constructed
 from the upstream APKINDEX entry.
 
-The companion layer is small and hand-written. Today: `units/docker-enable.star`
-and `units/navidrome-enable.star` — units with no build steps that declare
-`services = ["docker"]` / `["navidrome"]` so the runlevel symlink lands in the
-package's data tar. See the "package-driven service enablement" decision in
-[CLAUDE.md](../CLAUDE.md) for why service enablement is its own unit rather than
-a flag on the feed.
+The companion layer is small and hand-written. Today:
+`units/docker-enable.star`, `units/navidrome-enable.star`, and
+`units/sshd-enable.star` — units with no build steps that declare
+`services = ["docker"]` / `["navidrome"]` / `["sshd"]` so the runlevel symlink
+lands in the package's data tar. See the "package-driven service enablement"
+decision in [CLAUDE.md](../CLAUDE.md) for why service enablement is its own unit
+rather than a flag on the feed.
 
 ### 2. The executor calls `RepackAPK` instead of `CreateAPK`
 
@@ -183,7 +184,7 @@ For yoe-source-built units, `internal/artifact/apk.go` walks `$DESTDIR`, opens
 every regular file with Go's `debug/elf`, reads `DT_SONAME`, and emits one
 `provides = so:<soname>=<ver>-r<rel>` line per shared library. This matches
 Alpine's abuild convention and lets Alpine prebuilts that declare
-`depend = so:libcrypto.so.3` resolve cleanly against a yoe-built `openssl`.
+`depend = so:libcrypto.so.3` resolve cleanly against a yoe-built library.
 
 The mirror — auto-emit `depend = so:<soname>` from `DT_NEEDED` — is on the
 roadmap (see `docs/roadmap.md`'s "Auto-depend from ELF DT_NEEDED").
@@ -207,9 +208,9 @@ contract.
 
 ## Worked example: why we couldn't use Alpine's docker-openrc
 
-Tested end-to-end during the OpenRC switch. Documenting because the same shape
-of problem will recur with any Alpine package whose dep tree pokes deep enough
-into `module-core`'s source-built userland.
+Tested end-to-end during the OpenRC switch, when `module-core` still built the
+base userland from source. Documenting because the same shape of problem recurs
+whenever a source-built unit and an Alpine package ship the same files.
 
 **The goal**: wire dockerd into the OpenRC default runlevel using Alpine's
 `docker-openrc` package (which ships `/etc/init.d/docker` and a
@@ -233,11 +234,11 @@ docker-openrc
 syslog. Glib is needed because log_proxy uses GIO. libmount/libblkid are in
 glib's transitive deps because GIO has mount-table integration.
 
-**The conflict.** Yoe's source-built `util-linux` (in `module-core`) ships
-`libmount.so.1` and `libblkid.so.1` directly — it's a monolithic build. Alpine
-splits util-linux: `libmount` and `libblkid` are separate apks. When apk's
-solver tries to install both yoe's util-linux and Alpine's libmount/libblkid, it
-fails because both packages own the same library paths.
+**The conflict.** Yoe's source-built `util-linux` (then in `module-core`)
+shipped `libmount.so.1` and `libblkid.so.1` directly — a monolithic build.
+Alpine splits util-linux: `libmount` and `libblkid` are separate apks. When
+apk's solver tries to install both yoe's util-linux and Alpine's
+libmount/libblkid, it fails because both packages own the same library paths.
 
 **First attempt: `prefer_modules = {"alpine": {"util-linux": "alpine.main"}}`.**
 Forces the Alpine prebuilt instead of yoe's source-built version (pin syntax
@@ -267,20 +268,21 @@ template and the log_proxy stdout-capture story; for a yoe image those costs are
 minor.
 
 The lesson generalizes: Alpine's `-dev` subpackage convention is fundamentally
-at odds with yoe's monolithic source-built libraries. Picking off Alpine
-packages one at a time is fine; widening the surface to consume Alpine's whole
-library-development ecosystem is a significant architecture decision, not a
-one-off fix.
+at odds with monolithic source-built libraries. Yoe now takes `util-linux` and
+the other base libraries from the distro, which removes this conflict; the
+lesson still applies to any library a project builds from source while an Alpine
+package depends on the split form.
 
 ## What's still rough
 
 Items where the architecture is "works for now" but obviously incomplete.
 
-- **No support for `-dev` packages.** All the architectural reasons in the
-  docker-openrc example. Until yoe has a story for splitting headers out of
-  source-built libraries (or for systematically wrapping Alpine's `-dev`
-  ecosystem), pulling new Alpine packages in is a manual review for "does this
-  transitively need any -dev subpackage."
+- **Source-built libraries do not split `-dev` packages.** Units that build
+  against a distro library declare its `-dev` package in `distro_deps`
+  (`openssl-dev` on Alpine, `libssl-dev` on Debian). A yoe-built library ships
+  headers and the shared library in one package, so pulling in an Alpine package
+  that depends on the split form of a library the project builds from source is
+  a manual review for file conflicts.
 
 - **No `triggers` execution.** Alpine apks ship `.trigger` scripts that fire on
   path changes (e.g. `udev` re-runs hot-plug rules when a module is added). The
@@ -294,13 +296,13 @@ Items where the architecture is "works for now" but obviously incomplete.
   silently misses a transitive shared-lib dependency. Roadmap item; design in
   `docs/roadmap.md`.
 
-- **`prefer_modules` with subpackage expansion.** When you push a monolithic
-  source-built unit (`util-linux`) to Alpine's split form, yoe's resolver
-  follows `runtime_deps` from the meta package — but _build-time_ deps
-  (`unit.Deps`) on `util-linux` don't pull subpackage destdirs into the build
-  sysroot. Workaround: declare downstream units' build deps on the subpackages
-  directly. Long-term the resolver should walk runtime_deps for build-deps too,
-  or `unit.Deps` should accept the same expansion.
+- **Build deps on meta packages.** When a unit depends on an Alpine meta package
+  (`util-linux`), yoe's resolver follows `runtime_deps` from the meta package —
+  but _build-time_ deps (`unit.Deps`) on `util-linux` don't pull subpackage
+  destdirs into the build sysroot. Workaround: declare downstream units' build
+  deps on the subpackages directly. Long-term the resolver should walk
+  runtime_deps for build-deps too, or `unit.Deps` should accept the same
+  expansion.
 
 - **`RepackAPK` re-sign vs upstream-keys passthrough.** The current path strips
   Alpine's signature and re-signs with the project key. An alternate design —
