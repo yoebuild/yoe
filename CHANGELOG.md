@@ -8,6 +8,46 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
+- **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`
+  to `3.25`; existing projects move by changing their module `ref` from `3.21`.
+- **Ubuntu images now build on Ubuntu 26.10 (Stonking Stingray).** New projects
+  pin `module-ubuntu` to `26.10`; existing projects move by changing their
+  module `ref` from `26.04`.
+- **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
+  legacy iptables tables they had on 6.6.
+- **Debian and Ubuntu images get fixes released after the distro release.**
+  module-debian and module-ubuntu now include each release's security and
+  updates suites, and the newest version of a package wins, as with apt.
+- **The TUI shows which packages come from a security or updates suite**, e.g.
+  `debian.main (security)` in the MODULE column.
+- **`yoe update-feeds` checks every package index against the signed release
+  file**, and reads the `.xz` indexes that Debian's security suite publishes.
+- **Common packages now come from each distro instead of source builds.** curl,
+  OpenSSL, openssh, bash, coreutils, util-linux, kmod, zlib and 26 other units
+  are removed from `module-core`; images get the Alpine, Debian or Ubuntu
+  package of the same name, so security fixes arrive with each feed refresh.
+  Projects that pinned these units with `prefer_modules` can drop the pins.
+- **`yoe repo clean` also cleans the Debian and Ubuntu repositories**, and
+  cleans every distro at once. Run it after upgrading, so images do not install
+  old builds of the removed units.
+- **Rebuilds after a unit changes its source no longer reuse the old source
+  tree**, which made a unit that switched to a distro package fail to build.
+- **Ubuntu images fit their root partition again.** The size check counted
+  hard-linked firmware files once per path, which doubled the measured size.
+- **Go units build with Go 1.27**, and Grafana 13.4, VictoriaMetrics 1.159,
+  Simple IoT 0.38, Bun 1.5, yazi 26.9 and zellij 0.46 are the new prebuilt
+  versions.
+- **libiio updated to 1.0**, which renames the `iio_readdev` and `iio_writedev`
+  tools to `iio_rwdev`.
+- **Raspberry Pi 4 and 5 kernels move to the 6.18 series**, and BeaglePlay gets
+  updated kernel, U-Boot 2026.10 and OP-TEE 4.11 releases.
+- **Release tarballs keep their file timestamps when unpacked**, so packages
+  that ship a pre-generated `configure` no longer try to rerun autotools.
+- **Image assembly uses only the build container's own tools**, so an image that
+  includes e2fsprogs no longer fails at the `mkfs.ext4` step.
+
 ## [0.15.0] - 2026-10-14
 
 - **`simpleiot-bin` updated to Simple IoT 0.28.5.** The web portal now listens

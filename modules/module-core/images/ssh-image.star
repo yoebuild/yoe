@@ -25,6 +25,7 @@ image(
             "base-files-ssh", "busybox", "busybox-binsh", "musl",
             "kmod", "util-linux", "e2fsprogs", "eudev",
             "openrc", "apk-tools", "network-config", "dhcpcd", "openssh",
+            "sshd-enable",
         ],
         "debian": APT_SSH + ["base-files"],
         "ubuntu": APT_SSH + ["base-files"] + UBUNTU_NET,

@@ -2,13 +2,13 @@ load("//classes/go.star", "go_binary")
 
 go_binary(
     name = "simpleiot",
-    version = "0.28.5",
+    version = "0.38.0",
     source = "https://github.com/simpleiot/simpleiot.git",
-    tag = "v0.28.5",
+    tag = "v0.38.0",
     branch = "master",
     go_package = "./cmd/siot",
     binary = "siot",
-    # go.mod requires go 1.27.2, newer than the class's default toolchain.
+    # go.mod requires go 1.27.5, newer than the class's default toolchain.
     container = "golang:1.27",
     license = "Apache-2.0",
     description = "IoT application for sensor data, telemetry, configuration, and device management",

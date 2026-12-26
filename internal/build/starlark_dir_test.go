@@ -135,3 +135,27 @@ func TestDirSizeMB_NoDestDir(t *testing.T) {
 		t.Fatal("expected error when destdir is unset")
 	}
 }
+
+func TestDirSizeMB_CountsHardLinksOnce(t *testing.T) {
+	tmp := t.TempDir()
+	rootfs := filepath.Join(tmp, "rootfs")
+	if err := os.MkdirAll(rootfs, 0755); err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(rootfs, "blob")
+	if err := os.WriteFile(first, make([]byte, 3*1024*1024), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"blob2", "blob3"} {
+		if err := os.Link(first, filepath.Join(rootfs, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mb, err := runDirSizeMB(t, tmp, `"rootfs"`)
+	if err != nil {
+		t.Fatalf("dir_size_mb: %v", err)
+	}
+	if mb != 3 {
+		t.Errorf("got %d MB, want 3 (hard links share one inode)", mb)
+	}
+}

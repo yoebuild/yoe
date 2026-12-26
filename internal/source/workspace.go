@@ -80,8 +80,13 @@ func Prepare(projectDir, scopeDir, distro string, unit *yoestar.Unit, cachedSour
 
 	// Legacy fallback: a src dir with commits beyond upstream pre-dates
 	// the BuildMeta.SourceState mechanism. Treat it the same as a
-	// dev-mod state so existing yoe-dev workflows keep working.
-	if hasLocalCommits(srcDir) {
+	// dev-mod state so existing yoe-dev workflows keep working. Only
+	// when no state was recorded: a recorded pin state means the
+	// commits past yoe/pin are yoe's own applied patches, and the checks
+	// above have already decided the tree does not match the unit, so it
+	// must be prepared fresh (for example, a unit whose source changed
+	// from a patched git checkout to a distro package).
+	if cachedSourceState == "" && hasLocalCommits(srcDir) {
 		fmt.Fprintf(w, "Using local source for %s (has commits beyond upstream)\n", unit.Name)
 		return srcDir, nil
 	}
@@ -408,7 +413,17 @@ func extractTarball(tarPath, destDir string) error {
 				out.Close()
 				return err
 			}
-			out.Close()
+			if err := out.Close(); err != nil {
+				return err
+			}
+			// Keep the archive's mtimes, as tar itself does. Release
+			// tarballs ship generated files (configure, aclocal.m4,
+			// Makefile.in) that must stay newer than their inputs, or
+			// make tries to regenerate them with autotools versions the
+			// build container does not have.
+			if err := os.Chtimes(target, hdr.ModTime, hdr.ModTime); err != nil {
+				return err
+			}
 		case tar.TypeSymlink:
 			os.MkdirAll(filepath.Dir(target), 0755)
 			os.Symlink(hdr.Linkname, target)

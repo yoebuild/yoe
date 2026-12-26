@@ -1,8 +1,10 @@
 unit(
     name = "rpi-firmware",
-    version = "2025.03.24",
+    version = "2026.09.15",
     source = "https://github.com/raspberrypi/firmware.git",
-    tag = "1.20250305",
+    # Firmware release built against the rpi-6.18.y kernel (6.18.50), the
+    # same line linux-rpi4 and linux-rpi5 track.
+    tag = "1.20260915",
     license = "Broadcom-RPi",
     description = "Raspberry Pi GPU firmware blobs (boot partition)",
     deps = ["toolchain"],

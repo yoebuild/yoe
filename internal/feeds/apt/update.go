@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/xi2/xz"
 	archpkg "github.com/yoebuild/yoe/internal/arch"
 	"github.com/yoebuild/yoe/internal/dpkg"
 	"github.com/yoebuild/yoe/internal/feeds/feedcore"
@@ -107,30 +108,43 @@ func UpdateFeeds(opts UpdateOptions) error {
 			return fmt.Errorf("update-feeds: %s: %w", d.Name, err)
 		}
 
-		// InRelease: fetch + verify once per suite (it covers every
-		// arch + component).
-		inReleaseURL := fmt.Sprintf("%s/dists/%s/InRelease",
-			strings.TrimSuffix(d.URL, "/"), d.Suite)
-		fmt.Fprintf(opts.Out, "  fetching %s\n", inReleaseURL)
-		inRelease, err := httpGet(opts.HTTPClient, inReleaseURL)
-		if err != nil {
-			return fmt.Errorf("update-feeds: %s: InRelease: %w", d.Name, err)
+		// InRelease: fetch + verify once per mirror. It covers every arch
+		// and component that mirror serves, and its SHA256 list is what
+		// each Packages download is checked against. Ubuntu serves arm64
+		// from ports.ubuntu.com, which signs its own InRelease.
+		hashesByURL := map[string]map[string]dpkg.FileHash{}
+		suiteHashes := func(base string) (map[string]dpkg.FileHash, error) {
+			if h, ok := hashesByURL[base]; ok {
+				return h, nil
+			}
+			inReleaseURL := fmt.Sprintf("%s/dists/%s/InRelease", strings.TrimSuffix(base, "/"), d.Suite)
+			fmt.Fprintf(opts.Out, "  fetching %s\n", inReleaseURL)
+			inRelease, err := httpGet(opts.HTTPClient, inReleaseURL)
+			if err != nil {
+				return nil, fmt.Errorf("InRelease: %w", err)
+			}
+			if err := enforceAllowList(inRelease, allowed); err != nil {
+				return nil, err
+			}
+			body, err := dpkg.VerifyInRelease(inRelease, keyring)
+			if err != nil {
+				return nil, fmt.Errorf("InRelease verify: %w", err)
+			}
+			h := dpkg.ReleaseHashes(body)
+			hashesByURL[base] = h
+			return h, nil
 		}
-		if err := enforceAllowList(inRelease, allowed); err != nil {
-			return fmt.Errorf("update-feeds: %s: %w", d.Name, err)
-		}
-		body, err := dpkg.VerifyInRelease(inRelease, keyring)
-		if err != nil {
-			return fmt.Errorf("update-feeds: %s: InRelease verify: %w", d.Name, err)
-		}
-		_ = body // R15 hash check happens at index emit time; here we just verify Valid-Until + signature
 
 		for _, yoeArch := range arches {
 			if err := archpkg.Validate(yoeArch); err != nil {
 				return fmt.Errorf("update-feeds: %s: %w", d.Name, err)
 			}
 			debArch := archpkg.Deb(yoeArch)
-			n, err := fetchPackages(opts, d, yoeArch, debArch)
+			hashes, err := suiteHashes(d.baseURLFor(yoeArch))
+			if err != nil {
+				return fmt.Errorf("update-feeds: %s/%s: %w", d.Name, debArch, err)
+			}
+			n, err := fetchPackages(opts, d, yoeArch, debArch, hashes)
 			if err != nil {
 				return fmt.Errorf("update-feeds: %s/%s: %w", d.Name, debArch, err)
 			}
@@ -185,25 +199,48 @@ func pickArches(opts UpdateOptions, d FeedDecl) []string {
 	return archpkg.Supported()
 }
 
-// fetchPackages downloads <url>/dists/<suite>/<component>/binary-<arch>/Packages.gz,
-// decompresses, and atomically writes it as a plain Packages file into
-// ModuleDir/<Index>/<deb-arch>/Packages.
-func fetchPackages(opts UpdateOptions, d FeedDecl, yoeArch, debArch string) (int64, error) {
-	url := fmt.Sprintf("%s/dists/%s/%s/binary-%s/Packages.gz",
-		strings.TrimSuffix(d.baseURLFor(yoeArch), "/"), d.Suite, d.Component, debArch)
+// fetchPackages downloads <url>/dists/<suite>/<component>/binary-<arch>/Packages.xz
+// (or Packages.gz when the suite publishes no .xz), checks it against the
+// checksum the signed InRelease lists for it, decompresses, and atomically
+// writes it as a plain Packages file into ModuleDir/<Index>/<deb-arch>/Packages.
+// Debian's security and updates suites publish only .xz.
+func fetchPackages(opts UpdateOptions, d FeedDecl, yoeArch, debArch string, hashes map[string]dpkg.FileHash) (int64, error) {
+	rel := fmt.Sprintf("%s/binary-%s/Packages.xz", d.Component, debArch)
+	if _, ok := hashes[rel]; !ok {
+		rel = strings.TrimSuffix(rel, ".xz") + ".gz"
+	}
+	want, ok := hashes[rel]
+	if !ok {
+		return 0, fmt.Errorf("InRelease lists neither Packages.xz nor Packages.gz for %s/binary-%s", d.Component, debArch)
+	}
+	url := fmt.Sprintf("%s/dists/%s/%s",
+		strings.TrimSuffix(d.baseURLFor(yoeArch), "/"), d.Suite, rel)
 	fmt.Fprintf(opts.Out, "  %s: fetching %s\n", yoeArch, url)
 
-	gz, err := httpGet(opts.HTTPClient, url)
+	compressed, err := httpGet(opts.HTTPClient, url)
 	if err != nil {
 		return 0, err
 	}
-
-	gr, err := gzip.NewReader(bytes.NewReader(gz))
-	if err != nil {
-		return 0, fmt.Errorf("gzip: %w", err)
+	if !want.Matches(compressed) {
+		return 0, fmt.Errorf("%s: %s does not match the signed InRelease", rel, want.Algo)
 	}
-	defer gr.Close()
-	raw, err := io.ReadAll(gr)
+
+	var r io.Reader
+	if strings.HasSuffix(rel, ".xz") {
+		xr, err := xz.NewReader(bytes.NewReader(compressed), 0)
+		if err != nil {
+			return 0, fmt.Errorf("xz: %w", err)
+		}
+		r = xr
+	} else {
+		gr, err := gzip.NewReader(bytes.NewReader(compressed))
+		if err != nil {
+			return 0, fmt.Errorf("gzip: %w", err)
+		}
+		defer gr.Close()
+		r = gr
+	}
+	raw, err := io.ReadAll(r)
 	if err != nil {
 		return 0, fmt.Errorf("decompress: %w", err)
 	}
@@ -217,7 +254,7 @@ func fetchPackages(opts UpdateOptions, d FeedDecl, yoeArch, debArch string) (int
 	}
 	entryCount := countStanzas(raw)
 	fmt.Fprintf(opts.Out, "  %s: wrote %s (%d entries)\n", yoeArch, feedcore.RelTo(dst, opts.ModuleDir), entryCount)
-	return int64(len(gz)), nil
+	return int64(len(compressed)), nil
 }
 
 func httpGet(client *http.Client, url string) ([]byte, error) {

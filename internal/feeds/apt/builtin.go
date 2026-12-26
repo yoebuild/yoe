@@ -89,7 +89,15 @@ func Builtin(eng *yoestar.Engine) *starlark.Builtin {
 //	    arches    = ["amd64", "arm64"],             # arches present in the index
 //	    index     = "feeds/main",                   # in-tree dir holding <arch>/Packages
 //	    keyring   = "keys/debian-archive-keyring.gpg",
+//	    extends   = "main",                         # optional: add this suite's packages to feed "main"
 //	)
+//
+// A feed with `extends` is a pocket of an earlier feed in the same
+// module — e.g. trixie-security or trixie-updates on top of trixie's
+// main. It registers no synthetic module of its own: the base feed's
+// lookup consults every pocket and picks the highest version, as apt
+// does, and fetches the .deb from whichever suite carries it. Pockets
+// must share the base feed's distro, codename and component.
 //
 // `index` is resolved relative to the module's MODULE.star directory.
 // Inside `index`, the loader expects one subdirectory per Debian arch
@@ -122,6 +130,10 @@ func makeAptFeed(eng *yoestar.Engine) func(*starlark.Thread, *starlark.Builtin, 
 			indexRoot = filepath.Join(moduleDir, indexRoot)
 		}
 
+		if args.extends != "" {
+			return starlark.None, addPocket(eng, parent, composedName, indexRoot, args)
+		}
+
 		sm := buildSyntheticModule(eng, composedName, parent, indexRoot, args)
 		if err := eng.RegisterSyntheticModule(sm); err != nil {
 			return nil, fmt.Errorf("apt_feed %q: %w", composedName, err)
@@ -132,6 +144,7 @@ func makeAptFeed(eng *yoestar.Engine) func(*starlark.Thread, *starlark.Builtin, 
 
 func buildSyntheticModule(eng *yoestar.Engine, composedName, parent, indexRoot string, args aptFeedArgs) *yoestar.SyntheticModule {
 	s := &archState{
+		name:      composedName,
 		indexRoot: indexRoot,
 		eng:       eng,
 		byArch:    make(map[string]*archCache),
@@ -158,10 +171,47 @@ func buildSyntheticModule(eng *yoestar.Engine, composedName, parent, indexRoot s
 // entries from a Debian Packages file costs ~150ms; we do it once per
 // arch per process.
 type archState struct {
+	name      string // <parent>.<feed name>
 	indexRoot string
 	eng       *yoestar.Engine
 	byArch    map[string]*archCache
 	feedArgs  aptFeedArgs
+	// pockets are feeds declared with extends = <this feed>. Lookups
+	// pick the highest version across this feed and its pockets.
+	pockets []*archState
+}
+
+// addPocket registers a feed declared with `extends` as a pocket of
+// the named base feed. The base must be declared earlier in the same
+// module and target the same distro, codename and component.
+func addPocket(eng *yoestar.Engine, parent, composedName, indexRoot string, args aptFeedArgs) error {
+	baseName := parent + "." + args.extends
+	var base *archState
+	for _, st := range feedStatesFor(eng) {
+		if st.name == baseName && st.feedArgs.extends == "" {
+			base = st
+		}
+	}
+	if base == nil {
+		return fmt.Errorf("apt_feed %q: extends %q, but no feed named %q is declared before it in this module", composedName, args.extends, args.extends)
+	}
+	b := base.feedArgs
+	if b.distro != args.distro || b.codename != args.codename || b.component != args.component {
+		return fmt.Errorf("apt_feed %q: extends %q but differs in distro, codename or component (%s/%s/%s vs %s/%s/%s)",
+			composedName, args.extends, args.distro, args.codename, args.component, b.distro, b.codename, b.component)
+	}
+	s := &archState{
+		name:      composedName,
+		indexRoot: indexRoot,
+		eng:       eng,
+		byArch:    make(map[string]*archCache),
+		feedArgs:  args,
+	}
+	// Registered for cross-feed Provides resolution, so a package that
+	// exists only in a pocket (a new kernel ABI, for example) resolves.
+	registerFeedState(eng, s)
+	base.pockets = append(base.pockets, s)
+	return nil
 }
 
 type archCache struct {
@@ -202,8 +252,29 @@ func (s *archState) lookup(moduleName, name string) (*yoestar.Unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	entry, ok := c.byName[name]
-	if !ok {
+	from := s
+	entry := c.byName[name]
+	for _, p := range s.pockets {
+		pc, err := p.cacheFor(arch)
+		if err != nil {
+			return nil, err
+		}
+		pe, ok := pc.byName[name]
+		if !ok {
+			continue
+		}
+		if entry != nil {
+			cmp, err := dpkg.CompareVersions(pe.Version, entry.Version)
+			if err != nil {
+				return nil, fmt.Errorf("apt_feed %s: compare %s versions %q and %q: %w", p.name, name, pe.Version, entry.Version, err)
+			}
+			if cmp <= 0 {
+				continue
+			}
+		}
+		from, entry, c = p, pe, pc
+	}
+	if entry == nil {
 		return nil, nil // miss — resolver continues to the next module
 	}
 	providers := newMultiFeedProviders(s.eng, arch, c.provides)
@@ -211,7 +282,7 @@ func (s *archState) lookup(moduleName, name string) (*yoestar.Unit, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.populateBuildFields(u, entry, arch)
+	from.populateBuildFields(u, entry, arch)
 	return u, nil
 }
 
@@ -235,6 +306,12 @@ func (s *archState) populateBuildFields(u *yoestar.Unit, entry *dpkg.Entry, arch
 		entry.Filename,
 	)
 	u.SHA256 = entry.SHA256
+	if s.feedArgs.extends != "" {
+		// "trixie-security" → "security": every feed of a distro shares
+		// the codename, so it adds nothing to the label. A suite that
+		// is not <codename>-<pocket> is kept whole.
+		u.Pocket = strings.TrimPrefix(s.feedArgs.suite, s.feedArgs.codename+"-")
+	}
 	u.PassthroughAPK = ""    // not an apk
 	u.PassthroughDeb = asset // mirror the upstream .deb into the project pool verbatim
 	// Use the virtual "toolchain" name, not a concrete one: it resolves
@@ -318,6 +395,25 @@ func (s *archState) names() []string {
 	for i := range c.entries {
 		out = append(out, c.entries[i].Package)
 	}
+	if len(s.pockets) == 0 {
+		return out
+	}
+	seen := make(map[string]bool, len(out))
+	for _, n := range out {
+		seen[n] = true
+	}
+	for _, p := range s.pockets {
+		pc, err := p.cacheFor(arch)
+		if err != nil {
+			continue
+		}
+		for i := range pc.entries {
+			if n := pc.entries[i].Package; !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+	}
 	return out
 }
 
@@ -333,6 +429,7 @@ type aptFeedArgs struct {
 	arches    []string
 	index     string
 	keyring   string
+	extends   string
 }
 
 // baseURLFor returns the mirror base URL serving deb downloads for a
@@ -396,6 +493,10 @@ func parseKwargs(kwargs []starlark.Tuple) (aptFeedArgs, error) {
 		case "keyring":
 			if v, ok := kv[1].(starlark.String); ok {
 				a.keyring = string(v)
+			}
+		case "extends":
+			if v, ok := kv[1].(starlark.String); ok {
+				a.extends = string(v)
 			}
 		}
 	}

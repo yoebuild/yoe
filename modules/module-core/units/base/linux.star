@@ -1,12 +1,18 @@
 unit(
     name = "linux",
-    version = "6.6.87",
-    release = 2,
+    version = "7.3.11",
     source = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
-    tag = "v6.6.87",
+    tag = "v7.3.11",
     license = "GPL-2.0",
     description = "Linux kernel",
     deps = ["toolchain"],
+    # The arm64 defconfig enables DRM_MSM, whose register headers are
+    # generated at build time by drivers/gpu/drm/msm/registers/gen_header.py
+    # (standard library only). Only Alpine machines build this unit; the apt
+    # distros use their stock feed kernels.
+    distro_deps = {
+        "alpine": ["python3"],
+    },
     container = "toolchain",
     container_arch = "target",
     tasks = [

@@ -24,20 +24,17 @@ browse the checked-in `feeds/**/APKINDEX`, the `alpine_feed` declarations in
 
 The policy yoe follows:
 
-1. **Yoe builds the easy stuff.** Small leaf libraries (`zlib`, `xz`, `expat`,
-   `libffi`, `readline`, `ncurses`, …) and small userland tools (`less`, `htop`,
-   `vim`, `procps-ng`, `iproute2`, …) stay in `module-core` even though Alpine
-   ships them too. Their build is cheap, and keeping them in yoe preserves the
-   option to retarget glibc or a different init system later.
-2. **`module-alpine` ships Alpine-native and hard-to-build packages.**
-   Alpine-native means `musl`, `apk-tools`, `alpine-keys`, `alpine-baselayout` —
-   things that only make sense from Alpine. Hard-to-build means packages where
-   Alpine's expertise (configure flags, security review, codec/license
-   decisions, multi-language coupling) earns its keep: `openssl`, `openssh`,
-   `curl`, eventually `python`, `llvm`, `qt6-qtwebengine`, and similar.
-3. **Keep building from source anything where the build defines the product.**
-   Toolchain, kernel, bootloader, `busybox`, init scripts, `base-files` — these
-   are not packages, they are the distribution.
+1. **Prefer the distro package.** If Alpine (and Debian/Ubuntu, for images on
+   those bases) packages it, take it from the feed. That covers the base
+   userland and libraries (`busybox`, `musl`, `openssl`, `openssh`, `curl`,
+   `zlib`, `util-linux`, …) as well as larger stacks (`python`, `llvm`,
+   `qt6-qtwebengine`). The distro tracks security fixes, and every package yoe
+   does not build is one less unit to maintain.
+2. **Keep in `module-core` only what defines the product or what the distros do
+   not package.** Kernel, bootloader, `base-files`, init scripts, and the
+   `*-config` / `*-init` / `*-enable` units are not packages, they are the
+   distribution. Packages Alpine does not ship (`mdnsd`, `libiio`) and the
+   project's own applications are built from source as well.
 
 For the broader strategic context — why this rubric exists, where Alpine doesn't
 fit (notably edge AI on Jetson), and how yoe expects to handle glibc/systemd
@@ -46,10 +43,10 @@ targets in the future — see [libc-and-init.md](libc-and-init.md).
 ## Alpine release coupling
 
 The Alpine release pinned in `MODULE.star` and `classes/alpine_pkg.star`
-(`_ALPINE_RELEASE = "v3.21"` at the time of writing) **must** match the
+(`_ALPINE_RELEASE = "v3.25"` at the time of writing) **must** match the
 `FROM alpine:<release>` line in
 `@module-core//containers/toolchain-musl/Dockerfile`. All currently point at
-`v3.21`.
+`v3.25`.
 
 The coupling is not aesthetic. Three things tie them together:
 
@@ -105,7 +102,7 @@ _ALPINE_KEYS = [
 alpine_feed(
     name    = "main",                                # synthetic module is alpine.main
     url     = "https://dl-cdn.alpinelinux.org/alpine",
-    branch  = "v3.21",                               # Alpine release tag
+    branch  = "v3.25",                               # Alpine release tag
     section = "main",                                # repo section
     index   = "feeds/main",                          # dir holding <arch>/APKINDEX
     keys    = _ALPINE_KEYS,
@@ -114,7 +111,7 @@ alpine_feed(
 alpine_feed(
     name    = "community",
     url     = "https://dl-cdn.alpinelinux.org/alpine",
-    branch  = "v3.21",
+    branch  = "v3.25",
     section = "community",
     index   = "feeds/community",
     keys    = _ALPINE_KEYS,
@@ -126,8 +123,8 @@ Alpine signs each arch's APKINDEX with a separate key, so both are listed —
 
 The composed module name is `<parent>.<feed-name>` — `alpine.main`,
 `alpine.community`. The resolver consults synthetic modules after every real
-module so a from-source override (`module-core/units/openssl.star`, say) wins
-against the feed automatically.
+module so a from-source override (`module-core/units/bootloaders/syslinux.star`,
+say) wins against the feed automatically.
 
 ## Maintainer playbook: `yoe update-feeds`
 
@@ -166,7 +163,7 @@ intended workflow is:
 yoe update-feeds                # refresh every feed
 git diff feeds/                 # spot-check version bumps, new packages, removals
 git add feeds/
-git commit -m "module-alpine: refresh feeds to Alpine v3.21.2"
+git commit -m "module-alpine: refresh feeds to Alpine v3.25.1"
 git push                        # ships to consumers on next `yoe build`
 ```
 
@@ -260,9 +257,9 @@ differently:
   reaches are materialized.
 - **Name shadowing keeps the import surface honest.** Because the resolver
   consults the feed _after_ every real module, a dep that resolves to a bare
-  name yoe already ships from source (`busybox`, `musl`, …) binds to that source
-  unit, not the feed's copy. Auto-following is safe precisely because the things
-  yoe wants to own still win by name.
+  name yoe already ships from source (`syslinux`, …) binds to that source unit,
+  not the feed's copy. Auto-following is safe precisely because the things yoe
+  wants to own still win by name.
 - **Hand-written `alpine_pkg` units list `runtime_deps` explicitly.** The
   Starlark class does not read the `D:` field — when you hand-write a unit (the
   rare case above), declare the deps you need in `runtime_deps` and leave out
@@ -279,7 +276,7 @@ defining a unit with the same name. See
 # PROJECT.star
 modules = [
     module("https://github.com/yoebuild/module-alpine.git", ref = "main"),  # ships musl, sqlite-libs, …
-    module("https://github.com/yoebuild/yoe.git", ref = "main", path = "modules/module-core"),  # source-built kernel, busybox, …
+    module("https://github.com/yoebuild/yoe.git", ref = "main", path = "modules/module-core"),  # source-built kernel, base-files, …
     module(..., path = "modules/my-overrides"),  # last → wins
 ]
 

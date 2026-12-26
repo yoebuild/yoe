@@ -10,7 +10,7 @@
 # Alpine's openrc package ships `hwdrivers`, which does exactly this sweep,
 # but it is unusable here: its depend() has `need dev`, and nothing in a yoe
 # image provides `dev` — `devfs` provides `dev-mount` and orders itself
-# *before* `dev`, and yoe ships eudev's udevd binary without the OpenRC
+# *before* `dev`, and yoe images include Alpine's eudev without the OpenRC
 # scripts Alpine keeps in a separate udev-init-scripts package. OpenRC's
 # `rc_need` in /etc/conf.d only adds dependencies, so the `need dev` cannot
 # be dropped from the outside. Rather than pull a whole device manager into

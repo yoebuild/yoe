@@ -307,7 +307,7 @@ would find this chip too, along with anything else plugged in.
 
 For anything beyond reading raw counts, use `libiio`, which the development
 image already carries: `iio_info` enumerates every device, channel and attribute
-in one shot, `iio_attr` reads and writes them by name, and `iio_readdev` streams
+in one shot, `iio_attr` reads and writes them by name, and `iio_rwdev` streams
 sample buffers. To work with the board's sensors from a development host
 instead, add the `iiod-init` package — it runs the IIO network daemon, and it is
 a separate package because that daemon has no authentication and grants any

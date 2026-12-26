@@ -84,7 +84,7 @@ version and sha256, runs a test build, and reports any patch conflicts or
 dependency changes.
 
 ```
-/update-unit openssl
+/update-unit simpleiot
 /update-unit --all --dry-run
 ```
 
@@ -95,7 +95,7 @@ license, unnecessary build dependencies, suboptimal configure flags, missing
 sub-package splits.
 
 ```
-/audit-unit openssh
+/audit-unit mdnsd
 ```
 
 ### Image & Machine Configuration
@@ -167,7 +167,7 @@ dependency, configure flag issue, patch conflict, toolchain mismatch), and
 suggests a fix.
 
 ```
-/diagnose openssh
+/diagnose mdnsd
 /diagnose  # diagnose the most recent failure
 ```
 
@@ -178,7 +178,7 @@ out noise (compiler progress, make output) and surface what matters.
 
 ```
 /build-log linux
-/build-log openssl --warnings-only
+/build-log simpleiot --warnings-only
 ```
 
 #### `/serial-console`
@@ -271,7 +271,7 @@ vars, container, and mounted sysroot that `yoe build` uses. Useful for debugging
 configure issues, probing deps, or testing build commands manually.
 
 ```
-/devshell openssh
+/devshell mdnsd
 /devshell linux --machine beaglebone-black
 ```
 

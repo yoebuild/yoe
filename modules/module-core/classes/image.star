@@ -328,13 +328,13 @@ done
     # authoritative reader of the assembled tree. See docs/security.md
     # and docs/comparisons.md for the design discussion.
 
+    # apk sets ownership on every directory it installs, so /etc is
+    # root-owned after `apk add` and only a privileged step can write here.
     if hostname:
-        run("mkdir -p $DESTDIR/rootfs/etc")
-        run("echo %s > $DESTDIR/rootfs/etc/hostname" % hostname)
+        run("echo %s > $DESTDIR/rootfs/etc/hostname" % hostname, privileged = True)
 
     if timezone:
-        run("mkdir -p $DESTDIR/rootfs/etc")
-        run("echo %s > $DESTDIR/rootfs/etc/timezone" % timezone)
+        run("echo %s > $DESTDIR/rootfs/etc/timezone" % timezone, privileged = True)
     # Note: init.d service symlinks are baked into each apk's data tar at
     # package-time (see internal/artifact/apk.go's materializeServiceSymlinks),
     # so apk add — image-time or on-target — produces the same rootfs. yoe
