@@ -15,6 +15,9 @@ and this project adheres to
   module `ref` from `26.04`.
 - **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
   legacy iptables tables they had on 6.6.
+- **`yoe repo clean` also cleans the Debian and Ubuntu repositories**, and
+  cleans every distro at once. Run it after upgrading, so images do not install
+  old builds of the removed units.
 - **Rebuilds after a unit changes its source no longer reuse the old source
   tree**, which made a unit that switched to a distro package fail to build.
 - **Ubuntu images fit their root partition again.** The size check counted

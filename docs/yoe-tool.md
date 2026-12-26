@@ -106,10 +106,10 @@ the `.star` file determines the behavior — the command is the same for both.
 
 ```sh
 # Build a single package unit
-yoe build openssh
+yoe build simpleiot
 
 # Build multiple units
-yoe build openssh zlib openssl
+yoe build simpleiot mdnsd libiio
 
 # Build an image unit (assembles rootfs, produces disk image)
 yoe build base-image
@@ -133,13 +133,13 @@ yoe build --with-deps myapp               # planned: --with-deps flag
 yoe build -j 8 --all
 
 # Rebuild even if the cache is fresh
-yoe build --force openssh
+yoe build --force simpleiot
 
 # Skip remote cache — only check local cache
-yoe build --no-remote-cache openssh       # planned: remote cache
+yoe build --no-remote-cache simpleiot     # planned: remote cache
 
 # Skip all caches — force build from source
-yoe build --no-cache openssh
+yoe build --no-cache simpleiot
 
 # Dry run — show what would be built and why
 yoe build --dry-run --all
@@ -623,9 +623,10 @@ Module                             Ref        Status
 
 Manages the local package repository.
 
-> **Status:** `yoe repo list`, `yoe repo info`, and `yoe repo remove` are
-> implemented. `yoe repo push` and `yoe repo pull` (S3-compatible remote
-> repository sync) are _planned_ — there is no S3 backend yet.
+> **Status:** `yoe repo list`, `yoe repo info`, `yoe repo remove`, and
+> `yoe repo clean` are implemented. `yoe repo push` and `yoe repo pull`
+> (S3-compatible remote repository sync) are _planned_ — there is no S3 backend
+> yet.
 
 ```sh
 # List all packages in the repository
@@ -636,6 +637,9 @@ yoe repo info openssh
 
 # Remove a package from the repository
 yoe repo remove openssh-9.5p1-r0
+
+# Remove packages no current unit produces, in every distro's repository
+yoe repo clean
 
 # Push local repository to a remote (S3-compatible)
 yoe repo push                 # planned
@@ -648,6 +652,11 @@ The local repository lives at `repo/<project-name>/` within the project
 directory. It's a standard distro-native repository (apk-format for Alpine,
 apt-format for Debian/Ubuntu) — you can point the matching package manager on a
 running device at it directly.
+
+Old packages stay in the repository after a unit is updated or removed, and
+image assembly installs the highest version it finds. Run `yoe repo clean` after
+removing units or switching a unit to a distro package, so images do not pick up
+a removed unit's leftover build.
 
 ### `yoe cache` (planned)
 
@@ -707,7 +716,7 @@ downloads.
 
 ```sh
 # Download sources for a unit
-yoe source fetch openssh
+yoe source fetch mdnsd
 
 # Download sources for all units
 yoe source fetch --all
@@ -781,23 +790,23 @@ hash, and package output. Inspired by GN's `gn desc`.
 
 ```sh
 # Show full details of a unit
-yoe desc openssh
+yoe desc mdnsd
 
 # Example output:
-#   Unit:       openssh
-#   Version:      9.6p1
-#   Source:       https://cdn.openbsd.org/.../openssh-9.6p1.tar.gz
-#   Build deps:   zlib, openssl
-#   Runtime deps: zlib, openssl
+#   Unit:       mdnsd
+#   Version:      1.2
+#   Source:       https://github.com/troglobit/mdnsd.git
+#   Build deps:   toolchain
+#   Runtime deps: musl, busybox, openrc
 #   Input hash:   a3f8c2...
-#   Cached .apk:  yes (openssh-9.6p1-r0.apk)
+#   Cached .apk:  yes (mdnsd-1.2-r0.apk)
 #   Config:       CFLAGS=-O2 -march=armv8-a (propagated from machine)
 
 # Show only the resolved config for a unit
-yoe desc openssh --config
+yoe desc mdnsd --config
 
 # Show the build inputs that contribute to the hash
-yoe desc openssh --inputs
+yoe desc mdnsd --inputs
 ```
 
 For an image the selected machine's kernel cannot boot, `desc` says so and
@@ -869,11 +878,11 @@ units with their build status. The home screen has four tabs (`tab` /
 
   NAME           CLASS      MODULE     VERSION    SRC         SIZE  DEPS  STATUS
 → base-files     unit       core       1.0.0                12 KiB    0  ● cached
-  busybox        unit       core       1.37.0    pin        1.2 MiB    2  ● cached
+  busybox        unit       alpine     1.37.0               1.2 MiB    2  ● cached
+  libiio         cmake      core       1.0.0     dev-dirty  420 KiB    2  ● cached
   linux          unit       core       6.6.87    dev       42.1 MiB    1  ▌building...
-  musl           unit       core       1.2.5     dev-mod    650 KiB    0  ● waiting
-  openssl        autotools  core       3.4.1     dev-dirty  5.4 MiB    2  ● cached
-  zlib           autotools  core       1.3.1                120 KiB    0  ● cached
+  mdnsd          autotools  core       1.2       dev-mod     60 KiB    1  ● waiting
+  musl           unit       alpine     1.2.5                650 KiB    0  ● cached
 
   b build  $ shell  e edit  l log  s setup  / search  \ home  S save  q quit
 ```
@@ -1195,8 +1204,8 @@ log. Specify a unit name to view that unit's log.
 
 ```
 yoe log                  # show most recent build log
-yoe log openssl          # show openssl build log
-yoe log openssl -e       # open openssl build log in $EDITOR
+yoe log mdnsd            # show mdnsd build log
+yoe log mdnsd -e         # open mdnsd build log in $EDITOR
 ```
 
 The `-e` / `--edit` flag opens the log in your editor (defaults to `vi`).
@@ -1214,7 +1223,7 @@ the most recent build failure. Specify a unit name to diagnose that unit.
 
 ```
 yoe diagnose             # diagnose most recent failure
-yoe diagnose util-linux  # diagnose util-linux build failure
+yoe diagnose libiio      # diagnose libiio build failure
 ```
 
 Requires `claude` to be in your PATH. Claude Code reads the build log and
@@ -1323,21 +1332,21 @@ beyond `upstream`, `yoe build` uses them directly instead of re-fetching source.
 
 ```sh
 # After building, edit source in place
-yoe build openssh
-cd build/openssh/src
-vim auth.c
-git commit -am "fix auth timeout handling"
+yoe build mdnsd
+cd build/mdnsd/src
+vim src/mdnsd.c
+git commit -am "fix record TTL handling"
 
 # Rebuild uses your local commits
-yoe build openssh
+yoe build mdnsd
 
 # See what you've changed
-yoe dev diff openssh
+yoe dev diff mdnsd
 
 # Extract commits as patch files
-yoe dev extract openssh
-# Writes <unit-dir>/openssh/0001-fix-auth-timeout-handling.patch
-# (alongside openssh.star, so the patches ship with the module that defines it)
+yoe dev extract mdnsd
+# Writes <unit-dir>/mdnsd/0001-fix-record-TTL-handling.patch
+# (alongside mdnsd.star, so the patches ship with the module that defines it)
 # Prints updated patches list for your unit
 
 # Check which units have local modifications
@@ -1356,15 +1365,15 @@ yoe dev status
 
 ```sh
 # Update unit version
-$EDITOR units/openssh.star   # bump version to 9.7p1
+$EDITOR units/mdnsd.star     # bump version to 1.3
 
 # Rebuild fetches new source, applies patches via rebase
-yoe build openssh
+yoe build mdnsd
 
 # If patches conflict, resolve in the git repo
-cd build/openssh/src
+cd build/mdnsd/src
 git rebase --continue
-yoe dev extract openssh         # re-extract clean patches
+yoe dev extract mdnsd           # re-extract clean patches
 ```
 
 **Why this is simpler than Yocto's devtool:**
@@ -1451,7 +1460,7 @@ yoe clean
 yoe clean --all
 
 # Remove only packages for a specific unit
-yoe clean openssh
+yoe clean mdnsd
 ```
 
 Image rootfs builds deliberately leave per-file ownership (e.g.

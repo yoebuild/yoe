@@ -1296,8 +1296,23 @@ func cmdRepo(args []string) {
 		if err != nil {
 			fail("Error: loading signing key: %v", err)
 		}
-		if err := repo.Clean(proj, repoDir, signer, os.Stdout); err != nil {
+		// Clean every distro's subtree, not only the effective distro's:
+		// the keep set spans all of the project's units, and a unit
+		// removed from the project leaves stale packages in each distro
+		// it was built for.
+		keep, err := repo.KeepSet(proj)
+		if err != nil {
 			fail("Error: %v", err)
+		}
+		distroDirs, err := repo.ArchDirs(repo.RepoDir(proj, projectDir()))
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		for _, d := range distroDirs {
+			fmt.Printf("== %s\n", d)
+			if err := repo.Clean(keep, repo.RepoDistroDir(proj, projectDir(), d), signer, os.Stdout); err != nil {
+				fail("Error: %v", err)
+			}
 		}
 	default:
 		fail("Unknown repo subcommand: %s", args[0])
