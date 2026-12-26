@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-26
+
 - **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`
   to `3.25`; existing projects move by changing their module `ref` from `3.21`.
 - **Ubuntu images now build on Ubuntu 26.10 (Stonking Stingray).** New projects
