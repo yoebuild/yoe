@@ -339,6 +339,44 @@ func TestPrepare_StaleCacheFallsThrough(t *testing.T) {
 	}
 }
 
+// TestPrepare_PinWithPatchCommitsRefetches covers a unit whose source
+// changes under a src dir left by an earlier patched build: yoe's patch
+// commits sit past yoe/pin, and the recorded pin state must make Prepare
+// replace the tree rather than mistake those commits for local work.
+func TestPrepare_PinWithPatchCommitsRefetches(t *testing.T) {
+	content := createTestTarball(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(content)
+	}))
+	defer srv.Close()
+
+	projectDir := t.TempDir()
+	t.Setenv("YOE_CACHE", filepath.Join(projectDir, "cache"))
+	srcDir := filepath.Join(projectDir, "build", "alpine", "test-pkg.x86_64", "src")
+	os.MkdirAll(srcDir, 0o755)
+	run(t, srcDir, "git", "init")
+	run(t, srcDir, "git", "config", "user.email", "test@test.com")
+	run(t, srcDir, "git", "config", "user.name", "Test")
+	os.WriteFile(filepath.Join(srcDir, "old.c"), []byte("old\n"), 0o644)
+	run(t, srcDir, "git", "add", "-A")
+	run(t, srcDir, "git", "commit", "-m", "upstream")
+	run(t, srcDir, "git", "tag", "yoe/pin")
+	os.WriteFile(filepath.Join(srcDir, "old.c"), []byte("patched\n"), 0o644)
+	run(t, srcDir, "git", "commit", "-am", "patch 1")
+
+	unit := &yoestar.Unit{
+		Name:    "test-pkg",
+		Version: "1.0",
+		Source:  srv.URL + "/test-1.0.tar.gz",
+	}
+	if _, err := Prepare(projectDir, "x86_64", "alpine", unit, "pin", nil, os.Stdout); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(srcDir, "old.c")); !os.IsNotExist(err) {
+		t.Errorf("old tree was kept; want a fresh prep of the new source")
+	}
+}
+
 func TestVerify(t *testing.T) {
 	content := []byte("test content for verification")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
