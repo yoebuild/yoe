@@ -652,6 +652,13 @@ type Unit struct {
 	// upstream .deb into the project repo's pool/.
 	PassthroughDeb string
 
+	// Pocket names the pocket a feed unit's .deb comes from when that is
+	// not the feed's base suite (an apt_feed with extends): "security"
+	// for trixie-security, "updates" for trixie-updates, or the whole
+	// suite when it is not <codename>-<pocket>. Display only; the Source
+	// URL already carries the suite into the unit hash.
+	Pocket string
+
 	// Dependencies
 	Deps        []string
 	RuntimeDeps []string

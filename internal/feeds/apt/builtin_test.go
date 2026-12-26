@@ -179,6 +179,13 @@ apt_feed(name = "main-security", distro = "debian", url = "https://security.exam
 		if u.Source != c.source {
 			t.Errorf("%s: Source = %q, want %q", c.name, u.Source, c.source)
 		}
+		wantPocket := ""
+		if strings.HasPrefix(c.source, "https://security.example") {
+			wantPocket = "security"
+		}
+		if u.Pocket != wantPocket {
+			t.Errorf("%s: Pocket = %q, want %q", c.name, u.Pocket, wantPocket)
+		}
 		if !strings.Contains(u.Version, strings.SplitN(c.version, "-", 2)[0]) {
 			t.Errorf("%s: Version = %q, want %q", c.name, u.Version, c.version)
 		}

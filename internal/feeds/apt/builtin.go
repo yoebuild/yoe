@@ -306,6 +306,12 @@ func (s *archState) populateBuildFields(u *yoestar.Unit, entry *dpkg.Entry, arch
 		entry.Filename,
 	)
 	u.SHA256 = entry.SHA256
+	if s.feedArgs.extends != "" {
+		// "trixie-security" → "security": every feed of a distro shares
+		// the codename, so it adds nothing to the label. A suite that
+		// is not <codename>-<pocket> is kept whole.
+		u.Pocket = strings.TrimPrefix(s.feedArgs.suite, s.feedArgs.codename+"-")
+	}
 	u.PassthroughAPK = ""    // not an apk
 	u.PassthroughDeb = asset // mirror the upstream .deb into the project pool verbatim
 	// Use the virtual "toolchain" name, not a concrete one: it resolves

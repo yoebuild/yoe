@@ -18,6 +18,8 @@ and this project adheres to
 - **Debian and Ubuntu images get fixes released after the distro release.**
   module-debian and module-ubuntu now include each release's security and
   updates suites, and the newest version of a package wins, as with apt.
+- **The TUI shows which packages come from a security or updates suite**, e.g.
+  `debian.main (security)` in the MODULE column.
 - **`yoe update-feeds` checks every package index against the signed release
   file**, and reads the `.xz` indexes that Debian's security suite publishes.
 - **Common packages now come from each distro instead of source builds.** curl,

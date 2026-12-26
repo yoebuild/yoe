@@ -887,6 +887,11 @@ units with their build status. The home screen has four tabs (`tab` /
   b build  $ shell  e edit  l log  s setup  / search  \ home  S save  q quit
 ```
 
+The MODULE column names the module each unit comes from. A Debian or Ubuntu
+package from the release's security or updates suite shows that suite in
+parentheses, e.g. `debian.main (security)`, so you can see which packages carry
+fixes released after the distro release.
+
 #### Status indicators
 
 | Indicator      | Color          | Meaning                                        |
