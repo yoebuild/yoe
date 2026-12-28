@@ -223,6 +223,10 @@ type Machine struct {
 	// declares none (the QEMU machines, whose console is the terminal
 	// `yoe run` starts in). Host-side only — never part of a unit hash.
 	Serial *SerialConfig
+	// YoeInit configures the yoe-init initramfs for this machine: which disk
+	// it manages and how it treats updates. nil for machines that boot their
+	// root filesystem directly.
+	YoeInit *YoeInitConfig
 }
 
 // SerialConfig is the machine's `serial = serial_config(baud = ...)` block.
@@ -243,6 +247,10 @@ type KernelConfig struct {
 	// for the build's effective distro, since the global provides table is
 	// distro-blind. Mutually exclusive with Unit.
 	DistroUnit map[string]string
+	// Initramfs names a unit whose cpio archive the kernel build embeds
+	// (CONFIG_INITRAMFS_SOURCE). Empty for kernels that mount their root
+	// filesystem directly.
+	Initramfs string
 }
 
 // HasKernel reports whether the machine declares a kernel at all — either the
@@ -677,13 +685,18 @@ type Unit struct {
 	Container     string // default container for all tasks
 	ContainerArch string // "target" or "host"
 	Sandbox       bool   // use bwrap sandbox inside container (default false)
-	Shell         string // shell for build commands: "sh" (default) or "bash"
-	Tasks         []Task
-	Provides      []string // virtual package names this unit satisfies (e.g., "linux", "ssh")
-	Replaces      []string // package names whose files this unit may overwrite at install time
-	Module        string   // module that registered this unit (empty = project root)
-	ModuleIndex   int      // priority for shadowing/provides resolution: modules use 1..N (declaration order, last wins among modules), project root uses N+1 (highest)
-	DefinedIn     string   // directory containing the .star file that defined this unit
+	// NeedsRepo marks a unit whose build installs packages from the
+	// project repo (apk add -X $REPO), as an initramfs does. The build
+	// regenerates the repo index before such a unit, the way it does
+	// before an image.
+	NeedsRepo   bool
+	Shell       string // shell for build commands: "sh" (default) or "bash"
+	Tasks       []Task
+	Provides    []string // virtual package names this unit satisfies (e.g., "linux", "ssh")
+	Replaces    []string // package names whose files this unit may overwrite at install time
+	Module      string   // module that registered this unit (empty = project root)
+	ModuleIndex int      // priority for shadowing/provides resolution: modules use 1..N (declaration order, last wins among modules), project root uses N+1 (highest)
+	DefinedIn   string   // directory containing the .star file that defined this unit
 
 	// Artifact metadata
 	Services    []string
@@ -733,6 +746,9 @@ type Partition struct {
 	Size     string // "64M", "fill", etc.
 	Root     bool
 	Contents []string
+	// Role tells yoe-init what the partition is for: "boot", "rootfs", or
+	// "data". Empty on machines that do not use yoe-init.
+	Role string
 }
 
 // Step is a single build action — shell command, Starlark function, or install step.
@@ -811,12 +827,6 @@ type CommandArg struct {
 	Default  string
 	Required bool
 	IsBool   bool
-}
-
-var validArchitectures = map[string]bool{
-	"arm64":   true,
-	"riscv64": true,
-	"x86_64":  true,
 }
 
 // validScopes enumerates the accepted values of a unit's `scope` kwarg.

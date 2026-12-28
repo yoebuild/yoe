@@ -222,6 +222,9 @@ described inline: the unit owns the source, the patches, and the build
 steps, and the machine only says which one to use.
 ```
 
+`arch` is one of `x86_64`, `arm64`, `armv7` (32-bit hard-float Arm), or
+`riscv64`.
+
 `serial` declares the board's console speed for the host-side serial capture
 (the TUI's Serial tab and `yoe serial`). `baud` is required when the block is
 present; omit the block for a machine with no console yoe should capture. Which

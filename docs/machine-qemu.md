@@ -4,6 +4,7 @@
 targets: `qemu-arm64` and `qemu-x86_64`. Neither corresponds to physical
 hardware — both target QEMU's emulated `virt`/`q35` machines and exist to let
 you iterate on userspace and the kernel without booting real silicon each time.
+A third, `qemu-armv7`, covers 32-bit Arm boards and builds Alpine images only.
 
 This page covers what each machine ships, how the boot path differs between
 them, and what `yoe qemu` actually does at run time.
@@ -11,6 +12,7 @@ them, and what `yoe qemu` actually does at run time.
 Machine descriptors live at:
 
 - `modules/module-core/machines/qemu-arm64.star`
+- `modules/module-core/machines/qemu-armv7.star`
 - `modules/module-core/machines/qemu-x86_64.star`
 
 Both lean entirely on `module-core` and `module-alpine` — no board-specific BSP
@@ -105,6 +107,24 @@ with an actionable message rather than launching a guest that never prints. Bare
 The single ext4 partition becomes `/dev/vda1` through QEMU's virtio-blk disk.
 The disk is presented to the guest as a raw image file, attached with
 `-drive file=...,format=raw,if=virtio`.
+
+## qemu-armv7
+
+`qemu-armv7` is a 32-bit hard-float Arm guest on QEMU's `virt` machine, for
+working on software bound for Cortex-A7 and similar boards. It boots the same
+way as `qemu-arm64`: direct `-kernel` boot of the image's `/boot/vmlinuz`, here
+a `zImage` built from `multi_v7_defconfig`, with the root filesystem on
+`/dev/vda1` and the console on `ttyAMA0`.
+
+Two things differ from `qemu-arm64`:
+
+- **Alpine only.** The kernel names only the Alpine `linux` unit, so the machine
+  builds Alpine images; Debian and Ubuntu images report that they are not
+  buildable on it.
+- **1 GB of RAM.** `multi_v7_defconfig` builds a kernel without LPAE, which
+  addresses less than 4 GB.
+
+The guest runs under TCG emulation on x86_64 and arm64 hosts.
 
 ## qemu-x86_64
 
@@ -207,8 +227,8 @@ for the same guest port.
 
 The launcher in `internal/device/qemu.go`:
 
-1. Picks the binary by arch: `qemu-system-aarch64`, `qemu-system-x86_64`, or
-   `qemu-system-riscv64`.
+1. Picks the binary by arch: `qemu-system-aarch64`, `qemu-system-arm`,
+   `qemu-system-x86_64`, or `qemu-system-riscv64`.
 2. Builds the arg list: `-machine`, `-cpu`, `-m`, `-nographic` by default (or
    `-device virtio-vga -serial mon:stdio` when `yoe run --display` is set, which
    lets QEMU open its native window and still leaves the serial console muxed
@@ -246,6 +266,8 @@ image is regenerated, the guest starts clean.
   ARM64-only paths in code) without finding a board. It runs under TCG (software
   emulation) on x86 hosts, which is slow but faithful. On aarch64 hosts (an
   Apple Silicon Mac, an Ampere server) it uses KVM and is fast.
+- **qemu-armv7** is for 32-bit Arm userspace: 32-bit `time_t` and pointer
+  assumptions, alignment, and packages Alpine builds differently on armv7.
 - For anything physical-board-shaped — secure boot, vendor blobs, display, real
   I/O — use the actual board's machine descriptor.
 

@@ -33,7 +33,10 @@
 package apt
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -228,6 +231,16 @@ func (s *archState) cacheFor(arch string) (*archCache, error) {
 		return nil, fmt.Errorf("apt_feed: %w", err)
 	}
 	debArch := archpkg.Deb(arch)
+	// A feed with no directory for this arch carries no packages for it
+	// (Debian and Ubuntu feeds are mirrored only for the arches their
+	// images build for). Lookups then report the package as not found,
+	// which names it. An arch directory without its index is a broken
+	// checkout, and still fails.
+	if _, err := os.Stat(filepath.Join(s.indexRoot, debArch)); errors.Is(err, fs.ErrNotExist) {
+		c := &archCache{provides: dpkg.BuildProvidesTable(nil), byName: map[string]*dpkg.Entry{}}
+		s.byArch[arch] = c
+		return c, nil
+	}
 	indexPath := filepath.Join(s.indexRoot, debArch, "Packages")
 	entries, err := dpkg.ParseIndexFile(indexPath)
 	if err != nil {

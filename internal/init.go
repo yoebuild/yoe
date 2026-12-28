@@ -134,6 +134,14 @@ func createMachineFile(projectDir, name string) error {
     qemu = qemu_config(machine = "virt", cpu = "host", memory = "4G", display = "none"),
 )
 `, name)
+	case name == "qemu-armv7" || name == "armv7":
+		content = fmt.Sprintf(`machine(
+    name = %q,
+    arch = "armv7",
+    kernel = kernel(unit = "linux-qemu", cmdline = "console=ttyAMA0 root=/dev/vda1 rw"),
+    qemu = qemu_config(machine = "virt", cpu = "host", memory = "1G", display = "none"),
+)
+`, name)
 	case name == "qemu-riscv64" || name == "riscv64":
 		content = fmt.Sprintf(`machine(
     name = %q,

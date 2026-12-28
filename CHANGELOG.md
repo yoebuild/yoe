@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Alpine images build for 32-bit Arm (armv7).** Machines can set
+  `arch = "armv7"` for Cortex-A7 and similar boards, and the new `qemu-armv7`
+  machine runs them under QEMU. Debian and Ubuntu images are not available on
+  armv7.
+- **Projects load on every architecture, even when some units have no build for
+  it.** A prebuilt-binary unit with no upstream release for the target arch
+  stops only when it is built, and a feed without packages for an arch reports
+  the missing package by name.
+
 ## [0.16.0] - 2026-12-26
 
 - **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`

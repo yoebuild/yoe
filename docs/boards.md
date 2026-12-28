@@ -13,6 +13,7 @@ the boot chain, the BSP units, and how to get a console.
 | Board                                      | Machine         | SoC / CPU                       | Module        | Boot media         | Console           | Distros                | Status                             |
 | ------------------------------------------ | --------------- | ------------------------------- | ------------- | ------------------ | ----------------- | ---------------------- | ---------------------------------- |
 | [QEMU arm64](machine-qemu.md#qemu-arm64)   | `qemu-arm64`    | QEMU `virt`, arm64              | `module-core` | virtio disk        | `ttyAMA0`         | Alpine, Debian, Ubuntu | Boots; CI-tested                   |
+| [QEMU armv7](machine-qemu.md#qemu-armv7)   | `qemu-armv7`    | QEMU `virt`, 32-bit Arm         | `module-core` | virtio disk        | `ttyAMA0`         | Alpine                 | Builds                             |
 | [QEMU x86_64](machine-qemu.md#qemu-x86_64) | `qemu-x86_64`   | QEMU `q35`, x86_64 (KVM)        | `module-core` | virtio disk        | `ttyS0`           | Alpine, Debian, Ubuntu | Boots; CI-tested                   |
 | [Raspberry Pi 4](machine-rpi.md)           | `raspberrypi4`  | BCM2711, 4x Cortex-A72          | `module-bsp`  | microSD            | `ttyS0`, 115200   | Any                    | Boots on hardware                  |
 | [Raspberry Pi 5](machine-rpi.md)           | `raspberrypi5`  | BCM2712, 4x Cortex-A76          | `module-bsp`  | microSD            | `ttyAMA0`, 115200 | Any                    | Boots on hardware                  |
@@ -27,12 +28,13 @@ buildable on it. See
 
 ## QEMU
 
-`qemu-arm64` and `qemu-x86_64` are the default development and CI targets. They
-need no hardware and start with `yoe run`. `qemu-x86_64` runs at near-native
-speed under KVM on an x86 host and boots through SeaBIOS and syslinux, as
-legacy-BIOS hardware does. `qemu-arm64` catches arm64-specific issues; it runs
-under software emulation on x86 hosts and under KVM on arm64 hosts. Both default
-to 4 GB RAM and forward SSH to host port 2222.
+`qemu-arm64` and `qemu-x86_64` are the default development and CI targets;
+`qemu-armv7` covers 32-bit Arm and builds Alpine images only. They need no
+hardware and start with `yoe run`. `qemu-x86_64` runs at near-native speed under
+KVM on an x86 host and boots through SeaBIOS and syslinux, as legacy-BIOS
+hardware does. `qemu-arm64` catches arm64-specific issues; it runs under
+software emulation on x86 hosts and under KVM on arm64 hosts. Both default to 4
+GB RAM and forward SSH to host port 2222.
 
 Details: [QEMU Machines](machine-qemu.md).
 

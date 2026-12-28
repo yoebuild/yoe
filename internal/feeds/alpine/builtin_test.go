@@ -198,3 +198,35 @@ alpine_feed(name = "main")  # missing url, branch, section, index`,
 		t.Errorf("err: %v, want alpine_feed in message", err)
 	}
 }
+
+// A feed that has no directory for the machine's arch carries no
+// packages for it: lookups miss cleanly, so the resolver can try other
+// modules and report an unresolved name. An arch directory that exists
+// without its APKINDEX is a broken checkout and still fails.
+func TestAlpineFeed_MissingArchDir(t *testing.T) {
+	dir := projectWithFeed(t)
+	machine := `machine(name = "qemu-x86_64", arch = "armv7")`
+	if err := os.WriteFile(filepath.Join(dir, "machines/qemu.star"), []byte(machine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	proj, err := yoestar.LoadProject(dir, yoestar.WithBuiltin("alpine_feed", Builtin))
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	sm := proj.SyntheticModules[0]
+	u, err := sm.Lookup("musl")
+	if err != nil || u != nil {
+		t.Fatalf("Lookup musl on armv7 with no armv7 dir: got (%v, %v), want (nil, nil)", u, err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(dir, "modules/alpine/feeds/main/armv7"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proj, err = yoestar.LoadProject(dir, yoestar.WithBuiltin("alpine_feed", Builtin))
+	if err != nil {
+		t.Fatalf("LoadProject: %v", err)
+	}
+	if _, err := proj.SyntheticModules[0].Lookup("musl"); err == nil {
+		t.Fatal("Lookup with an empty armv7 dir: got nil error, want a load error")
+	}
+}

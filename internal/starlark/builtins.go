@@ -7,6 +7,8 @@ import (
 
 	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
+
+	archpkg "github.com/yoebuild/yoe/internal/arch"
 )
 
 // builtins returns the predeclared names available in all .star files.
@@ -21,6 +23,7 @@ func (e *Engine) builtins() starlark.StringDict {
 		"kernel":           starlark.NewBuiltin("kernel", fnKernel),
 		"qemu_config":      starlark.NewBuiltin("qemu_config", fnQEMUConfig),
 		"serial_config":    starlark.NewBuiltin("serial_config", fnSerialConfig),
+		"yoe_init_config":  starlark.NewBuiltin("yoe_init_config", fnYoeInitConfig),
 		"unit":             starlark.NewBuiltin("unit", e.fnUnit),
 		"image":            starlark.NewBuiltin("image", e.fnImage),
 		"partition":        starlark.NewBuiltin("partition", fnPartition),
@@ -29,6 +32,7 @@ func (e *Engine) builtins() starlark.StringDict {
 		"arg":              starlark.NewBuiltin("arg", fnArg),
 		"run":              starlark.NewBuiltin("run", fnRunPlaceholder),
 		"dir_size_mb":      starlark.NewBuiltin("dir_size_mb", fnDirSizeMBPlaceholder),
+		"package_update":   starlark.NewBuiltin("package_update", fnPackageUpdatePlaceholder),
 		"install_file":     starlark.NewBuiltin("install_file", fnInstallFile),
 		"install_template": starlark.NewBuiltin("install_template", fnInstallTemplate),
 		"resolve_closure":  starlark.NewBuiltin("resolve_closure", e.fnResolveClosure),
@@ -82,6 +86,19 @@ func fnDirSizeMBPlaceholder(thread *starlark.Thread, b *starlark.Builtin, args s
 		}
 	}
 	return nil, fmt.Errorf("dir_size_mb() can only be called at build time (inside a task function)")
+}
+
+// fnPackageUpdatePlaceholder mirrors fnRunPlaceholder for package_update(),
+// which writes an update bundle from a task function at build time.
+func fnPackageUpdatePlaceholder(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if thread.Local("yoe.sandbox") != nil {
+		if fn := thread.Local("yoe.package_update"); fn != nil {
+			if callable, ok := fn.(starlark.Callable); ok {
+				return starlark.Call(thread, callable, args, kwargs)
+			}
+		}
+	}
+	return nil, fmt.Errorf("package_update() can only be called at build time (inside a task function)")
 }
 
 // --- Helper: extract keyword args ---
@@ -281,6 +298,7 @@ var unitFields = []struct {
 	{"container", func(u *Unit, kw []starlark.Tuple) { u.Container = kwString(kw, "container") }},
 	{"container_arch", func(u *Unit, kw []starlark.Tuple) { u.ContainerArch = kwString(kw, "container_arch") }},
 	{"sandbox", func(u *Unit, kw []starlark.Tuple) { u.Sandbox = kwBool(kw, "sandbox") }},
+	{"needs_repo", func(u *Unit, kw []starlark.Tuple) { u.NeedsRepo = kwBool(kw, "needs_repo") }},
 	{"shell", func(u *Unit, kw []starlark.Tuple) { u.Shell = kwString(kw, "shell") }},
 	{"provides", func(u *Unit, kw []starlark.Tuple) { u.Provides = kwStringList(kw, "provides") }},
 	{"replaces", func(u *Unit, kw []starlark.Tuple) { u.Replaces = kwStringList(kw, "replaces") }},
@@ -358,6 +376,7 @@ func parsePartitions(v starlark.Value) []Partition {
 			Type:     structString(st, "type"),
 			Size:     structString(st, "size"),
 			Contents: structStringList(st, "contents"),
+			Role:     structString(st, "role"),
 		}
 		if rv, err := st.Attr("root"); err == nil {
 			if b, ok := rv.(starlark.Bool); ok {
@@ -560,6 +579,10 @@ func fnSerialConfig(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, k
 	return makeStruct("serial_config", kwargs), nil
 }
 
+func fnYoeInitConfig(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	return makeStruct("yoe_init_config", kwargs), nil
+}
+
 func fnPartition(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	return makeStruct("partition", kwargs), nil
 }
@@ -729,8 +752,8 @@ func (e *Engine) fnMachine(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 	if name == "" {
 		return nil, fmt.Errorf("machine() requires name")
 	}
-	if !validArchitectures[arch] {
-		return nil, fmt.Errorf("machine %q: invalid arch %q (valid: arm64, riscv64, x86_64)", name, arch)
+	if err := archpkg.Validate(arch); err != nil {
+		return nil, fmt.Errorf("machine %q: %w", name, err)
 	}
 
 	kernelS := kwStruct(kwargs, "kernel")
@@ -741,6 +764,7 @@ func (e *Engine) fnMachine(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 		Cmdline:    structString(kernelS, "cmdline"),
 		Provides:   structString(kernelS, "provides"),
 		DistroUnit: structStringMap(kernelS, "distro_unit"),
+		Initramfs:  structString(kernelS, "initramfs"),
 	}
 	// `unit` and `distro_unit` are two spellings of "which unit provides this
 	// kernel" — one flat, one per-distro. Setting both is ambiguous.
@@ -794,6 +818,17 @@ func (e *Engine) fnMachine(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 				return nil, fmt.Errorf("machine %q: serial requires baud (a positive int, e.g. serial_config(baud = 115200))", name)
 			}
 			m.Serial = &SerialConfig{Baud: baud}
+		case "yoe_init":
+			s, ok := kv[1].(*starlarkstruct.Struct)
+			if !ok {
+				return nil, fmt.Errorf("machine %q: yoe_init must be yoe_init_config(...)", name)
+			}
+			m.YoeInit = parseYoeInitConfig(s)
+		}
+	}
+	if m.YoeInit != nil {
+		if err := m.validateYoeInit(); err != nil {
+			return nil, err
 		}
 	}
 

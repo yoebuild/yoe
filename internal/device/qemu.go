@@ -106,8 +106,8 @@ type QEMUOptions struct {
 	// DiskSize, if non-empty, is the size to grow the QEMU-side image
 	// copy to before launch. Format is the usual K/M/G suffix (e.g. "8G").
 	// The built disk.img is left untouched so `yoe flash` keeps writing
-	// only the partition-sized image; the grown copy lives alongside as
-	// disk.run.img and is reused across runs. Enables on-target
+	// only the partition-sized image; the grown copy lives beside the
+	// destdir as <image>.run.img and is reused across runs. Enables on-target
 	// grow-rootfs to actually have free space to extend into.
 	// Empty string disables the copy (yoe run uses disk.img directly).
 	DiskSize string
@@ -123,6 +123,15 @@ type QEMUOptions struct {
 	// defaultBootTestTimeout. Generous by default because a host without
 	// /dev/kvm falls back to TCG emulation, which boots several times slower.
 	BootTestTimeout time.Duration
+	// USBDrives are raw disk images attached as USB mass-storage devices,
+	// in addition to the image's own disk. yoe-init scans them for update
+	// bundles, so this is how an update is tried under QEMU.
+	USBDrives []string
+	// KeepDisk reuses the existing run copy of the disk even when the image
+	// has been rebuilt since. The run copy then behaves like a deployed
+	// unit's disk: it keeps its installed version and data, so a newer
+	// build can be applied to it as an update.
+	KeepDisk bool
 }
 
 // RunQEMU launches an image in QEMU.
@@ -165,8 +174,9 @@ func RunQEMU(proj *yoestar.Project, unitName, machineName, projectDir string, op
 	// Optionally grow a side-by-side copy of the image so grow-rootfs on
 	// the guest has free space to extend the partition into. Leaves the
 	// original disk.img untouched.
+	builtImg := imgPath
 	if opts.DiskSize != "" {
-		grown, err := ensureGrownQEMUImage(imgPath, opts.DiskSize)
+		grown, err := ensureGrownQEMUImage(imgPath, opts.DiskSize, opts.KeepDisk)
 		if err != nil {
 			return fmt.Errorf("growing QEMU image: %w", err)
 		}
@@ -175,7 +185,7 @@ func RunQEMU(proj *yoestar.Project, unitName, machineName, projectDir string, op
 
 	qemuBin := qemuBinary(machine.Arch)
 
-	// Direct kernel boot (arm64/riscv64 with no firmware) needs the kernel
+	// Direct kernel boot (arm64/armv7/riscv64 with no firmware) needs the kernel
 	// and, for distros that boot through an initramfs (Debian), the initrd.
 	// Both live in the built image's own /boot, so pull them straight from
 	// the unpacked rootfs beside the .img rather than guessing a separate
@@ -184,7 +194,9 @@ func RunQEMU(proj *yoestar.Project, unitName, machineName, projectDir string, op
 	hostKernel, hostInitrd := "", ""
 	needsDirectBoot := machine.QEMU == nil || machine.QEMU.Firmware == ""
 	if needsDirectBoot && machine.Kernel.HasKernel() {
-		hostKernel, hostInitrd = findBootKernel(imgPath)
+		// Located from the built image: the run copy lives outside the
+		// destdir that holds the unpacked rootfs.
+		hostKernel, hostInitrd = findBootKernel(builtImg)
 	}
 
 	// Build common QEMU args (without paths — those differ host vs container)
@@ -364,11 +376,12 @@ func aarch64UEFIFirmware() string {
 	return ""
 }
 
-// ensureGrownQEMUImage copies src to a side file (src with `.run` inserted
-// before the extension) and grows it sparsely to targetSize. If the side
-// file already exists and is at least targetSize bytes AND newer than src,
-// it's reused. Returns the path to the side file.
-func ensureGrownQEMUImage(src, targetSize string) (string, error) {
+// ensureGrownQEMUImage copies src to a side file (`.run` inserted before the
+// extension, in the directory above src's) and grows it sparsely to
+// targetSize. If the side file already exists and is at least targetSize
+// bytes AND newer than src, it's reused; with keep, an older one is reused
+// too. Returns the path to the side file.
+func ensureGrownQEMUImage(src, targetSize string, keep bool) (string, error) {
 	targetBytes, err := parseSizeBytes(targetSize)
 	if err != nil {
 		return "", fmt.Errorf("parsing disk size %q: %w", targetSize, err)
@@ -384,13 +397,16 @@ func ensureGrownQEMUImage(src, targetSize string) (string, error) {
 	}
 
 	ext := filepath.Ext(src)
-	dst := strings.TrimSuffix(src, ext) + ".run" + ext
+	// The run copy lives beside the destdir, not in it: a rebuild clears the
+	// destdir, and a kept run disk has to survive that.
+	base := strings.TrimSuffix(filepath.Base(src), ext) + ".run" + ext
+	dst := filepath.Join(filepath.Dir(filepath.Dir(src)), base)
 
 	// Reuse an existing side file when it's at least target size AND not
 	// stale relative to the source. A rebuild updates src's mtime, which
 	// invalidates the cached copy.
 	if dstInfo, err := os.Stat(dst); err == nil {
-		if dstInfo.Size() >= targetBytes && dstInfo.ModTime().After(srcInfo.ModTime()) {
+		if dstInfo.Size() >= targetBytes && (keep || dstInfo.ModTime().After(srcInfo.ModTime())) {
 			return dst, nil
 		}
 		_ = os.Remove(dst)
@@ -475,6 +491,8 @@ func qemuBinary(arch string) string {
 	switch arch {
 	case "arm64":
 		return "qemu-system-aarch64"
+	case "armv7":
+		return "qemu-system-arm"
 	case "riscv64":
 		return "qemu-system-riscv64"
 	default:
@@ -499,6 +517,14 @@ func QEMUBinary(arch string) string { return qemuBinary(arch) }
 func BuildQEMUArgs(machine *yoestar.Machine, opts QEMUOptions, imgPath, kernelPath, initrdPath string) []string {
 	a := baseQEMUArgs(machine, opts)
 	a = append(a, "-drive", fmt.Sprintf("file=%s,format=raw,if=virtio", imgPath))
+	if len(opts.USBDrives) > 0 {
+		a = append(a, "-device", "qemu-xhci,id=yoeusb")
+		for i, path := range opts.USBDrives {
+			a = append(a,
+				"-drive", fmt.Sprintf("file=%s,format=raw,if=none,id=yoeusb%d", path, i),
+				"-device", fmt.Sprintf("usb-storage,bus=yoeusb.0,drive=yoeusb%d", i))
+		}
+	}
 
 	// Merge machine-defined ports with extra ports. An extra entry whose
 	// guest port matches a machine forward replaces it (qemu-in-qemu).
@@ -512,7 +538,7 @@ func BuildQEMUArgs(machine *yoestar.Machine, opts QEMUOptions, imgPath, kernelPa
 	a = append(a, "-device", "virtio-net-pci,netdev=net0")
 
 	// Direct kernel boot: when no firmware is configured, pass -kernel and
-	// -append for architectures that need it (arm64, riscv64). Skipped if
+	// -append for architectures that need it (arm64, armv7, riscv64). Skipped if
 	// the caller couldn't resolve a kernel path.
 	needsDirectBoot := machine.QEMU == nil || machine.QEMU.Firmware == ""
 	if needsDirectBoot && machine.Kernel.HasKernel() && kernelPath != "" {
@@ -589,7 +615,7 @@ func baseQEMUArgs(machine *yoestar.Machine, opts QEMUOptions) []string {
 		}
 	} else {
 		switch machine.Arch {
-		case "arm64", "riscv64":
+		case "arm64", "armv7", "riscv64":
 			args = append(args, "-machine", "virt")
 		default:
 			args = append(args, "-machine", "q35")

@@ -97,6 +97,7 @@ module_info(name = "alpine")
 _ALPINE_KEYS = [
     "keys/alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub",  # x86_64
     "keys/alpine-devel@lists.alpinelinux.org-616ae350.rsa.pub",  # aarch64
+    "keys/alpine-devel@lists.alpinelinux.org-616adfeb.rsa.pub",  # armv7
 ]
 
 alpine_feed(
@@ -118,8 +119,12 @@ alpine_feed(
 )
 ```
 
-Alpine signs each arch's APKINDEX with a separate key, so both are listed —
+Alpine signs each arch's APKINDEX with a separate key, so each is listed —
 `update-feeds` accepts whichever the upstream mirror serves for a given arch.
+
+module-alpine carries indexes for `x86_64`, `aarch64`, and `armv7`. A feed with
+no `<arch>/` directory carries no packages for that arch, so a package an image
+asks for is reported as unresolved by name.
 
 The composed module name is `<parent>.<feed-name>` — `alpine.main`,
 `alpine.community`. The resolver consults synthetic modules after every real

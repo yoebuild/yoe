@@ -193,7 +193,7 @@ func containerRunArgs(cfg ContainerRunConfig) ([]string, error) {
 	// image, which fails opaquely as "exec format error". Passing --platform
 	// unconditionally makes container selection explicit and forces docker to
 	// fetch the matching variant of a multi-arch tag.
-	args = append(args, "--platform", "linux/"+arch)
+	args = append(args, "--platform", archpkg.Platform(arch))
 
 	if !cfg.NoUser {
 		u, err := user.Current()
@@ -265,14 +265,14 @@ func RegisterBinfmt(w io.Writer) error {
 
 	fmt.Fprintln(w, "[yoe] registering binfmt_misc handlers...")
 	cmd := exec.Command(runtime, "run", "--privileged", "--rm",
-		"tonistiigi/binfmt", "--install", "arm64,riscv64")
+		"tonistiigi/binfmt", "--install", "arm64,arm,riscv64")
 	cmd.Stdout = w
 	cmd.Stderr = w
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("registering binfmt: %w", err)
 	}
 
-	fmt.Fprintln(w, "Done. Registered: arm64, riscv64")
+	fmt.Fprintln(w, "Done. Registered: arm64, armv7, riscv64")
 	return nil
 }
 
