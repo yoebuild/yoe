@@ -27,6 +27,10 @@ and this project adheres to
 - **Partitions can turn off ext4 features.** `partition(features = [...])`
   passes features to `mkfs.ext4 -O`, for bootloaders that cannot read newer ext4
   filesystems.
+- **`yoe module sync` follows a changed module `ref` again.** A module that had
+  been in dev mode and switched back could stay on its old branch. Modules still
+  in dev mode now show a warning when their branch differs from the project's
+  `ref`.
 
 ## [0.16.0] - 2026-12-26
 

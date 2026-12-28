@@ -603,11 +603,13 @@ sets up the connectivity and leaves your working tree alone.
 `yoe module sync` respects that. A module in dev mode is fast-forwarded along
 the branch it is on — the equivalent of `git pull --ff-only` — instead of being
 checked out onto the declared ref, and the sync listing names each module it
-handled this way. When the pull cannot fast-forward because you have commits of
-your own or edits in the tree, yoe reports the reason and leaves the clone
-untouched; sync continues with the remaining modules. To go back to the declared
-ref, switch the module out of dev mode, which prompts before discarding
-anything.
+handled this way. It also warns when that branch differs from the declared ref,
+which is what you see after changing a module's `ref` in `PROJECT.star` while
+the module is still in dev mode. When the pull cannot fast-forward because you
+have commits of your own or edits in the tree, yoe reports the reason and leaves
+the clone untouched; sync continues with the remaining modules. To go back to
+the declared ref, switch the module out of dev mode, which prompts before
+discarding anything.
 
 **Local overrides:** Modules with `local = "..."` in PROJECT.star skip fetching
 entirely and use the local directory. `yoe module list` shows these as

@@ -64,7 +64,7 @@ func Sync(modules []yoestar.ModuleRef, w io.Writer) (map[string]string, error) {
 			// A module the user switched to dev mode is theirs. Bring
 			// it up to date the way they would by hand and leave the
 			// working tree alone if that is not possible.
-			pullDevModule(moduleDir, name, state, w)
+			pullDevModule(moduleDir, name, ref, state, w)
 		} else {
 			// Pin mode: yoe owns this tree, so put it on the declared ref.
 			fmt.Fprintf(w, "  %-20s fetching %s...\n", name, ref)
@@ -76,6 +76,9 @@ func Sync(modules []yoestar.ModuleRef, w io.Writer) (map[string]string, error) {
 			cmd.Stderr = os.Stderr
 			if err := cmd.Run(); err != nil {
 				return nil, fmt.Errorf("checking out %s in module %s: %w", ref, name, err)
+			}
+			if err := reanchorPinTag(moduleDir); err != nil {
+				return nil, fmt.Errorf("moving %s tag in module %s: %w", source.PinTag, name, err)
 			}
 		}
 
@@ -116,6 +119,11 @@ func cloneModule(url, ref, dest string, w io.Writer) error {
 // counts as dev: an unclassifiable tree the user has claimed is exactly
 // the one to leave alone. Anything else reads as StateEmpty and takes
 // the pin path, where yoe-managed trees belong.
+//
+// A clean clone with no recorded toggle is a pin. DetectState guesses dev
+// for any clone that has an origin, but every module clone has one, and
+// entering dev mode always writes the state file. Edits or commits found
+// without a state file still read as dev so sync leaves them alone.
 func moduleState(moduleDir string) source.State {
 	cached := ReadState(moduleDir)
 	state, err := source.DetectState(moduleDir, cached)
@@ -125,7 +133,27 @@ func moduleState(moduleDir string) source.State {
 		}
 		return source.StateEmpty
 	}
+	if state == source.StateDev && cached == source.StateEmpty {
+		return source.StatePin
+	}
 	return state
+}
+
+// reanchorPinTag moves an existing pin tag to HEAD after yoe places a
+// pin-mode clone on its declared ref. The tag is left behind when a module
+// returns from dev mode; if it stayed on the old commit, the upstream
+// commits between it and HEAD would read as the user's own work on the
+// next sync. A clone that was never in dev mode has no tag and needs none.
+func reanchorPinTag(moduleDir string) error {
+	out, err := gitutil.Run(moduleDir, "tag", "--list", source.PinTag)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "" {
+		return nil
+	}
+	_, err = gitutil.Run(moduleDir, "tag", "-f", source.PinTag, "HEAD")
+	return err
 }
 
 // pullDevModule reports a dev-mode module and fast-forwards it, keeping
@@ -136,8 +164,16 @@ func moduleState(moduleDir string) source.State {
 // sync failure: leaving the work untouched is the correct result, so
 // this reports what happened and returns. Only the pin path, where yoe
 // owns the tree, treats a checkout failure as fatal.
-func pullDevModule(moduleDir, name string, state source.State, w io.Writer) {
+func pullDevModule(moduleDir, name, ref string, state source.State, w io.Writer) {
 	fmt.Fprintf(w, "  %-20s dev mode — pulling instead of checking out\n", name)
+	// Following the user's branch is intended, but a project whose declared
+	// ref has since changed would otherwise build the old one unnoticed.
+	// Prints nothing on a detached HEAD, where there is no branch to name.
+	if branch, err := gitutil.Run(moduleDir, "branch", "--show-current"); err == nil {
+		if branch = strings.TrimSpace(branch); branch != "" && branch != ref {
+			fmt.Fprintf(w, "  %-20s warning: on branch %s, but the project declares ref %s; switch the module out of dev mode to use it\n", name, branch, ref)
+		}
+	}
 	summary, err := pullDevClone(moduleDir, state)
 	if err != nil {
 		fmt.Fprintf(w, "  %-20s dev mode — left as-is: %s\n", name, err)
