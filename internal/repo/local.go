@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yoebuild/yoe/internal/arch"
 	"github.com/yoebuild/yoe/internal/artifact"
 	"github.com/yoebuild/yoe/internal/fsutil"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
@@ -243,6 +244,80 @@ func Info(repoDir, pkgName string, w io.Writer) error {
 	return fmt.Errorf("package %q not found in repository", pkgName)
 }
 
+// KeepSet returns the file names of every package the project can
+// currently produce: each feed package's upstream file name, and for a
+// source unit `<name>-<version>-r<release>.apk` (Alpine) or
+// `<name>_<version>_<debarch>.deb` (apt pool). Clean removes anything not in it.
+//
+// Feed units are materialized lazily during builds, so AllUnits alone
+// holds only the ones some build has resolved. Every feed module's full
+// catalog is walked here as well; otherwise a current feed package that
+// this process has not looked up would be treated as stale. AllUnits
+// iterates UnitsByModule directly, so cross-module same-name variants
+// (alpine.main and debian.main both defining libssl3) each contribute
+// their own file name.
+func KeepSet(proj *yoestar.Project) (map[string]struct{}, error) {
+	if proj == nil {
+		return nil, fmt.Errorf("KeepSet requires a loaded project")
+	}
+	debArches := []string{"all", "noarch"}
+	for _, a := range arch.Supported() {
+		debArches = append(debArches, arch.Deb(a))
+	}
+	keep := map[string]struct{}{}
+	add := func(u *yoestar.Unit) {
+		// A feed package is published under its upstream file name and
+		// nothing else. Synthesizing source-unit names for it would let a
+		// removed source unit's leftover survive whenever its version
+		// matches another distro's feed (Alpine's less 710 keeping a
+		// yoe-built less_710_amd64.deb in the Debian pool).
+		if u.PassthroughAPK != "" || u.PassthroughDeb != "" {
+			if u.PassthroughAPK != "" {
+				keep[filepath.Base(u.PassthroughAPK)] = struct{}{}
+			}
+			if u.PassthroughDeb != "" {
+				// The unit carries one architecture's upstream file
+				// name; the pool holds the same package for each
+				// architecture the project builds.
+				base := filepath.Base(u.PassthroughDeb)
+				keep[base] = struct{}{}
+				for _, from := range debArches {
+					stem, ok := strings.CutSuffix(base, "_"+from+".deb")
+					if !ok {
+						continue
+					}
+					for _, to := range debArches {
+						keep[stem+"_"+to+".deb"] = struct{}{}
+					}
+				}
+			}
+			return
+		}
+		if u.Version == "" {
+			return
+		}
+		keep[fmt.Sprintf("%s-%s-r%d.apk", u.Name, u.Version, u.Release)] = struct{}{}
+		for _, da := range debArches {
+			keep[fmt.Sprintf("%s_%s_%s.deb", u.Name, u.Version, da)] = struct{}{}
+		}
+	}
+	for _, u := range proj.AllUnits() {
+		add(u)
+	}
+	for _, sm := range proj.SyntheticModules {
+		for _, name := range sm.Names() {
+			// A package whose dependencies do not resolve cannot be
+			// built, so it cannot be in the repo as a current package;
+			// leaving it out of the keep set is correct.
+			u, err := sm.Lookup(name)
+			if err == nil && u != nil {
+				add(u)
+			}
+		}
+	}
+	return keep, nil
+}
+
 // Clean drops .apk files in repoDir that are not produced by any current
 // project unit, then regenerates APKINDEX for every arch we touched. The
 // "expected" filename for a unit is `<name>-<version>-r<release>.apk`,
@@ -257,24 +332,7 @@ func Info(repoDir, pkgName string, w io.Writer) error {
 // from before switching to the module-alpine prebuilt). The APKINDEX is
 // always rebuilt from the surviving files via GenerateIndex, so apk
 // resolves only what's actually on disk.
-func Clean(proj *yoestar.Project, repoDir string, signer *artifact.Signer, w io.Writer) error {
-	if proj == nil {
-		return fmt.Errorf("Clean requires a loaded project")
-	}
-
-	// AllUnits iterates UnitsByModule directly, so cross-module
-	// same-name variants (alpine.main + debian.main both defining
-	// libssl3) each contribute their own apk filename to the keep
-	// set — neither is treated as stale just because the other
-	// satisfies the same name in some closure.
-	keep := map[string]struct{}{}
-	for _, u := range proj.AllUnits() {
-		if u.Version == "" {
-			continue
-		}
-		keep[fmt.Sprintf("%s-%s-r%d.apk", u.Name, u.Version, u.Release)] = struct{}{}
-	}
-
+func Clean(keep map[string]struct{}, repoDir string, signer *artifact.Signer, w io.Writer) error {
 	archDirs, err := ArchDirs(repoDir)
 	if err != nil {
 		return err
@@ -311,12 +369,54 @@ func Clean(proj *yoestar.Project, repoDir string, signer *artifact.Signer, w io.
 		}
 	}
 
+	debRemoved, err := cleanDebPool(keep, repoDir, w)
+	if err != nil {
+		return err
+	}
+	removed += debRemoved
+
 	if removed == 0 {
 		fmt.Fprintln(w, "Repository already clean")
 	} else {
-		fmt.Fprintf(w, "Removed %d stale .apk file(s)\n", removed)
+		fmt.Fprintf(w, "Removed %d stale package(s)\n", removed)
 	}
 	return nil
+}
+
+// cleanDebPool is Clean's counterpart for an apt-family repo: it drops
+// .deb files under repoDir/pool/ that no current unit produces. A feed
+// unit's pooled file keeps its upstream name (PassthroughDeb); a source
+// unit publishes `<name>_<version>_<debarch>.deb`. The Packages index needs
+// no rewrite here, because it is regenerated from a pool scan each time an
+// image consumes the repo. Without this, apt picks the highest-versioned
+// leftover — for example a removed source unit's coreutils linked against
+// a library the distro no longer ships.
+func cleanDebPool(keep map[string]struct{}, repoDir string, w io.Writer) (int, error) {
+	poolDir := filepath.Join(repoDir, "pool")
+	if _, err := os.Stat(poolDir); os.IsNotExist(err) {
+		return 0, nil
+	}
+
+	removed := 0
+	err := filepath.WalkDir(poolDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".deb") {
+			return nil
+		}
+		if _, ok := keep[d.Name()]; ok {
+			return nil
+		}
+		if err := os.Remove(p); err != nil {
+			return fmt.Errorf("removing %s: %w", p, err)
+		}
+		rel, _ := filepath.Rel(repoDir, p)
+		fmt.Fprintf(w, "Removed %s\n", rel)
+		removed++
+		return nil
+	})
+	return removed, err
 }
 
 // Remove deletes every matching package from the local repository, walking

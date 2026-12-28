@@ -22,20 +22,19 @@ adding a new feed/component.
 
 The same policy yoe follows for Alpine applies to Debian. The choice between the
 two is whether the image targets glibc (Debian) or musl (Alpine); the rest of
-the rubric — yoe builds the small stuff, the distro module ships the
-hard-to-build complexity — is identical.
+the rubric — prefer the distro package, build from source only what defines the
+product — is identical.
 
-1. **Yoe builds the easy stuff in `module-core`** regardless of distro target.
-   The same `zlib`, `xz`, `expat`, ... source units compile against either
-   toolchain via the `container = "toolchain"` virtual reference.
-2. **`module-debian` ships Debian-native and hard-to-build packages.**
-   Debian-native means `dpkg`, `apt`, `debianutils`, `base-files`,
-   `libc6`/`libc-bin`. Hard-to-build means packages where Debian's expertise
-   earns its keep: `openssl`, `openssh-server`, `curl`, `python3`, `clang`, and
-   the entire `linux-image-*` lineage when running stock kernels makes sense.
-3. **Keep building from source anything where the build defines the product.**
-   Toolchain, kernel (when custom), bootloader, init scripts, board-specific
-   firmware — these are not packages, they are the distribution.
+1. **Prefer the distro package.** `module-debian` ships Debian-native packages
+   (`dpkg`, `apt`, `debianutils`, `libc6`/`libc-bin`) and the base userland and
+   libraries (`openssl`, `openssh-server`, `curl`, `zlib1g`, `util-linux`, …),
+   along with larger stacks such as `python3`, `clang`, and the `linux-image-*`
+   lineage when running stock kernels makes sense.
+2. **Keep in `module-core` only what defines the product or what the distros do
+   not package.** Kernel (when custom), bootloader, init scripts, board-specific
+   firmware — these are not packages, they are the distribution. The same source
+   units compile against either toolchain via the `container = "toolchain"`
+   virtual reference.
 
 ## Release branches
 
@@ -52,14 +51,14 @@ module("https://github.com/yoebuild/module-debian.git", ref = "13"),
 | `12`   | Debian 12      | `bookworm` |
 
 Version-named branches keep the Debian pin in the same shape as `module-alpine`
-(`ref = "3.21"`) and `module-ubuntu` (`ref = "26.04"`), so a project's module
+(`ref = "3.25"`) and `module-ubuntu` (`ref = "26.10"`), so a project's module
 list reads as a set of release pins rather than a mix of versions and branch
 names. Inside the module, the codename stays wherever Debian's archive expects
 it: the `codename` kwarg on each feed, the `dists/<codename>/` paths the feeds
 fetch from, and the `FROM debian:<codename>` line in the toolchain container.
 
 A branch tracks a release, not a point release — `13` follows Debian 13.1, 13.2,
-and so on, the same way `module-alpine`'s `3.21` follows Alpine's patch
+and so on, the same way `module-alpine`'s `3.25` follows Alpine's patch
 releases.
 
 ## Debian release coupling
@@ -115,15 +114,26 @@ bytes faithfully without TLS.
 
 ## Maintainer playbook
 
-The flow mirrors `module-alpine`'s. Inside a checked-out `module-debian`:
+Debian removes superseded package versions from the mirror at each point
+release, so a checked-in `Packages` snapshot that falls behind names packages
+the mirror no longer serves, and builds that need them fail with HTTP 404.
+module-debian's `Update Feeds` GitHub workflow runs `yoe update-feeds` on each
+release branch daily and pushes any change, so the snapshots stay current
+without manual work. The workflow fails visibly on a signature error, which is
+the case that still needs a maintainer (step 3 below).
+
+To refresh by hand, the flow mirrors `module-alpine`'s. Inside a checked-out
+`module-debian`:
 
 1. **Refresh in-tree `Packages` snapshots.** Run `yoe update-feeds` inside the
    module directory. The command peeks `MODULE.star` for every `apt_feed(...)`
    call, fetches each declared suite's `InRelease` from the pinned mirror,
    verifies it against `keys/debian-archive-keyring.gpg` with Valid-Until
-   enforcement, fetches per-arch `Packages.gz`, decompresses, and atomically
-   writes the result into `feeds/<component>/<arch>/Packages`. Writes only —
-   review with `git diff feeds/` and commit when ready.
+   enforcement, fetches per-arch `Packages.xz` (or `Packages.gz` where a suite
+   publishes no `.xz`), checks it against the checksum the signed `InRelease`
+   lists, decompresses, and atomically writes the result into
+   `feeds/<name>/<arch>/Packages`. Writes only — review with `git diff feeds/`
+   and commit when ready.
 2. **Push upstream.** yoe's external-module workflow (CLAUDE.md) fetches a
    pinned ref on every build, so the new `Packages` snapshot needs to land on
    the canonical remote before the next consumer's `yoe build` will see it.
@@ -198,11 +208,40 @@ thousand entries on the way to its closure — not the full 60k-entry catalog. S
 synthetic modules differ from real modules, lazy-Lookup contract, and the
 working-set sizes the resolver operates at).
 
-Multiple feeds compose: declaring `debian.main` plus security and updates
-overlays, or a vendor BSP repo (each with its own `apt_feed(...)` call, same
-codename, differing freely in suite, component, and mirror) gives apt-equivalent
-priority resolution on the project side. The closure walker consults each in
-declaration order; first match wins.
+Separate feeds compose: a vendor BSP repo gets its own `apt_feed(...)` call,
+with the same codename and its own suite, component, and mirror. The closure
+walker consults feeds in declaration order; first match wins.
+
+### Security and updates suites
+
+Debian publishes fixes between point releases in two more suites of the same
+release: `trixie-security` (on `security.debian.org`) and `trixie-updates`. A
+feed declared with `extends` adds one of these to a base feed:
+
+```python
+apt_feed(
+    name = "main-security",
+    distro = "debian",
+    url = "https://security.debian.org/debian-security",
+    suite = "trixie-security",
+    codename = "trixie",
+    component = "main",
+    arches = ["amd64", "arm64"],
+    index = "feeds/main-security",
+    keyring = "keys/debian-archive-keyring.gpg",
+    extends = "main",
+)
+```
+
+A pocket registers no module of its own. Looking up a package in `debian.main`
+checks `main` and every feed that extends it, and picks the highest version, as
+apt does; the `.deb` is fetched from the suite that carries that version. A
+package that exists only in a pocket, such as a kernel with a new ABI, resolves
+through `debian.main` too. A pocket must follow its base feed in `MODULE.star`
+and share its distro, codename, and component.
+
+module-debian declares the security and updates suites for every component, so
+images get Debian's fixes as soon as the daily feed refresh picks them up.
 
 ## Verifying a Debian image
 
@@ -211,11 +250,9 @@ End-to-end verification — does the image actually boot? — runs against the
 the smallest closure that boots in QEMU and accepts SSH: kernel, init,
 networking, openssh-server.
 
-`prefer_modules` is scoped per consuming distro, so the alpine pins in the
-e2e-project PROJECT.star (`xz`, `zstd`, `util-linux`, `curl` → `alpine.main`)
-don't bleed into the debian closure: a debian image build resolves those names
-through their distro-neutral module-core equivalents. The fixture builds out of
-the box on a mixed-distro project.
+`prefer_modules` is scoped per consuming distro, so an alpine pin never bleeds
+into a debian closure. The fixture builds out of the box on a mixed-distro
+project.
 
 ```sh
 cd testdata/e2e-project

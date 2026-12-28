@@ -5,7 +5,7 @@ calls the two processors "brains":
 
 - **High-level brain** — Qualcomm Dragonwing QRB2210, four Cortex-A53 cores at
   2.0 GHz, Adreno 702 GPU, 2 GB or 4 GB LPDDR4, 16 GB or 32 GB eMMC. This runs
-  Linux (Debian in Arduino's stock image) and is the part yoe would target.
+  Linux (Debian in Arduino's stock image) and is the part `[yoe]` would target.
 - **Real-time brain** — STM32U585, a Cortex-M33 at 160 MHz with 2 MB flash and
   786 KB SRAM, running Zephyr. It owns the classic UNO headers.
 
@@ -242,12 +242,12 @@ addresses live there, along with the Configuration Data Table that XBL reads
 before DDR is trained. They sit in write-protectable areas precisely because
 they are per-unit identity rather than software.
 
-**Why this shapes everything else.** yoe cannot own this table. 38 partitions
-hold signed blobs it does not build, and 28 more hold state whose loss would
-cost the board its MAC addresses, modem calibration, or thermal limits. Writing
-`efi` and `rootfs` and leaving the rest untouched is the only sane posture —
-which is what the machine descriptor's two-partition model and the
-`--allow-missing` flash invocation encode.
+**Why this shapes everything else.** `[yoe]` cannot own this table. 38
+partitions hold signed blobs it does not build, and 28 more hold state whose
+loss would cost the board its MAC addresses, modem calibration, or thermal
+limits. Writing `efi` and `rootfs` and leaving the rest untouched is the only
+sane posture — which is what the machine descriptor's two-partition model and
+the `--allow-missing` flash invocation encode.
 
 ### A/B slots: a boot is provisional until userspace says otherwise
 
@@ -315,8 +315,8 @@ not making contact or the board was not fully powered down.
 
 `yoe flash` supplies its own `qdl` — a version-pinned unit that runs inside a
 container, so nothing needs installing on the host beyond the container runtime
-yoe already requires. What follows applies when driving `qdl` by hand; the udev
-rule and the ModemManager note apply either way.
+`[yoe]` already requires. What follows applies when driving `qdl` by hand; the
+udev rule and the ModemManager note apply either way.
 
 Install `qdl` from your distribution — Debian and Ubuntu package the upstream
 [linux-msm/qdl](https://github.com/linux-msm/qdl) as `qdl`:
@@ -367,7 +367,7 @@ qdl --allow-missing --storage emmc prog_firehose_ddr.elf rawprogram0.xml patch0.
 images that fill it. `--allow-missing` lets a partial image set flash without
 every firmware partition present.
 
-### Writing a yoe image
+### Writing a `[yoe]` image
 
 `yoe flash` drives `qdl` for this machine rather than writing to a block device.
 The board must already be in EDL:
@@ -376,13 +376,13 @@ The board must already be in EDL:
 yoe flash dev-image --programmer /path/to/prog_firehose_ddr.elf
 ```
 
-yoe writes only the two partitions it owns — `efi` and `rootfs`. Vendor firmware
-and `userdata` are left untouched, so a reflash preserves `/home/arduino`. The
-confirmation prompt names the partitions before anything is written; `--yes`
-skips it and `--dry-run` reports what would happen.
+`[yoe]` writes only the two partitions it owns — `efi` and `rootfs`. Vendor
+firmware and `userdata` are left untouched, so a reflash preserves
+`/home/arduino`. The confirmation prompt names the partitions before anything is
+written; `--yes` skips it and `--dry-run` reports what would happen.
 
-The programmer is a signed vendor blob and is not redistributed with yoe. Point
-at a copy from Arduino's image bundle.
+The programmer is a signed vendor blob and is not redistributed with `[yoe]`.
+Point at a copy from Arduino's image bundle.
 
 ### Updating a running board without reflashing
 
@@ -406,7 +406,7 @@ Keep a known-good stock image on hand. Because EDL lives in masked ROM, a bad
 Linux image is always recoverable — but only if you have something to flash
 back.
 
-## The yoe BSP for this board
+## The `[yoe]` BSP for this board
 
 Board support lives in **`module-qcom`**, which is named for the SoC vendor
 rather than the board — Qualcomm's own RB1/RB2 and Arduino's sibling Ventun Q
@@ -424,10 +424,10 @@ small vendor apt repo, `apt-repo.arduino.cc`, wrapped as a single feed:
 | Carrier overlays     | `arduino-linux-config`                                                                    |
 | Audio                | `alsa-ucm-conf`, vendor-patched for the QRB2210 audio path                                |
 | A/B slot blessing    | `qbootctl` (Debian main) — see above; omitting it eventually stops the board booting      |
-| Boot firmware        | Factory-provisioned; yoe does not build or write it                                       |
+| Boot firmware        | Factory-provisioned; `[yoe]` does not build or write it                                   |
 
 The machine descriptor is `machines/arduino-uno-q.star`. It models the two
-partitions yoe owns — `efi` (vfat, 512M) and `rootfs` (ext4, 10G) — at the
+partitions `[yoe]` owns — `efi` (vfat, 512M) and `rootfs` (ext4, 10G) — at the
 factory GPT's sizes, so each partition image can be written straight into its
 slot. `userdata` is deliberately absent: it holds user data and is meant to
 survive a reflash, so it is provisioned once and never image content.
@@ -446,8 +446,9 @@ machine descriptor move together.
 
 The kernel and every board package come from a Debian-format feed, so this
 machine boots Debian and nothing else. Its `kernel(distro_unit = {"debian": …})`
-says so, and that declaration is what the rest of yoe reads: images targeting
-any other distro are marked not buildable on this machine rather than resolved.
+says so, and that declaration is what the rest of `[yoe]` reads: images
+targeting any other distro are marked not buildable on this machine rather than
+resolved.
 
 A project selecting `arduino-uno-q` may therefore still load `@module-alpine`
 and any other module that defines images for other distros — those images

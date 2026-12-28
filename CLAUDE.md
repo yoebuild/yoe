@@ -27,9 +27,33 @@ architecture description live under `docs/` (start with `docs/intro.md` and
   mid-clone often enough to fail CI — where a release tarball with a `sha256` is
   the better source, since the project's `source_mirrors` table gives it a
   fallback host and a git source has none. See the `new-unit` skill.
-- **Native builds only — no cross-compilation.** Cross-arch is handled by
-  foreign-arch containers under QEMU user-mode (binfmt_misc); never propose a
-  cross-compile toolchain instead.
+- **Prefer the latest stable release over LTS.** When adding or updating a unit,
+  track the newest stable upstream release (e.g. the current kernel stable
+  series, not the oldest LTS line). Moving forward continuously keeps security
+  fixes flowing without backports, keeps each update small, and avoids the large
+  jump that comes from sitting on an LTS line until it expires. This policy only
+  works if updates keep happening: a "latest" release that is left alone goes
+  out of support faster than an LTS one. Limits:
+  - Stable means a final release — never an RC, beta, or snapshot tag.
+  - Where upstream labels non-LTS lines as development or short-lived and not
+    meant for production (e.g. Node.js odd-numbered releases), use the newest
+    line upstream recommends for production.
+  - A board that needs a vendor BSP kernel or bootloader follows the vendor's
+    branch; this policy applies to the mainline units.
+  - If the latest release breaks dependents and the fix is not small, stay on
+    the previous release, say why in the unit, and file an issue to move
+    forward.
+- **Native builds by default.** Cross-arch is handled by foreign-arch containers
+  under QEMU user-mode (binfmt_misc), which keeps units free of cross-compile
+  toolchains and sysroots. Cross-compilation is fine where it is easy and
+  self-contained:
+  - Languages whose own toolchain cross-compiles without a sysroot (Go, Zig, and
+    the like) may cross-compile from the host architecture.
+  - Freestanding C builds such as kernels and bootloaders may become exceptions
+    too, since they need only a bare cross compiler and build slowly under QEMU.
+    Raise it as an option rather than assuming it.
+  - For ordinary C/C++ userspace, which would need a target sysroot, stay
+    native.
 - **Content-addressed caching.** Input hash determines output. When adding a new
   unit field that participates in the hash (`internal/resolve/hash.go`), gate
   the `fmt.Fprintf` on a non-empty/non-zero check so units that don't set the
@@ -314,9 +338,16 @@ page keeps only theme framing and a record of what has landed.
   right place to change something is an external module (e.g. `module-alpine`,
   `module-jetson`), edit the file in place under
   `testdata/<project>/cache/modules/<module>/...` rather than creating a local
-  override in `module-core`. Surface the full file path, then remind the user to
-  commit AND push upstream — the next `yoe build` does
-  `git fetch && git checkout FETCH_HEAD` and silently discards any uncommitted
-  or un-pushed local edits in the cache. Pause and wait for confirmation that
-  the push landed before re-running any command that triggers a module sync.
-  Never do the upstream commit/push yourself — the user manages those repos.
+  override in `module-core`. A pin-mode clone is reset on every sync — the next
+  `yoe build` does `git fetch && git checkout FETCH_HEAD` and silently discards
+  any uncommitted or un-pushed local edits in the cache. To test edits before
+  pushing, put the clone in dev mode first (tag `HEAD` as `yoe/pin`, write
+  `{"state":"dev"}` to `.yoe-state.json`, add that file to `.git/info/exclude`);
+  sync then leaves a dev clone with local work untouched. Once the change
+  builds, commit it in the module and push it upstream yourself (a new branch
+  with `git push -u origin <branch>`; never force push), then report what was
+  pushed. The yoebuild module repos (`module-alpine`, `module-debian`,
+  `module-ubuntu`, `module-jetson`, `module-qcom`) are pre-authorized for this.
+  These repos' default branch is the release branch the scheduled feed refresh
+  runs from, so a new release branch also needs adding to the
+  `update-feeds.yaml` matrix on the default branch.

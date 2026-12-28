@@ -29,6 +29,16 @@ def _runlevel_commands():
                         % (svc, runlevel, svc))
     return cmds
 
+def _has_boot_partition():
+    """True when the machine keeps boot files on their own partition."""
+    mc = getattr(ctx, "machine_config", None)
+    if mc == None:
+        return False
+    for p in mc.partitions:
+        if getattr(p, "role", "") == "boot":
+            return True
+    return False
+
 def base_files(name = "base-files", users = None):
     """Creates a base filesystem skeleton unit with the given users.
 
@@ -53,16 +63,12 @@ def base_files(name = "base-files", users = None):
         deps.append("toolchain")
 
     # When root is intentionally passwordless (dev images), follow that
-    # policy through to SSH on the apt distros (Debian and Ubuntu) so
-    # passwordless root login works like the serial console — mirroring
-    # what module-core's openssh init script does on Alpine. Their
-    # openssh-server is a feed passthrough carrying sshd's strict upstream
-    # defaults (PermitRootLogin prohibit-password, PermitEmptyPasswords
-    # no), and both ship `Include /etc/ssh/sshd_config.d/*.conf`, so a
-    # permissive drop-in there is the equivalent knob. Gated on the
-    # apt-family $DISTRO values at build time; the Alpine path handles its
-    # own case through the openssh unit. Omitted entirely when root has a
-    # real password, so production images keep sshd's strict defaults.
+    # policy through to SSH so passwordless root login works like the serial
+    # console. Every distro's openssh-server carries sshd's strict upstream
+    # defaults (PermitRootLogin prohibit-password, PermitEmptyPasswords no)
+    # and ships `Include /etc/ssh/sshd_config.d/*.conf`, so a permissive
+    # drop-in there is the knob. Omitted entirely when root has a real
+    # password, so production images keep sshd's strict defaults.
     ssh_dev_steps = []
     root_passwordless = False
     for u in users:
@@ -70,10 +76,9 @@ def base_files(name = "base-files", users = None):
             root_passwordless = True
     if root_passwordless:
         ssh_dev_steps = [
-            "if [ x$DISTRO = xdebian ] || [ x$DISTRO = xubuntu ]; then" +
-            " mkdir -p $DESTDIR/etc/ssh/sshd_config.d &&" +
-            " printf 'PermitRootLogin yes\\nPermitEmptyPasswords yes\\n'" +
-            " > $DESTDIR/etc/ssh/sshd_config.d/10-yoe-dev.conf; fi",
+            "mkdir -p $DESTDIR/etc/ssh/sshd_config.d",
+            "printf 'PermitRootLogin yes\\nPermitEmptyPasswords yes\\n'" +
+            " > $DESTDIR/etc/ssh/sshd_config.d/10-yoe-dev.conf",
         ]
 
     unit(
@@ -148,7 +153,9 @@ def base_files(name = "base-files", users = None):
                     " $DESTDIR/etc/passwd; fi",
                     install_template("inittab.tmpl", "$DESTDIR/etc/inittab"),
                     install_template("os-release.tmpl", "$DESTDIR/etc/os-release"),
-                    install_file("extlinux.conf",
+                    # A machine with a boot partition loads the kernel
+                    # from that partition's root and passes no root=.
+                    install_file("extlinux-boot.conf" if _has_boot_partition() else "extlinux.conf",
                                  "$DESTDIR/boot/extlinux/extlinux.conf"),
                     # Default /etc/apk/repositories — a commented-out
                     # template. Operators populate this with their actual
@@ -161,6 +168,15 @@ def base_files(name = "base-files", users = None):
                     # <repo>/keys/<name>.rsa.pub before any unit builds; the
                     # paths come in via $YOE_KEYS_DIR / $YOE_KEY_NAME.
                     "cp \"$YOE_KEYS_DIR/$YOE_KEY_NAME\" \"$DESTDIR/etc/apk/keys/$YOE_KEY_NAME\"",
+                    # sshd's privilege-separation account. On stock Alpine
+                    # it comes from alpine-baselayout's default
+                    # /etc/passwd, which this unit replaces, and Alpine's
+                    # openssh packages do not create it. The apt distros'
+                    # openssh-server postinst creates it there.
+                    "if [ x$DISTRO = xalpine ]; then" +
+                    " echo 'sshd:x:22:22:sshd:/dev/null:/sbin/nologin' >> $DESTDIR/etc/passwd &&" +
+                    " echo 'sshd:x:22:' >> $DESTDIR/etc/group &&" +
+                    " echo 'sshd:!::0:::::' >> $DESTDIR/etc/shadow; fi",
                 ]
                 + ssh_dev_steps
             )),

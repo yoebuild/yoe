@@ -60,7 +60,7 @@ Notable suites:
 build of `dev-image`. It validates:
 
 - Project + module load.
-- Unit registration (busybox, linux, zlib, base-image, etc.).
+- Unit registration (busybox, linux, syslinux, base-image, etc.).
 - DAG resolution and topological sort.
 
 It does not actually build anything — it stops at the dry-run boundary. A real

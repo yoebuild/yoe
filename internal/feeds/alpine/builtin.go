@@ -18,7 +18,10 @@
 package alpine
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -176,6 +179,15 @@ func (s *archState) cacheFor(arch string) (*archCache, error) {
 		return nil, fmt.Errorf("alpine_feed: %w", err)
 	}
 	alpineArch := archpkg.Apk(arch)
+	// A feed with no directory for this arch carries no packages for it
+	// (module-alpine does not mirror every arch yoe supports). Lookups
+	// then report the package as not found, which names it. An arch
+	// directory without its index is a broken checkout, and still fails.
+	if _, err := os.Stat(filepath.Join(s.indexRoot, alpineArch)); errors.Is(err, fs.ErrNotExist) {
+		c := &archCache{provides: apkindex.BuildProvidesTable(nil), byName: map[string]*apkindex.Entry{}}
+		s.byArch[arch] = c
+		return c, nil
+	}
 	indexPath := filepath.Join(s.indexRoot, alpineArch, "APKINDEX")
 	entries, err := apkindex.ParseIndexFile(indexPath)
 	if err != nil {

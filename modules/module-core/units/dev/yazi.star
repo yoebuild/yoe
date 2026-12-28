@@ -10,7 +10,7 @@ load("//classes/binary.star", "binary")
 # $SRCDIR/yazi and $SRCDIR/ya — direct install, no install_tree needed.
 binary(
     name = "yazi",
-    version = "26.1.22",
+    version = "26.9.1",
     base_url = "https://github.com/sxyazi/yazi/releases/download/v{version}",
     asset = "yazi-{arch}-unknown-linux-musl.zip",
     arch_map = {
@@ -18,8 +18,8 @@ binary(
         "arm64":  "aarch64",
     },
     sha256 = {
-        "x86_64": "b977351968206c0b78d2ef5bf21351685cc191b58a4c7e1c98c37db5d0a381f8",
-        "arm64":  "91a37cdb3aa49f903aab6af57bca708935acb6def1d9f218716ab414f0a3a8b1",
+        "x86_64": "9b9c39decccf8cb0ff53a7d637d38f8a79d93bbd0099f4ea9c619ef6bb392f5d",
+        "arm64":  "dd569daecaae914185f295634109295ccd25c1b42b02eb89a74f651970024f2e",
     },
     binaries = ["yazi", "ya"],
     extras = [

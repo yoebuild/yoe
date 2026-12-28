@@ -1,0 +1,160 @@
+From 6841b5986a35532bbcdce56913817720d9c413f7 Mon Sep 17 00:00:00 2001
+From: Quentin Schulz <quentin.schulz@cherry.de>
+Date: Thu, 10 Dec 2026 22:54:20 +0100
+Subject: [PATCH] lib: rsa: drop support for engines when OpenSSL doesn't
+ support them
+
+OpenSSL 4.x has dropped support for OpenSSL engines in favour of
+providers.
+
+Fedora 41 through 44, still on OpenSSL 3.x, have "broken" OpenSSL engine
+support on purpose[1], by removing /usr/include/openssl/engine.h
+entirely from the openssl-devel package and moving it into a separate
+package openssl-devel-engine[2]. The trick though is that OpenSSL
+libcrypto.so is still built with engine support. So the breakage is only
+intended for users in the default configuration, when they want to
+compile an application that uses an engine, or an engine itself. Such is
+the case of U-Boot (an application (the host signing part) using
+engines).
+However, OpenSSL engine packages, such as openssl-pkcs11[3], can still
+be built on the Fedora infra and made available in the package feed,
+even when openssl-devel-engine is not installed on the user machine (it
+is only a build dependency after all). This adds to the confusion when
+we talk about "OpenSSL without engine support" in general.
+When the openssl-devel package is installed (but not
+openssl-devel-engine), /usr/include/openssl/configuration-<arch>.h
+defines OPENSSL_NO_ENGINE[4] so checking for that constant should be
+enough on Fedora 41 through 44 to cover the default case, removing
+support for building anything related to OpenSSL engines. Once
+openssl-devel-engine is installed, the condition[5] on the absence of
+the openssl/engine.h header file is unmet, thus OPENSSL_NO_ENGINE is not
+set by OpenSSL itself and thus it becomes possible to build code with
+engines on Fedora again (unless you define the constant in your code of
+course).
+
+OpenSSL 1.x-based and OpenSSL 3.x-based (without the trick from Fedora,
+and without OPENSSL_NO_ENGINE set) distros should not change in behavior
+(or at best, simply build again, without engine support).
+
+When rsa-sign.c is compiled without engine support, requesting an engine
+from its API will hard fail. This is to avoid silently signing with a
+local key if one somehow matches the internal name used in the engine
+(via -k). Using -N when no engine is supported is expected to fail in
+all cases.
+
+[1] https://fedoraproject.org/wiki/Changes/OpensslDeprecateEngine
+[2] https://src.fedoraproject.org/rpms/openssl/c/e67e9d9c40cd2cb9547e539c658e2b63f2736762
+[3] https://src.fedoraproject.org/rpms/openssl-pkcs11/blob/f41/f/openssl-pkcs11.spec#_28
+[4] https://src.fedoraproject.org/rpms/openssl/blob/f41/f/openssl.spec#_456 lines 456 through 469
+[5] https://src.fedoraproject.org/rpms/openssl/blob/f41/f/openssl.spec#_458
+
+Reported-by: Eddie Kovsky <ekovsky@redhat.com>
+Reported-by: Heinrich Schuchardt <heinrich.schuchardt@canonical.com>
+Signed-off-by: Quentin Schulz <quentin.schulz@cherry.de>
+Reviewed-by: Paul Kocialkowski <paulk@sys-base.io>
+Tested-by: Paul Kocialkowski <paulk@sys-base.io>
+---
+ include/u-boot/openssl-engine.h | 11 +++++++++++
+ lib/rsa/rsa-sign.c              | 21 ++++++++++++++++++++-
+ 2 files changed, 31 insertions(+), 1 deletion(-)
+ create mode 100644 include/u-boot/openssl-engine.h
+
+diff --git a/include/u-boot/openssl-engine.h b/include/u-boot/openssl-engine.h
+new file mode 100644
+index 000000000000..976ea5aa887c
+--- /dev/null
++++ b/include/u-boot/openssl-engine.h
+@@ -0,0 +1,11 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++#ifndef __U_BOOT_OPENSSL_ENGINE_H__
++#define __U_BOOT_OPENSSL_ENGINE_H__
++
++#include <openssl/opensslconf.h>
++
++#if OPENSSL_VERSION_NUMBER < 0x40000000L && !defined(OPENSSL_NO_ENGINE)
++# define OSSL_ENGINE_SUPPORTED
++# include <openssl/engine.h>
++#endif
++#endif
+diff --git a/lib/rsa/rsa-sign.c b/lib/rsa/rsa-sign.c
+index 0e38c9e802fd..6d689509484f 100644
+--- a/lib/rsa/rsa-sign.c
++++ b/lib/rsa/rsa-sign.c
+@@ -19,7 +19,7 @@
+ #include <openssl/err.h>
+ #include <openssl/ssl.h>
+ #include <openssl/evp.h>
+-#include <openssl/engine.h>
++#include <u-boot/openssl-engine.h>
+ 
+ static int rsa_err(const char *msg)
+ {
+@@ -101,6 +101,7 @@ static int rsa_pem_get_pub_key(const char *keydir, const char *name, EVP_PKEY **
+ static int rsa_engine_get_pub_key(const char *keydir, const char *name,
+ 				  ENGINE *engine, EVP_PKEY **evpp)
+ {
++#ifdef OSSL_ENGINE_SUPPORTED
+ 	const char *engine_id;
+ 	char key_id[1024];
+ 	EVP_PKEY *key = NULL;
+@@ -156,6 +157,10 @@ static int rsa_engine_get_pub_key(const char *keydir, const char *name,
+ 	*evpp = key;
+ 
+ 	return 0;
++#else
++	fprintf(stderr, "rsa-sign compiled without engine support\n");
++	return -ENOTSUP;
++#endif
+ }
+ 
+ /**
+@@ -230,6 +235,7 @@ static int rsa_engine_get_priv_key(const char *keydir, const char *name,
+ 				   const char *keyfile,
+ 				   ENGINE *engine, EVP_PKEY **evpp)
+ {
++#ifdef OSSL_ENGINE_SUPPORTED
+ 	const char *engine_id;
+ 	char key_id[1024];
+ 	EVP_PKEY *key = NULL;
+@@ -292,6 +298,10 @@ static int rsa_engine_get_priv_key(const char *keydir, const char *name,
+ 	*evpp = key;
+ 
+ 	return 0;
++#else
++	fprintf(stderr, "rsa-sign compiled without engine support\n");
++	return -ENOTSUP;
++#endif
+ }
+ 
+ /**
+@@ -327,6 +337,7 @@ static int rsa_init(void)
+ 
+ static int rsa_engine_init(const char *engine_id, ENGINE **pe)
+ {
++#ifdef OSSL_ENGINE_SUPPORTED
+ 	const char *key_pass;
+ 	ENGINE *e;
+ 	int ret;
+@@ -371,14 +382,22 @@ static int rsa_engine_init(const char *engine_id, ENGINE **pe)
+ err_engine_init:
+ 	ENGINE_free(e);
+ 	return ret;
++#else
++	fprintf(stderr, "rsa-sign compiled without engine support\n");
++	return -ENOTSUP;
++#endif
+ }
+ 
+ static void rsa_engine_remove(ENGINE *e)
+ {
++#ifdef OSSL_ENGINE_SUPPORTED
+ 	if (e) {
+ 		ENGINE_finish(e);
+ 		ENGINE_free(e);
+ 	}
++#else
++	fprintf(stderr, "rsa-sign compiled without engine support\n");
++#endif
+ }
+ 
+ static int rsa_sign_with_key(EVP_PKEY *pkey, struct padding_algo *padding_algo,

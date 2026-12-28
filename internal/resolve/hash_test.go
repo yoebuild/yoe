@@ -25,6 +25,7 @@ var hashSkipFields = map[string]string{
 	"ArtifactsExplicit":    "UX-only metadata; the resolved Artifacts list (which IS hashed) drives the actual rootfs",
 	"Distro":               "visibility-only tag; the consuming image's effective_distro IS hashed (separately) — the per-unit tag has no output impact",
 	"PassthroughDeb":       "transport metadata for mirror-verbatim deb publish; the bytes themselves are hashed via SHA256 (which IS in the hash), so this filename doesn't add information",
+	"Pocket":               "display-only label for the apt suite a package came from; the package bytes are hashed via SHA256, so which suite served them adds nothing",
 	"UnbuildableMachine":   "marks an image the selected machine can't boot; such a unit never builds, so its hash never keys anything — hashing it would only churn cache for no output difference",
 	"MachineKernelDistros": "diagnostic payload for the UnbuildableMachine message; same reasoning — never reaches a build",
 }

@@ -102,6 +102,26 @@ The image must carry exactly one of `simpleiot` or `simpleiot-bin` alongside
 it into the closure of a project that chose the other, and both own
 `/usr/bin/siot`.
 
+## A complete example
+
+[`testdata/e2e-project/images/iot-image.star`](https://github.com/yoebuild/yoe/blob/main/testdata/e2e-project/images/iot-image.star)
+puts the whole stack on a running system: the five units above on top of an
+SSH-enabled dev userland, for both the Alpine and the Debian bases. It also
+shows the one image-level setting the stack needs, a larger root partition.
+Grafana alone takes about 930 MB, more than the default 2 GB rootfs leaves free
+once a dev userland is installed, so the image grows the root partition to 6 GB
+and keeps the rest of the machine's layout:
+
+```sh
+cd testdata/e2e-project
+yoe build iot-image
+yoe run iot-image --port 3000:3000
+```
+
+Simple IoT then answers on port 4223 and Grafana on port 3000, already showing
+the metrics VictoriaMetrics is collecting. The QEMU machines forward 4223 by
+default; `--port` adds the forward for Grafana.
+
 ## Connecting the three
 
 VictoriaMetrics answers Prometheus queries, so Grafana reads it through the

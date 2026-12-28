@@ -196,14 +196,14 @@ The component breakdown for a source build:
 
 The Yoe-native shape is one C-library unit (`libseccomp`), four Go units
 (`runc`, `containerd`, `docker`, `dockerd`), one trivial autotools unit
-(`tini`). For cgo-using units like `runc`, the existing `units/dev/go.star` unit
-installs Go into the build sysroot via `deps`, so a unit with
+(`tini`). For cgo-using units like `runc`, Alpine's `go` package installs Go
+into the build sysroot via `deps`, so a unit with
 `container = "toolchain-musl"`, `deps = ["go", "libseccomp"]` gets the
 toolchain, the C compiler from the container, and the seccomp headers from the
 sysroot all in one place. The pattern is reusable for any future cgo unit.
 
 The wrinkle: `classes/go.star::go_binary` currently hardcodes
-`container = "golang:1.26"` and `CGO_ENABLED=0`. Adding a `cgo = True` mode that
+`container = "golang:1.27"` and `CGO_ENABLED=0`. Adding a `cgo = True` mode that
 switches to `toolchain-musl` and relies on `deps` for the Go toolchain is the
 right place to land this.
 

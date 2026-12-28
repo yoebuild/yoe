@@ -1,10 +1,10 @@
 # Raspberry Pi BSP (RPi4, RPi5)
 
-yoe supports the Raspberry Pi 4 (BCM2711) and the Raspberry Pi 5 (BCM2712)
-_(NOTE, rPI5 is not booting yet)_ through the `raspberrypi4` and `raspberrypi5`
-machines. Both target the 64-bit application cores and share the same firmware
-unit, the same config-file mechanism, and the same partition layout — they
-differ mainly in which kernel image and DTB land on the boot partition.
+`[yoe]` supports the Raspberry Pi 4 (BCM2711) and the Raspberry Pi 5 (BCM2712)
+through the `raspberrypi4` and `raspberrypi5` machines. Both target the 64-bit
+application cores and share the same firmware unit, the same config-file
+mechanism, and the same partition layout — they differ mainly in which kernel
+image and DTB land on the boot partition.
 
 Machine descriptors:
 
@@ -28,7 +28,7 @@ _Raspberry Pi 5. Photo: SimonWaldherr / Wikimedia Commons, CC BY 4.0._
 ## Running it on hardware
 
 After `yoe build --machine raspberrypi4 base-image` (or `raspberrypi5`, or
-whatever image you've picked), yoe produces a single disk image under
+whatever image you've picked), `[yoe]` produces a single disk image under
 `build/<image>.raspberrypi{4,5}/disk.img`. The next steps are: write it to a
 microSD card, connect serial + power, and power on.
 
@@ -186,7 +186,7 @@ From there the flow is identical on both:
 4. It releases the ARM cores at the kernel entry point.
 
 There is no U-Boot, no SPL, no TF-A in this chain by default. (You can
-chain-load U-Boot from the GPU firmware if you want EFI semantics, but yoe
+chain-load U-Boot from the GPU firmware if you want EFI semantics, but `[yoe]`
 doesn't.)
 
 ## Shared units
@@ -210,9 +210,9 @@ family needs on the FAT boot partition:
 | `start4.elf`   | RPi4    | main GPU firmware (also `start4x.elf`, `start4cd.elf`, `start4db.elf` variants) |
 | `fixup4.dat`   | RPi4    | memory split / DRAM tuning (matching `4x`, `4cd`, `4db` variants)               |
 
-RPi5 doesn't need any of these on the SD card (the EEPROM ships them), but yoe
-stages them anyway — installed packages are uniform across both boards and the
-extra ~10 MB on the FAT partition is harmless.
+RPi5 doesn't need any of these on the SD card (the EEPROM ships them), but
+`[yoe]` stages them anyway — installed packages are uniform across both boards
+and the extra ~10 MB on the FAT partition is harmless.
 
 ### `linux-rpi4` / `linux-rpi5`
 
@@ -355,10 +355,10 @@ clone the per-board kernel + config unit, swap defconfig and DTB names, and add
 a machine descriptor. The firmware unit and the partition layout don't need to
 change.
 
-## Self-hosting yoe builds on the RPi5
+## Self-hosting `[yoe]` builds on the RPi5
 
-The `selfhost-image` turns a Raspberry Pi 5 into a standalone yoe build host —
-yoe CLI, Go, Docker, git, helix, and the rest of the dev image, all on one
+The `selfhost-image` turns a Raspberry Pi 5 into a standalone `[yoe]` build host
+— `[yoe]` CLI, Go, Docker, git, helix, and the rest of the dev image, all on one
 bootable card or NVMe SSD. See [Self-Host on RPi5](selfhost-rpi5.md) for the
 build, flash, first-boot, and NVMe setup walkthrough.
 

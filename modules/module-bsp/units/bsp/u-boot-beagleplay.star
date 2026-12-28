@@ -1,8 +1,12 @@
 unit(
     name = "u-boot-beagleplay",
-    version = "2025.10",
+    version = "2026.10",
     source = "https://github.com/beagleboard/u-boot.git",
-    branch = "v2025.10-Beagle",
+    branch = "v2026.10-Beagle",
+    # Upstream U-Boot fix (6841b5986a35) for building the host signing
+    # tools against OpenSSL 4, which removed engines. Drop once the
+    # -Beagle branch carries it.
+    patches = ["u-boot-beagleplay/0001-lib-rsa-drop-support-for-engines-when-OpenSSL-doesn-t-support-them.patch"],
     license = "GPL-2.0-or-later",
     description = "U-Boot A53 (SPL + proper) for BeaglePlay (AM625) — produces tispl.bin + u-boot.img",
     # The A53 SPL embeds BL31 (TF-A), BL32 (OP-TEE), DM firmware, and TIFS
@@ -11,6 +15,8 @@ unit(
     # picks them up.
     deps = [
         "toolchain",
+        # binman signs the TI images with the openssl command.
+        "openssl",
         "ti-linux-firmware",
         "tfa-k3",
         "optee-k3",
@@ -22,7 +28,6 @@ unit(
         "python3",
         "python3-dev",
         "swig",
-        "openssl",
         "p11-kit",
     ],
     # Same build-time roles, distro-specific package names. Alpine bundles
@@ -31,16 +36,19 @@ unit(
     # libtasn1, libidn2, …) automatically.
     distro_deps = {
         "alpine": [
+            "openssl-dev",
             "py3-setuptools", "py3-elftools",
             "gnutls", "gnutls-dev",
             # libgnutls.so transitive deps (gnutls.pc "Requires.private")
             "nettle", "libtasn1", "libidn2",
         ],
         "debian": [
+            "libssl-dev",
             "python3-setuptools", "python3-pyelftools",
             "libgnutls28-dev", "nettle-dev", "libtasn1-6-dev", "libidn2-dev",
         ],
         "ubuntu": [
+            "libssl-dev",
             "python3-setuptools", "python3-pyelftools",
             "libgnutls28-dev", "nettle-dev", "libtasn1-6-dev", "libidn2-dev",
         ],

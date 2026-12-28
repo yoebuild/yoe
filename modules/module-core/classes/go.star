@@ -4,14 +4,20 @@ load("//classes/tasks.star", "merge_tasks")
 _goarch = {
     "x86_64": "amd64",
     "arm64": "arm64",
+    "armv7": "arm",
     "riscv64": "riscv64",
+}
+
+# _goarm sets GOARM for 32-bit Arm targets; armv7 is hard-float.
+_goarm = {
+    "armv7": "7",
 }
 
 def go_binary(name, version, source, tag="", sha256="",
               go_package="", binary="", deps=[], runtime_deps=[],
               services=[], conffiles=[], environment={},
               license="", description="", tasks=[], scope="",
-              container="golang:1.26", container_arch="host",
+              container="golang:1.27", container_arch="host",
               go_version="", **kwargs):
     if not go_package:
         go_package = "./cmd/" + name
@@ -23,7 +29,8 @@ def go_binary(name, version, source, tag="", sha256="",
     # Build the GOARCH mapping as a shell case statement so the
     # correct value is resolved at build time from $ARCH.
     case_arms = " ".join([
-        "%s) goarch=%s;;" % (k, v) for k, v in _goarch.items()
+        "%s) goarch=%s;%s;" % (k, v, (" export GOARM=" + _goarm[k] + ";") if k in _goarm else "")
+        for k, v in _goarch.items()
     ])
     cross_setup = (
         'case "$ARCH" in ' + case_arms +

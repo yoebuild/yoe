@@ -3195,10 +3195,23 @@ func (m model) viewUnitsTab() string {
 		}
 		return label + arrow + pad
 	}
+	// The MODULE column widens to fit "debian.main (security)"
+	// labels when the list shows packages from a feed's pockets.
+	moduleW := 14
+	for _, i := range m.visible {
+		if u := m.proj.LookupUnit(m.distro, m.units[i]); u != nil {
+			if n := len(unitModuleLabel(u)); n > moduleW {
+				moduleW = n
+			}
+		}
+	}
+	if moduleW > 30 {
+		moduleW = 30
+	}
 	b.WriteString(fmt.Sprintf("  %s %s %s %s %s %s %s %s\n",
 		headerStyle.Render(headerLabel(sortByName, "NAME", 28, false)),
 		headerStyle.Render(headerLabel(sortByClass, "CLASS", 9, false)),
-		headerStyle.Render(headerLabel(sortByModule, "MODULE", 14, false)),
+		headerStyle.Render(headerLabel(sortByModule, "MODULE", moduleW, false)),
 		headerStyle.Render(headerLabel(sortByVersion, "VERSION", 11, false)),
 		headerStyle.Render(fmt.Sprintf("%-9s", "SRC")),
 		headerStyle.Render(headerLabel(sortBySize, "SIZE", 6, true)),
@@ -3239,11 +3252,8 @@ func (m model) viewUnitsTab() string {
 		version := ""
 		if u := m.proj.LookupUnit(m.distro, name); u != nil {
 			class = u.Class
-			module = u.Module
+			module = unitModuleLabel(u)
 			version = u.Version
-			if module == "" {
-				module = "(local)"
-			}
 			if i != m.cursor {
 				switch class {
 				case "image":
@@ -3268,7 +3278,7 @@ func (m model) viewUnitsTab() string {
 
 		paddedName := clipFixed(name, 28)
 		paddedClass := clipFixed(class, 9)
-		paddedModule := clipFixed(module, 14)
+		paddedModule := clipFixed(module, moduleW)
 		paddedVersion := clipFixed(version, 11)
 		paddedSize := fmt.Sprintf("%6s", size)
 		paddedDeps := fmt.Sprintf("%5s", depsStr)
@@ -6620,4 +6630,18 @@ func findImageForFlash(proj *yoestar.Project, unitName, projectDir string) (stri
 		return "", 0, fmt.Errorf("no built image found — run yoe build %s first", unitName)
 	}
 	return imgPath, info.Size(), nil
+}
+
+// unitModuleLabel is the MODULE column text for a unit: its module, with
+// the apt pocket in parentheses when the package comes from one, e.g.
+// "debian.main (security)".
+func unitModuleLabel(u *yoestar.Unit) string {
+	module := u.Module
+	if module == "" {
+		module = "(local)"
+	}
+	if u.Pocket != "" {
+		module += " (" + u.Pocket + ")"
+	}
+	return module
 }

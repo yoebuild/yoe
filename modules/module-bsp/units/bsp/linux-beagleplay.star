@@ -3,11 +3,12 @@ unit(
     version = "6.12",
     scope = "machine",
     source = "https://github.com/beagleboard/linux.git",
-    # Matches meta-ti/meta-beagle's linux-bb.org_6.12.bb 64-bit pin
-    # (v6.12.43-ti-arm64-r54 → SRCREV 84c4b4613a852db269620a3fdfed65de90569fa1).
-    # BeagleBoard's fork carries the AM625 BeaglePlay device tree plus the
+    # Newest BeagleBoard 64-bit TI release branch (TI SDK 11.02.20 base).
+    # meta-ti/meta-beagle's linux-bb.org_6.12.bb pins the previous one,
+    # v6.12.57-ti-arm64-r64. BeagleBoard publishes no newer -ti line yet.
+    # The fork carries the AM625 BeaglePlay device tree plus the
     # cape/overlay collection meta-beagle ships.
-    branch = "v6.12.43-ti-arm64-r54",
+    branch = "v6.12.57-ti-arm64-r65",
     license = "GPL-2.0",
     description = "BeaglePlay kernel (TI AM625, BeagleBoard.org fork)",
     # cpio: kheaders (CONFIG_IKHEADERS) archives the kernel headers with it.

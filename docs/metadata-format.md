@@ -222,6 +222,9 @@ described inline: the unit owns the source, the patches, and the build
 steps, and the machine only says which one to use.
 ```
 
+`arch` is one of `x86_64`, `arm64`, `armv7` (32-bit hard-float Arm), or
+`riscv64`.
+
 `serial` declares the board's console speed for the host-side serial capture
 (the TUI's Serial tab and `yoe serial`). `baud` is required when the block is
 present; omit the block for a machine with no console yoe should capture. Which
@@ -282,6 +285,20 @@ image(
     ],
 )
 ```
+
+An ext4 partition can set `features`, a list of ext4 features passed to
+`mkfs.ext4 -O`. A board whose bootloader reads the root filesystem uses it to
+turn off features the bootloader cannot read:
+
+```python
+partition(label="rootfs", type="ext4", size="1G", root=True,
+          features=["^64bit", "^metadata_csum"]),
+```
+
+A machine that boots through yoe-init gives each partition a `role` (`boot`,
+`rootfs`, or `data`), names its initramfs unit with `kernel(initramfs = ...)`,
+and adds `yoe_init = yoe_init_config(...)`. See
+[Image Updates with yoe-init](updates.md).
 
 ### Image Composition and Variants
 
@@ -814,9 +831,7 @@ my-project/
 ├── units/
 │   ├── base-image.star         # image() class
 │   ├── dev-image.star          # image() class, extends base
-│   ├── openssh.star            # autotools() class
-│   ├── zlib.star
-│   ├── openssl.star
+│   ├── sensor-daemon.star      # autotools() class
 │   ├── myapp.star              # go_binary() class
 │   └── monitoring-agent.star
 ├── classes/                    # reusable build rule functions

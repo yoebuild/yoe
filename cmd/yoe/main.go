@@ -432,7 +432,7 @@ func cmdContainer(args []string) {
 		fmt.Println("This will register QEMU user-mode emulation for foreign architectures")
 		fmt.Println("by running a privileged Docker container (tonistiigi/binfmt).")
 		fmt.Println()
-		fmt.Println("This enables building arm64 and riscv64 images on your " + build.Arch() + " host.")
+		fmt.Println("This enables building arm64, armv7, and riscv64 images on your " + build.Arch() + " host.")
 		fmt.Println("The registration persists until reboot.")
 		fmt.Println()
 		fmt.Print("Proceed? (y/n) ")
@@ -1160,6 +1160,9 @@ func cmdRun(args []string) {
 	// hold the Docker image cache during on-target work. Pass an empty
 	// string to disable and run against disk.img directly.
 	diskSize := fs.String("disk-size", "8G", "grow QEMU disk image to this size for the run (empty to disable)")
+	keepDisk := fs.Bool("keep-disk", false, "reuse the existing run disk even if the image was rebuilt, so a newer build can be installed on it as an update")
+	var usbDrives stringSlice
+	fs.Var(&usbDrives, "usb", "attach a raw disk image as a USB drive (repeatable); yoe-init installs an update bundle it finds there")
 	var ports stringSlice
 	fs.Var(&ports, "port", "host:guest port forwarding (repeatable); a matching guest port replaces the machine's default forward")
 	// Go's flag package stops parsing at the first non-flag argument, so
@@ -1190,6 +1193,8 @@ func cmdRun(args []string) {
 		DiskSize:        *diskSize,
 		BootTest:        *bootTest,
 		BootTestTimeout: *bootTimeout,
+		USBDrives:       usbDrives,
+		KeepDisk:        *keepDisk,
 	}
 
 	// QEMU memory precedence: --memory flag > local.star qemu_memory >
@@ -1296,8 +1301,23 @@ func cmdRepo(args []string) {
 		if err != nil {
 			fail("Error: loading signing key: %v", err)
 		}
-		if err := repo.Clean(proj, repoDir, signer, os.Stdout); err != nil {
+		// Clean every distro's subtree, not only the effective distro's:
+		// the keep set spans all of the project's units, and a unit
+		// removed from the project leaves stale packages in each distro
+		// it was built for.
+		keep, err := repo.KeepSet(proj)
+		if err != nil {
 			fail("Error: %v", err)
+		}
+		distroDirs, err := repo.ArchDirs(repo.RepoDir(proj, projectDir()))
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		for _, d := range distroDirs {
+			fmt.Printf("== %s\n", d)
+			if err := repo.Clean(keep, repo.RepoDistroDir(proj, projectDir(), d), signer, os.Stdout); err != nil {
+				fail("Error: %v", err)
+			}
 		}
 	default:
 		fail("Unknown repo subcommand: %s", args[0])

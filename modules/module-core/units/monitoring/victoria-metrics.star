@@ -15,12 +15,12 @@ load("//classes/binary.star", "binary")
 # asset that does not exist.
 binary(
     name = "victoria-metrics",
-    version = "1.150.0",
+    version = "1.159.0",
     base_url = "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v{version}",
     asset = "victoria-metrics-linux-{arch}-v{version}.tar.gz",
     sha256 = {
-        "x86_64": "22bfe77be3de1ad03f214a005129312536d77ed4e293b66c186df417ee40a61d",
-        "arm64":  "fdb9e272f5e4d49cb506991b7293ed53bccbff821a62653dea7c463ae1980da5",
+        "x86_64": "0c618112363f0e9e98969f344e3d8f478a523a8e040eb87c386d9d722806127f",
+        "arm64":  "84399116f791ab473fb3d9cf0185e8d6cd6f0d2a6cac4f4a251a4613fa04c67d",
     },
     binaries = {"victoria-metrics-prod": "victoria-metrics-prod"},
     symlinks = {

@@ -151,9 +151,28 @@ def binary(name, version, base_url, sha256,
            license = "", description = "",
            services = [], conffiles = [], scope = "",
            tasks = [], **kwargs):
-    # ctx.arch is predeclared by the engine.
+    # ctx.arch is predeclared by the engine. Every unit is evaluated for
+    # the project's target arch whether or not an image needs it, so an
+    # arch upstream publishes no release for must not stop evaluation.
+    # Register a unit that fails when it is built instead: images that do
+    # not include it build normally, and one that does stops with a clear
+    # error naming the arches upstream supports.
     if ctx.arch not in sha256:
-        fail("binary %s: sha256 has no entry for arch=%s" % (name, ctx.arch))
+        unit(
+            name = name,
+            version = version,
+            license = license,
+            description = description,
+            scope = scope,
+            container = container,
+            container_arch = container_arch,
+            deps = [container] if container and ":" not in container else [],
+            tasks = [task("build", steps = [
+                "echo 'binary %s: upstream publishes no release for %s (available: %s)' >&2; exit 1" % (
+                    name, ctx.arch, ", ".join(sorted(sha256.keys()))),
+            ])],
+        )
+        return
 
     if (asset == None) == (assets == None):
         fail("binary %s: set exactly one of 'asset' (template) or 'assets' (per-arch dict)" % name)

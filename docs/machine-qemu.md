@@ -1,9 +1,10 @@
 # QEMU Machines
 
-yoe ships two QEMU machines that serve as the default development and CI
+`[yoe]` ships two QEMU machines that serve as the default development and CI
 targets: `qemu-arm64` and `qemu-x86_64`. Neither corresponds to physical
 hardware — both target QEMU's emulated `virt`/`q35` machines and exist to let
 you iterate on userspace and the kernel without booting real silicon each time.
+A third, `qemu-armv7`, covers 32-bit Arm boards and builds Alpine images only.
 
 This page covers what each machine ships, how the boot path differs between
 them, and what `yoe qemu` actually does at run time.
@@ -11,6 +12,7 @@ them, and what `yoe qemu` actually does at run time.
 Machine descriptors live at:
 
 - `modules/module-core/machines/qemu-arm64.star`
+- `modules/module-core/machines/qemu-armv7.star`
 - `modules/module-core/machines/qemu-x86_64.star`
 
 Both lean entirely on `module-core` and `module-alpine` — no board-specific BSP
@@ -75,9 +77,9 @@ installs a versioned `/boot/vmlinuz-<ver>` alongside an `initrd.img-<ver>` that
 QEMU also receives via `-initrd`. QEMU loads these straight into emulated DRAM
 on the `virt` machine and starts the A53 cores at the kernel entry point.
 
-This is the one place in yoe where direct-kernel boot is the correct path, not a
-shortcut. The `virt` machine has no analog in physical silicon — there is no
-ROM, no SPL, no need for U-Boot. (For physical aarch64 boards, see
+This is the one place in `[yoe]` where direct-kernel boot is the correct path,
+not a shortcut. The `virt` machine has no analog in physical silicon — there is
+no ROM, no SPL, no need for U-Boot. (For physical aarch64 boards, see
 [BeaglePlay](machine-beagleplay.md) for the full ROM → SPL → TF-A → U-Boot →
 kernel chain.)
 
@@ -105,6 +107,24 @@ with an actionable message rather than launching a guest that never prints. Bare
 The single ext4 partition becomes `/dev/vda1` through QEMU's virtio-blk disk.
 The disk is presented to the guest as a raw image file, attached with
 `-drive file=...,format=raw,if=virtio`.
+
+## qemu-armv7
+
+`qemu-armv7` is a 32-bit hard-float Arm guest on QEMU's `virt` machine, for
+working on software bound for Cortex-A7 and similar boards. It boots the same
+way as `qemu-arm64`: direct `-kernel` boot of the image's `/boot/vmlinuz`, here
+a `zImage` built from `multi_v7_defconfig`, with the root filesystem on
+`/dev/vda1` and the console on `ttyAMA0`.
+
+Two things differ from `qemu-arm64`:
+
+- **Alpine only.** The kernel names only the Alpine `linux` unit, so the machine
+  builds Alpine images; Debian and Ubuntu images report that they are not
+  buildable on it.
+- **1 GB of RAM.** `multi_v7_defconfig` builds a kernel without LPAE, which
+  addresses less than 4 GB.
+
+The guest runs under TCG emulation on x86_64 and arm64 hosts.
 
 ## qemu-x86_64
 
@@ -152,6 +172,18 @@ Why `root=/dev/vda2` when there's only one partition declared? syslinux
 installation inserts its own boot sector ahead of the data partition, so the
 visible partition index starts at 2 once the image is on disk. The rootfs is
 still that single ext4 — it just lives at `vda2` from Linux's view.
+
+## qemu-x86_64-yoe-init
+
+The same virtual hardware as `qemu-x86_64`, booting through
+[yoe-init](updates.md): syslinux loads the kernel from a FAT boot partition, and
+the initramfs built into the kernel checks the disk, installs update bundles,
+and starts the root filesystem through an overlay on a data partition. Use it to
+try image updates without hardware. Alpine images only.
+
+`yoe run` takes two options for this: `--usb <image>` attaches a disk image as a
+USB drive, and `--keep-disk` reuses the disk from the previous run after the
+image is rebuilt.
 
 ## What runs inside the guest
 
@@ -207,8 +239,8 @@ for the same guest port.
 
 The launcher in `internal/device/qemu.go`:
 
-1. Picks the binary by arch: `qemu-system-aarch64`, `qemu-system-x86_64`, or
-   `qemu-system-riscv64`.
+1. Picks the binary by arch: `qemu-system-aarch64`, `qemu-system-arm`,
+   `qemu-system-x86_64`, or `qemu-system-riscv64`.
 2. Builds the arg list: `-machine`, `-cpu`, `-m`, `-nographic` by default (or
    `-device virtio-vga -serial mon:stdio` when `yoe run --display` is set, which
    lets QEMU open its native window and still leaves the serial console muxed
@@ -233,7 +265,7 @@ The launcher in `internal/device/qemu.go`:
    container with the project bind-mounted at `/project` if the host doesn't
    have it installed.
 
-The image yoe passes is whatever the assembly step produced, attached
+The image `[yoe]` passes is whatever the assembly step produced, attached
 read-write. Restart-and-iterate workflows: rebuild, then re-run `yoe qemu` — the
 image is regenerated, the guest starts clean.
 
@@ -246,6 +278,8 @@ image is regenerated, the guest starts clean.
   ARM64-only paths in code) without finding a board. It runs under TCG (software
   emulation) on x86 hosts, which is slow but faithful. On aarch64 hosts (an
   Apple Silicon Mac, an Ampere server) it uses KVM and is fast.
+- **qemu-armv7** is for 32-bit Arm userspace: 32-bit `time_t` and pointer
+  assumptions, alignment, and packages Alpine builds differently on armv7.
 - For anything physical-board-shaped — secure boot, vendor blobs, display, real
   I/O — use the actual board's machine descriptor.
 

@@ -1,14 +1,14 @@
 unit(
     name = "linux-rpi5",
-    version = "6.12",
+    version = "6.18.70",
     scope = "machine",
     source = "https://github.com/raspberrypi/linux.git",
-    # Pinned to the last rpi-6.12.y commit that the Raspberry Pi kernel CI
-    # built cleanly. The commits after it fail in drivers/gpu/drm/v3d
-    # (v3d_gemfs.o has no source). Move the pin forward once upstream
-    # repairs the branch.
-    tag = "7d1826930811232688a50c99c540fbb137aed081",
-    branch = "rpi-6.12.y",
+    # Pinned to an rpi-6.18.y commit (6.18.70) that the Raspberry Pi kernel
+    # CI built cleanly for bcm2712_defconfig. rpi-6.18.y is the repo's
+    # default branch and the line rpi-firmware ships. Move the pin forward
+    # to a newer CI-green commit on the branch when updating.
+    tag = "ba32401d1a428be5a16e4900d03ec8334f8e5a42",
+    branch = "rpi-6.18.y",
     license = "GPL-2.0",
     description = "Raspberry Pi 5 kernel (BCM2712)",
     deps = ["toolchain"],

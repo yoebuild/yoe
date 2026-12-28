@@ -20,12 +20,12 @@ repeated here; this page covers what is Ubuntu-specific.
 
 ## When to reach for it
 
-The same "yoe builds the small stuff, the distro module ships the hard-to-build
-complexity" rubric from [module-debian](module-debian.md) applies. The only axis
+The same "prefer the distro package, build from source only what defines the
+product" rubric from [module-debian](module-debian.md) applies. The only axis
 that picks Ubuntu over Debian is the target: choose `module-ubuntu` when an
 image must match Ubuntu's userland, ABI, or vendor BSP expectations. Source
 units in `module-core` compile against either glibc toolchain through the
-`container = "toolchain"` virtual reference, so most of a closure is shared
+`container = "toolchain"` virtual reference, so a unit definition is shared
 regardless of which apt distro the image targets.
 
 ## Ubuntu is its own distro
@@ -40,9 +40,9 @@ differ.
 
 ## Ubuntu release coupling
 
-The release pinned in `MODULE.star` (`_UBUNTU_CODENAME`, tracking **Resolute
-Raccoon / 26.04 LTS** at the time of writing) **must** match the
-`FROM ubuntu:<release>` line in `containers/toolchain-ubuntu-26.04/Dockerfile`.
+The release pinned in `MODULE.star` (`_UBUNTU_CODENAME`, tracking **Stonking
+Stingray / 26.10** at the time of writing) **must** match the
+`FROM ubuntu:<release>` line in `containers/toolchain-ubuntu-26.10/Dockerfile`.
 The same three couplings Debian documents apply: the glibc ABI between toolchain
 headers and target runtime libs, the per-release archive signing key in
 `keys/ubuntu-archive-keyring.gpg`, and the full cache invalidation that a
@@ -52,10 +52,10 @@ rebuild cycle. As on the Debian side, a feed's `suite` is only the
 
 The Ubuntu and Debian glibc toolchains are **not** interchangeable. apt is not
 forward-compatible across releases, so Debian-trixie's apt crashes when it reads
-Ubuntu-resolute's repository metadata — an Ubuntu rootfs must be assembled by
+Ubuntu-stonking's repository metadata — an Ubuntu rootfs must be assembled by
 the Ubuntu toolchain, and vice versa. Because the container image tag is
 `yoe/<unit-name>:<version>-<arch>`, each toolchain carries its release in its
-name (`toolchain-ubuntu-26.04`, Debian's `toolchain-debian-13`) so the two never
+name (`toolchain-ubuntu-26.10`, Debian's `toolchain-debian-13`) so the two never
 share a tag and overwrite each other's image.
 
 ## Split mirrors (amd64 + arm64)
@@ -65,10 +65,19 @@ Ubuntu serves its architectures from two hosts: `amd64`/`i386` live on
 live on `http://ports.ubuntu.com/ubuntu-ports`. A single `apt_feed` spans both
 via the optional `arch_urls` map, which overrides the base `url` per
 architecture — used both when `yoe update-feeds` fetches each arch's `Packages`
-and when the build downloads each `.deb`. The InRelease is fetched once from
-`url` for signature verification; both mirrors ship an InRelease signed by the
-same Ubuntu archive key. Debian's single mirror serves every arch and needs no
-such override.
+and when the build downloads each `.deb`. Each mirror signs its own InRelease
+with the Ubuntu archive key, so `yoe update-feeds` verifies the InRelease of the
+mirror it fetches each arch from, and checks that arch's `Packages` against it.
+Debian's single mirror serves every arch and needs no such override.
+
+## Security and updates pockets
+
+Ubuntu freezes a release's suite on release day; every later fix lands in the
+`stonking-security` and `stonking-updates` pockets. module-ubuntu declares both
+for every component as feeds that `extends` the base component, so a lookup in
+`ubuntu.main` picks the highest version across the release and its pockets. See
+[module-debian](module-debian.md#security-and-updates-suites) for how `extends`
+works. The module's `Update Feeds` workflow refreshes all of them daily.
 
 ## Networking
 
@@ -109,7 +118,7 @@ NIC up automatically.
 MODULE.star                # apt_feed(distro="ubuntu", ...) declaration
 feeds/main/<arch>/Packages # checked-in catalog snapshots (archive + ports)
 keys/                      # bootstrap keyring + fingerprint allow-list
-containers/toolchain-ubuntu-26.04  # Ubuntu/glibc build toolchain (provides "toolchain")
+containers/toolchain-ubuntu-26.10  # Ubuntu/glibc build toolchain (provides "toolchain")
 classes/kernel.star        # ubuntu_kernel() -> linux-image-generic
 images/                    # base-image, ssh-image, dev-image
 ```

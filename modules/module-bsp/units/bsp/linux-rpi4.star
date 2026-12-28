@@ -1,9 +1,12 @@
 unit(
     name = "linux-rpi4",
-    version = "6.12",
+    version = "6.18",
     scope = "machine",
     source = "https://github.com/raspberrypi/linux.git",
-    branch = "rpi-6.12.y",
+    # rpi-6.18.y is the Raspberry Pi kernel repo's default branch and the
+    # line rpi-firmware and Raspberry Pi OS ship. The newer rpi-7.x.y
+    # branches are forward ports that Raspberry Pi has not adopted yet.
+    branch = "rpi-6.18.y",
     license = "GPL-2.0",
     description = "Raspberry Pi 4 kernel (BCM2711)",
     deps = ["toolchain"],

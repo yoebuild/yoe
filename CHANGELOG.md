@@ -8,9 +8,65 @@ and this project adheres to
 
 ## [Unreleased]
 
-- **`ip` and `ss` work for the normal user on Debian and Ubuntu images.** They
-  now install to `/usr/bin` as on stock Debian, so logging in as `user` no
-  longer reports "command not found".
+- **Whole-image updates with yoe-init.** A machine can boot through
+  [yoe-init](docs/updates.md), and every image built for it then comes with an
+  update bundle that installs from a USB drive or from `/data/update/`. The new
+  `qemu-x86_64-yoe-init` machine lets you try an update in QEMU, with
+  `yoe run --usb` and `--keep-disk`. Alpine images on MBR disks for now.
+- **Alpine images build for 32-bit Arm (armv7).** Machines can set
+  `arch = "armv7"` for Cortex-A7 and similar boards, and the new `qemu-armv7`
+  machine runs them under QEMU. Debian and Ubuntu images are not available on
+  armv7.
+- **Projects load on every architecture, even when some units have no build for
+  it.** A prebuilt-binary unit with no upstream release for the target arch
+  stops only when it is built, and a feed without packages for an arch reports
+  the missing package by name.
+- **embeddedTS TS-7553-V2 support.** The `ts7553v2` machine builds Alpine images
+  for this i.MX6UL board with embeddedTS's LTS kernel, booted by its factory
+  U-Boot. Wi-Fi and the TS-SILO shutdown monitor are not supported yet.
+- **Partitions can turn off ext4 features.** `partition(features = [...])`
+  passes features to `mkfs.ext4 -O`, for bootloaders that cannot read newer ext4
+  filesystems.
+
+## [0.16.0] - 2026-12-26
+
+- **Alpine images now build on Alpine 3.25.** New projects pin `module-alpine`
+  to `3.25`; existing projects move by changing their module `ref` from `3.21`.
+- **Ubuntu images now build on Ubuntu 26.10 (Stonking Stingray).** New projects
+  pin `module-ubuntu` to `26.10`; existing projects move by changing their
+  module `ref` from `26.04`.
+- **Linux kernel updated to 7.3.11.** Docker and other iptables users keep the
+  legacy iptables tables they had on 6.6.
+- **Debian and Ubuntu images get fixes released after the distro release.**
+  module-debian and module-ubuntu now include each release's security and
+  updates suites, and the newest version of a package wins, as with apt.
+- **The TUI shows which packages come from a security or updates suite**, e.g.
+  `debian.main (security)` in the MODULE column.
+- **`yoe update-feeds` checks every package index against the signed release
+  file**, and reads the `.xz` indexes that Debian's security suite publishes.
+- **Common packages now come from each distro instead of source builds.** curl,
+  OpenSSL, openssh, bash, coreutils, util-linux, kmod, zlib and 26 other units
+  are removed from `module-core`; images get the Alpine, Debian or Ubuntu
+  package of the same name, so security fixes arrive with each feed refresh.
+  Projects that pinned these units with `prefer_modules` can drop the pins.
+- **`yoe repo clean` also cleans the Debian and Ubuntu repositories**, and
+  cleans every distro at once. Run it after upgrading, so images do not install
+  old builds of the removed units.
+- **Rebuilds after a unit changes its source no longer reuse the old source
+  tree**, which made a unit that switched to a distro package fail to build.
+- **Ubuntu images fit their root partition again.** The size check counted
+  hard-linked firmware files once per path, which doubled the measured size.
+- **Go units build with Go 1.27**, and Grafana 13.4, VictoriaMetrics 1.159,
+  Simple IoT 0.38, Bun 1.5, yazi 26.9 and zellij 0.46 are the new prebuilt
+  versions.
+- **libiio updated to 1.0**, which renames the `iio_readdev` and `iio_writedev`
+  tools to `iio_rwdev`.
+- **Raspberry Pi 4 and 5 kernels move to the 6.18 series**, and BeaglePlay gets
+  updated kernel, U-Boot 2026.10 and OP-TEE 4.11 releases.
+- **Release tarballs keep their file timestamps when unpacked**, so packages
+  that ship a pre-generated `configure` no longer try to rerun autotools.
+- **Image assembly uses only the build container's own tools**, so an image that
+  includes e2fsprogs no longer fails at the `mkfs.ext4` step.
 
 ## [0.15.0] - 2026-10-14
 

@@ -707,9 +707,21 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		return nil
 	}
 
-	// Assemble per-unit sysroot from transitive deps
+	// Assemble per-unit sysroot from transitive deps. An image installs
+	// its packages from $REPO and runs only the build container's own
+	// tools (apk, mkfs.ext4, sfdisk), so it gets an empty sysroot: staging
+	// its closure there would put the image's libraries on the tools'
+	// LD_LIBRARY_PATH, and a source-built libext2fs older than the
+	// container's e2fsprogs breaks mkfs.ext4.
 	sysroot := filepath.Join(buildDir, "sysroot")
-	if err := AssembleSysroot(sysroot, dag, unit.Name, opts.ProjectDir, opts.Arch, distro); err != nil {
+	if unit.Class == "image" {
+		if err := os.RemoveAll(sysroot); err != nil {
+			return fmt.Errorf("clearing sysroot: %w", err)
+		}
+		if err := os.MkdirAll(sysroot, 0o755); err != nil {
+			return fmt.Errorf("creating sysroot: %w", err)
+		}
+	} else if err := AssembleSysroot(sysroot, dag, unit.Name, opts.ProjectDir, opts.Arch, opts.Machine, distro); err != nil {
 		return fmt.Errorf("assembling sysroot: %w", err)
 	}
 	// Extract console device from machine kernel cmdline (e.g., "console=ttyS0,115200" → "ttyS0")
@@ -832,7 +844,8 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// exists and abort the whole rootfs ("Failed to stat ... No such file
 	// or directory"). Both generators scan the tree, so a refresh here
 	// always matches what is actually on disk.
-	if unit.Class == "image" {
+	// A unit that sets needs_repo installs from the repo the same way.
+	if unit.Class == "image" || unit.NeedsRepo {
 		if err := refreshRepoIndex(proj, opts.ProjectDir, opts.EffectiveDistro, opts.Signer); err != nil {
 			return err
 		}

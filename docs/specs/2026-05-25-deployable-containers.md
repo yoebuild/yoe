@@ -411,7 +411,7 @@ embeds OCI archive at
 - **Host OS as a bootc-style container image.** bootc treats the OS itself as an
   OCI image deployed via ostree, which is a different layer than this spec's
   application-container producer. The
-  [swupdate spec's Alternatives considered](2026-05-20-swupdate-zig-initramfs.md#alternatives-considered)
+  [yoe-init spec's Alternatives considered](https://github.com/yoebuild/yoe-init/blob/main/docs/spec.md#alternatives-considered)
   section analyses bootc and the structural prerequisites (systemd, ostree,
   read-only `/usr`) that yoe does not have today.
 - **Source-built Docker / containerd / runc replacing Alpine apk passthrough.**

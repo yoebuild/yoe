@@ -34,9 +34,9 @@ The default and most mature configuration is:
   Ubuntu bases, units produce signed `.deb`s installed with dpkg/apt instead —
   see below.)
 
-This stack runs cleanly on x86_64, arm64, and (with limitations) riscv64. It
-boots on QEMU, Raspberry Pi, BeagleBone, and any board where an upstream
-mainline kernel + a sane bootloader handle the hardware.
+This stack runs cleanly on x86_64, arm64, 32-bit armv7, and (with limitations)
+riscv64. It boots on QEMU, Raspberry Pi, BeagleBone, and any board where an
+upstream mainline kernel + a sane bootloader handle the hardware.
 
 **Beyond the default (experimental).** yoe also builds glibc + systemd images on
 Debian and Ubuntu bases. These are selected per image via the **distro** axis
@@ -105,7 +105,7 @@ The two bases differ in whether they already do this:
 Alpine's `openrc` package ships `hwdrivers`, which performs exactly this sweep,
 but it cannot be used as-is: its `depend()` declares `need dev`, and nothing in
 a yoe image provides `dev`. `devfs` provides `dev-mount` and orders itself
-_before_ `dev`, and yoe builds eudev from source without the OpenRC scripts
+_before_ `dev`, and yoe images ship Alpine's `eudev` without the OpenRC scripts
 Alpine keeps in its separate `udev-init-scripts` package. `rc_need` in
 `/etc/conf.d` only ever adds dependencies, so the `need dev` cannot be relaxed
 from outside the script. Rather than pull a whole device manager into every
@@ -267,7 +267,7 @@ Or for the existing Alpine path:
 ```python
 project(
     name = "industrial-gateway",
-    base = alpine_rootfs(version = "v3.21"),
+    base = alpine_rootfs(version = "v3.25"),
     machines = [...],
     modules = [
         module("https://github.com/yoebuild/module-alpine.git", ref = "main"),
@@ -543,11 +543,11 @@ honest until the L4T base lands.
 For the Alpine path, the rubric stays as established in
 [module-alpine.md](module-alpine.md):
 
-- Yoe builds the easy stuff (small libraries, small userland tools) to preserve
-  libc-portability.
-- `module-alpine` ships Alpine-native (apk-tools, alpine-keys, musl) and
-  hard-to-build packages (when added — openssl, curl, openssh, qtwebengine,
-  python, llvm).
+- `module-alpine` ships Alpine-native packages (apk-tools, alpine-keys, musl)
+  and everything else Alpine packages, from small libraries and userland tools
+  to openssl, curl, openssh, python, and llvm.
+- Yoe builds from source only what defines the product (kernel, bootloader, base
+  files, init and config units) and what Alpine does not package.
 - Project-level shadowing remains the override hook for any individual package
   the project wants to swap.
 

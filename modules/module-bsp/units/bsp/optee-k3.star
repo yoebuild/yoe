@@ -1,16 +1,16 @@
 unit(
     name = "optee-k3",
-    version = "4.9.0",
+    version = "4.11.0",
     source = "https://github.com/OP-TEE/optee_os.git",
     # Mirror meta-ti optee-os-ti-version.inc; this is the upstream tag that
-    # matches their SRCREV f2a7ad0... (4.9.0+git).
-    tag = "4.9.0",
+    # matches their SRCREV f54190f... (4.11.0+git).
+    tag = "4.11.0",
     license = "BSD-2-Clause",
     description = "OP-TEE OS BL32 for TI K3 AM62x — input to U-Boot A53 SPL",
     deps = [
         "toolchain",
         "python3",
-        "libffi",
+        "libffi-dev",
     ],
     # Build-time Python tooling: same role across backends, distro-specific
     # package names. Alpine uses py3-*; the apt distros use python3-*.

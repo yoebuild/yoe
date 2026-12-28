@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"go.starlark.net/starlark"
 )
@@ -18,7 +19,10 @@ import (
 // preflight whether contents will fit in a partition before mkfs runs and
 // fails with a cryptic "Could not allocate block" mid-populate.
 //
-// Symlinks and directory entries are not counted; this is a content-size
+// A hard-linked file counts once, as mkfs.ext4 -d stores it once (Ubuntu's
+// linux-firmware hard-links large blobs across many paths; counting each
+// path doubled its size). Symlinks and directory entries are not counted;
+// this is a content-size
 // approximation, not on-disk footprint after filesystem metadata.
 // Returns 0 if the path doesn't exist — callers preflighting before
 // populate want "what's there now" and absence is a real "0 MB" answer.
@@ -67,6 +71,8 @@ func fnDirSizeMB(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tup
 	// margin absorbs the gap, and mkfs.ext4 -d running as root in the
 	// container is the authoritative fit check downstream.
 	var total int64
+	type inode struct{ dev, ino uint64 }
+	seen := map[inode]bool{}
 	walkErr := filepath.Walk(hostPath, func(_ string, info os.FileInfo, err error) error {
 		if err != nil {
 			if errors.Is(err, fs.ErrPermission) {
@@ -75,6 +81,13 @@ func fnDirSizeMB(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tup
 			return err
 		}
 		if info.Mode().IsRegular() {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+				key := inode{uint64(st.Dev), uint64(st.Ino)}
+				if seen[key] {
+					return nil
+				}
+				seen[key] = true
+			}
 			total += info.Size()
 		}
 		return nil

@@ -42,10 +42,10 @@ yoe init my-project
 yoe version
 yoe config show
 yoe source fetch
-yoe desc openssh
+yoe desc simpleiot
 
 # Build commands invoke the container for compilation:
-yoe build openssh          # [yoe] container: bwrap ... make -j$(nproc)
+yoe build simpleiot        # [yoe] container: bwrap ... go build
 
 # Manage the container image:
 yoe container build        # rebuild the container image
@@ -171,12 +171,12 @@ and you have a working environment. But for the build system itself, bubblewrap
 > **Status:** Design only — the `yoe bootstrap` subcommand described below does
 > not exist. Today the base toolchain comes from the container image the
 > project's classes select (`container` / `container_arch` on each unit), and
-> everything above it is an ordinary unit built from source. The staged
-> bootstrap here describes how `[yoe]` would build its own base packages without
-> depending on another distribution's toolchain; nothing in it is wired up.
-> Running `[yoe]` on a `[yoe]`-built device is a separate, shipped capability —
-> see [Self-Hosting](selfhost.md), which uses the normal build path rather than
-> anything on this page.
+> everything above it is either a unit built from source or a prebuilt distro
+> package. The staged bootstrap here describes how `[yoe]` would build its own
+> base packages without depending on another distribution's toolchain; nothing
+> in it is wired up. Running `[yoe]` on a `[yoe]`-built device is a separate,
+> shipped capability — see [Self-Hosting](selfhost.md), which uses the normal
+> build path rather than anything on this page.
 
 There is a chicken-and-egg problem: `[yoe]` needs glibc, gcc, and other base
 packages in its repository before it can build anything inside a `[yoe]` chroot.
@@ -434,9 +434,9 @@ Build matrix:
 
 Because units produce architecture-specific packages (`.apk` or `.deb`) that
 live in a shared repository, packages built for one machine are reused by any
-other machine with the same architecture. Building `openssh` for the BeagleBone
-also satisfies the Raspberry Pi — both are `aarch64` and produce identical
-packages (same unit, same source, same arch flags → same cache key).
+other machine with the same architecture. Building `simpleiot` for the
+BeagleBone also satisfies the Raspberry Pi — both are `aarch64` and produce
+identical packages (same unit, same source, same arch flags → same cache key).
 
 This means a multi-machine project does **not** rebuild the world for each
 board. Only machine-specific packages (kernel, bootloader, device trees) are
@@ -458,7 +458,7 @@ build/output/
 │       └── production-raspberrypi4.img
 └── repo/
     └── aarch64/           ← shared package repo for all aarch64 machines
-        ├── openssh-9.6p1-r0.apk
+        ├── simpleiot-0.37.0-r0.apk
         ├── myapp-1.2.3-r0.apk
         └── ...
 ```
@@ -515,7 +515,7 @@ with architecture-matched runners.
 
 Every build container is launched with an explicit `--platform linux/<arch>`,
 even when the target architecture matches the host. Docker keeps only one image
-per tag, so a shared external base image like `golang:1.26` can hold a
+per tag, so a shared external base image like `golang:1.27` can hold a
 foreign-arch copy left behind by an earlier cross build. Pinning the platform on
 every run forces Docker to use (and, for a multi-arch tag, fetch) the variant
 that matches the build, rather than silently reusing a mismatched cached image
