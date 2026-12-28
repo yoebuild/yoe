@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **`ip` and `ss` work for the normal user on Debian and Ubuntu images.** They
+  now install to `/usr/bin` as on stock Debian, so logging in as `user` no
+  longer reports "command not found".
+
 ## [0.15.0] - 2026-10-14
 
 - **`simpleiot-bin` updated to Simple IoT 0.28.5.** The web portal now listens

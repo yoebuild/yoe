@@ -25,8 +25,19 @@ unit(
             "sed -i '/^HAVE_ELF:=/d; /-DHAVE_ELF/d; /-lelf/d' config.mk",
             "make CC=cc HAVE_CAP=n HAVE_SELINUX=n -j$NPROC " +
                 "CONFDIR=/etc/iproute2",
-            "make DESTDIR=$DESTDIR PREFIX=/usr SBINDIR=/sbin " +
+            # Alpine keeps the upstream /sbin layout, where its PATH looks for
+            # every user. The apt distros are merged-usr, so tools go under
+            # /usr/sbin, and ip(8) and ss(8) move to /usr/bin as Debian's own
+            # package does: a non-root login's PATH there has no sbin
+            # directory, so `ip addr` would otherwise be "command not found"
+            # for the normal user.
+            "sbindir=/sbin; " +
+                "if [ x$DISTRO = xdebian ] || [ x$DISTRO = xubuntu ]; then sbindir=/usr/sbin; fi; " +
+                "make DESTDIR=$DESTDIR PREFIX=/usr SBINDIR=$sbindir " +
                 "CONFDIR=/etc/iproute2 install",
+            "if [ x$DISTRO = xdebian ] || [ x$DISTRO = xubuntu ]; then" +
+                " install -d $DESTDIR/usr/bin &&" +
+                " mv $DESTDIR/usr/sbin/ip $DESTDIR/usr/sbin/ss $DESTDIR/usr/bin/; fi",
         ]),
     ],
 )
