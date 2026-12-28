@@ -14,14 +14,16 @@
 - [Hardware in the Loop](hardware-in-loop.md)
 - [Feed Server and yoe deploy](feed-server.md)
 - [On-Device Package Management](on-device-apk.md)
+- [Image Updates with yoe-init](updates.md)
 - [On-Device Upstream Feeds](on-device-upstream-feeds.md)
 
 # Boards
 
 - [Supported Boards](boards.md)
-- [QEMU (arm64, x86_64)](machine-qemu.md)
+- [QEMU (arm64, armv7, x86_64)](machine-qemu.md)
 - [Raspberry Pi (RPi4, RPi5)](machine-rpi.md)
 - [BeaglePlay (AM625)](machine-beagleplay.md)
+- [TS-7553-V2 (i.MX6UL)](machine-ts7553v2.md)
 - [Arduino UNO Q (QRB2210)](machine-uno-q.md)
 
 # Distro

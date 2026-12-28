@@ -749,6 +749,10 @@ type Partition struct {
 	// Role tells yoe-init what the partition is for: "boot", "rootfs", or
 	// "data". Empty on machines that do not use yoe-init.
 	Role string
+	// Features are ext4 filesystem features passed to mkfs.ext4 -O, such
+	// as "^64bit" for a bootloader that cannot read 64-bit ext4. Empty
+	// uses mkfs.ext4's defaults.
+	Features []string
 }
 
 // Step is a single build action — shell command, Starlark function, or install step.

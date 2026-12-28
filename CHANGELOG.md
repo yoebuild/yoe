@@ -8,6 +8,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Whole-image updates with yoe-init.** A machine can boot through
+  [yoe-init](docs/updates.md), and every image built for it then comes with an
+  update bundle that installs from a USB drive or from `/data/update/`. The new
+  `qemu-x86_64-yoe-init` machine lets you try an update in QEMU, with
+  `yoe run --usb` and `--keep-disk`. Alpine images on MBR disks for now.
 - **Alpine images build for 32-bit Arm (armv7).** Machines can set
   `arch = "armv7"` for Cortex-A7 and similar boards, and the new `qemu-armv7`
   machine runs them under QEMU. Debian and Ubuntu images are not available on
@@ -16,6 +21,12 @@ and this project adheres to
   it.** A prebuilt-binary unit with no upstream release for the target arch
   stops only when it is built, and a feed without packages for an arch reports
   the missing package by name.
+- **embeddedTS TS-7553-V2 support.** The `ts7553v2` machine builds Alpine images
+  for this i.MX6UL board with embeddedTS's LTS kernel, booted by its factory
+  U-Boot. Wi-Fi and the TS-SILO shutdown monitor are not supported yet.
+- **Partitions can turn off ext4 features.** `partition(features = [...])`
+  passes features to `mkfs.ext4 -O`, for bootloaders that cannot read newer ext4
+  filesystems.
 
 ## [0.16.0] - 2026-12-26
 

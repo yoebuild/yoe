@@ -18,6 +18,7 @@ the boot chain, the BSP units, and how to get a console.
 | [Raspberry Pi 4](machine-rpi.md)           | `raspberrypi4`  | BCM2711, 4x Cortex-A72          | `module-bsp`  | microSD            | `ttyS0`, 115200   | Any                    | Boots on hardware                  |
 | [Raspberry Pi 5](machine-rpi.md)           | `raspberrypi5`  | BCM2712, 4x Cortex-A76          | `module-bsp`  | microSD            | `ttyAMA0`, 115200 | Any                    | Boots on hardware                  |
 | [BeaglePlay](machine-beagleplay.md)        | `beagleplay`    | TI AM625, 4x Cortex-A53         | `module-bsp`  | eMMC or microSD    | `ttyS2`, 115200   | Any                    | Boots on hardware                  |
+| [TS-7553-V2](machine-ts7553v2.md)          | `ts7553v2`      | NXP i.MX6UL, 1x Cortex-A7       | `module-bsp`  | eMMC or microSD    | `ttymxc0`, 115200 | Alpine                 | Image builds; untested on hardware |
 | [Arduino UNO Q](machine-uno-q.md)          | `arduino-uno-q` | Qualcomm QRB2210, 4x Cortex-A53 | `module-qcom` | eMMC (EDL / `qdl`) | JCTL header       | Debian only            | Image builds; flashing in progress |
 
 "Any" means the machine uses one kernel unit for every distro, so its images
@@ -57,6 +58,15 @@ power-on to boot from microSD. The board also exposes analog inputs through the
 IIO subsystem.
 
 Details: [BeaglePlay BSP](machine-beagleplay.md).
+
+## TS-7553-V2
+
+embeddedTS's TS-7553-V2 is a low-power industrial IoT board built on the NXP
+i.MX6UL, a single 32-bit Cortex-A7 core with 512 MB of RAM. `[yoe]` builds its
+kernel from embeddedTS's LTS tree and boots it through the U-Boot installed at
+the factory. The machine builds Alpine images only.
+
+Details: [TS-7553-V2](machine-ts7553v2.md).
 
 ## Arduino UNO Q
 

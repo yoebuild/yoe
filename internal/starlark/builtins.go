@@ -377,6 +377,7 @@ func parsePartitions(v starlark.Value) []Partition {
 			Size:     structString(st, "size"),
 			Contents: structStringList(st, "contents"),
 			Role:     structString(st, "role"),
+			Features: structStringList(st, "features"),
 		}
 		if rv, err := st.Attr("root"); err == nil {
 			if b, ok := rv.(starlark.Bool); ok {

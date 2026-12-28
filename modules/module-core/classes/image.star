@@ -231,6 +231,19 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
         rootfs_fn = lambda: _assemble_rootfs(resolved, hostname, timezone, locale)
         disk_fn = lambda: _create_disk_image(name, all_partitions)
 
+    image_tasks = [
+        task("rootfs", fn=rootfs_fn),
+        task("disk", fn=disk_fn),
+    ]
+
+    # A machine that boots through yoe-init also gets an update bundle for
+    # the image, built from the same rootfs and boot files as the disk.
+    yoe_init = getattr(ctx.machine_config, "yoe_init", None)
+    if yoe_init != None and all_partitions:
+        if _is_apt_distro(effective_distro):
+            fail("image %s: machine %s boots through yoe-init, which supports Alpine images only for now" % (name, ctx.machine))
+        image_tasks.append(task("update", fn=lambda: _package_update(name, version, all_partitions, yoe_init.layout)))
+
     unit(
         name = name,
         version = version,
@@ -245,10 +258,7 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
         sandbox = True,
         shell = "bash",
         deps = all_deps,
-        tasks = [
-            task("rootfs", fn=rootfs_fn),
-            task("disk", fn=disk_fn),
-        ],
+        tasks = image_tasks,
         **kwargs,
     )
 
@@ -564,7 +574,7 @@ def _create_disk_image_debian(name, partitions):
                 fail("\nrootfs (%d MB) won't fit in partition '%s' (%d MB) with %d MB headroom;\nincrease the partition size in your image definition" % (rootfs_mb, p.label, size_mb, headroom_mb))
             # syslinux 6.04 (Debian bookworm) reads ext4 with extents
             # enabled — no ^64bit/^extent stripping required.
-            run("mkfs.ext4 -d $DESTDIR/rootfs -L %s %s %dM" % (p.label, part_img, size_mb), privileged = True)
+            run("mkfs.ext4 %s-d $DESTDIR/rootfs -L %s %s %dM" % (_ext4_features_opt(p), p.label, part_img, size_mb), privileged = True)
 
         run("dd if=%s of=%s bs=1M seek=%d conv=notrunc" % (part_img, img, offset))
         run("rm -f %s" % part_img)
@@ -649,9 +659,33 @@ mount -t ext4 $LOOP /mnt/extlinux
 extlinux --install /mnt/extlinux/boot/extlinux
 """ % (offset_bytes, size_bytes, img), privileged = True)
 
+def _ext4_features_opt(p):
+    """mkfs.ext4 -O option for a partition's `features`, or "".
+
+    A board whose bootloader reads the root filesystem lists the ext4
+    features it cannot handle, e.g. features = ["^64bit", "^metadata_csum"].
+    """
+    features = getattr(p, "features", [])
+    return "-O %s " % ",".join(features) if features else ""
+
+def _role(p):
+    """A partition's yoe-init role ("boot", "rootfs", "data"), or ""."""
+    return getattr(p, "role", "")
+
+# Files on the boot partition that the bootloader installer places and
+# records by disk location. An update must leave them alone.
+_BOOTLOADER_OWNED = ["extlinux/ldlinux.sys", "extlinux/ldlinux.c32"]
+
 def _create_disk_image(name, partitions):
     if not partitions:
         return
+
+    # On a yoe-init machine the image holds every partition except data:
+    # yoe-init creates that one on first boot in the space left on the disk,
+    # so the image stays small and data fills whatever disk it lands on.
+    has_roles = len([p for p in partitions if _role(p)]) > 0
+    has_boot = len([p for p in partitions if _role(p) == "boot"]) > 0
+    partitions = [p for p in partitions if _role(p) != "data"]
 
     # Walk the rootfs as the host build user to estimate partition fit
     # for the preflight below. dir_size_mb fail-softs on EACCES — dirs the
@@ -719,18 +753,28 @@ def _create_disk_image(name, partitions):
             if rootfs_mb + headroom_mb > size_mb:
                 fail("\nrootfs (%d MB) won't fit in partition '%s' (%d MB) with %d MB headroom;\nincrease the partition size in your image definition" % (rootfs_mb, p.label, size_mb, headroom_mb))
 
-            # Disable ext4 features that syslinux 6.03 can't read (x86 only)
-            ext4_opts = "-O ^64bit,^metadata_csum,^extent " if ctx.arch == "x86_64" else ""
+            # Disable ext4 features that syslinux 6.03 can't read (x86 only).
+            # Not needed when syslinux reads the kernel from a boot
+            # partition instead.
+            ext4_opts = "-O ^64bit,^metadata_csum,^extent " if ctx.arch == "x86_64" and not has_boot else ""
+            ext4_opts += _ext4_features_opt(p)
             run("mkfs.ext4 %s-d $DESTDIR/rootfs -L %s %s %dM" % (ext4_opts, p.label, part_img, size_mb),
                 privileged = True)
 
         run("dd if=%s of=%s bs=1M seek=%d conv=notrunc" % (part_img, img, offset))
-        run("rm -f %s" % part_img)
+        if has_roles and _role(p) == "rootfs":
+            # The update task packs this same filesystem into the bundle.
+            run("mv %s $DESTDIR/%s.rootfs.ext4" % (part_img, name))
+        else:
+            run("rm -f %s" % part_img)
         offset += size_mb
 
     # Install bootloader (x86 syslinux)
     if ctx.arch == "x86_64":
-        _install_syslinux(img, partitions)
+        if has_boot:
+            _install_syslinux_boot(img, partitions)
+        else:
+            _install_syslinux(img, partitions)
 
     # No post-build chown back to the host user. The point of preserving
     # per-file ownership end-to-end is that on-disk state in
@@ -778,6 +822,84 @@ mkdir -p /mnt/extlinux
 mount -t ext4 $LOOP /mnt/extlinux
 extlinux --install /mnt/extlinux/boot/extlinux
 """ % (offset_bytes, size_bytes, img), privileged=True)
+
+def _install_syslinux_boot(img, partitions):
+    """Install syslinux on an image whose kernel lives on a FAT boot partition.
+
+    The MBR boot code starts the active partition, which is the boot
+    partition. extlinux installs onto it at /extlinux, next to the
+    extlinux.conf and ldlinux.c32 that were copied there from /boot.
+    """
+    run("dd if=$DESTDIR/rootfs/usr/share/syslinux/mbr.bin of=%s bs=440 count=1 conv=notrunc" % img)
+
+    offset_mb = 1  # MBR overhead
+    boot_size_mb = 0
+    for p in partitions:
+        size = _parse_size_mb(p.size)
+        if _role(p) == "boot":
+            boot_size_mb = size
+            break
+        offset_mb += size
+
+    # Same loop-device handling as _install_syslinux.
+    run("""
+set -e
+for i in $(seq 0 31); do
+    [ -b /dev/loop$i ] || mknod /dev/loop$i b 7 $i
+done
+LOOP=$(losetup --find --show --offset %d --sizelimit %d %s)
+trap 'umount /mnt/extlinux 2>/dev/null; losetup -d $LOOP 2>/dev/null' EXIT
+mkdir -p /mnt/extlinux
+mount -t vfat $LOOP /mnt/extlinux
+extlinux --install /mnt/extlinux/extlinux
+""" % (offset_mb * 1024 * 1024, boot_size_mb * 1024 * 1024, img), privileged=True)
+
+def _package_update(name, version, partitions, layout):
+    """Write the image's update bundle and a USB media image that holds it.
+
+    The bundle (<name>-<version>.yupd) carries the rootfs filesystem the
+    disk task built and every file under /boot, except the ones the
+    bootloader installer owns. yoe-init compares boot files by content and
+    rewrites only the ones that changed.
+
+    <name>.update.img is a FAT filesystem with the bundle in its root, ready
+    to write to a USB drive or to pass to `yoe run --usb`.
+    """
+    rootfs_label = ""
+    for p in partitions:
+        if _role(p) == "rootfs":
+            rootfs_label = p.label
+
+    listing = run("cd $DESTDIR/rootfs/boot && find . -type f | LC_ALL=C sort")
+    boot_files = {}
+    for line in listing.stdout.splitlines():
+        rel = line.strip()
+        if rel.startswith("./"):
+            rel = rel[2:]
+        if not rel or rel in _BOOTLOADER_OWNED:
+            continue
+        boot_files[rel] = "rootfs/boot/" + rel
+
+    bundle = "%s-%s.yupd" % (name, version)
+    run("rm -f $DESTDIR/%s-*.yupd" % name)
+    package_update(
+        output = bundle,
+        machine = ctx.machine,
+        version = version,
+        layout = layout,
+        rootfs = name + ".rootfs.ext4",
+        rootfs_partition = rootfs_label,
+        boot_files = boot_files,
+    )
+    run("rm -f $DESTDIR/%s.rootfs.ext4" % name)
+
+    media = "$DESTDIR/%s.update.img" % name
+    run("set -e\n" +
+        "size=$(( $(stat -c %s $DESTDIR/" + bundle + ") / 1048576 + 16 ))\n" +
+        "rm -f " + media + "\n" +
+        "dd if=/dev/zero of=" + media + " bs=1M count=0 seek=$size\n" +
+        "mkfs.vfat -n UPDATE " + media + "\n" +
+        "mcopy -i " + media + " $DESTDIR/" + bundle + " ::/")
 
 def _parse_size_mb(size_str, default=256):
     """Parse a size string like '64M', '1G', or 'fill' into megabytes."""

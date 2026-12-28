@@ -135,6 +135,9 @@ func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 	fmt.Fprintf(h, "container:%s\n", unit.Container)
 	fmt.Fprintf(h, "container_arch:%s\n", unit.ContainerArch)
 	fmt.Fprintf(h, "sandbox:%v\n", unit.Sandbox)
+	if unit.NeedsRepo {
+		fmt.Fprintf(h, "needs_repo:true\n")
+	}
 	fmt.Fprintf(h, "shell:%s\n", unit.Shell)
 	fmt.Fprintf(h, "provides:%s\n", strings.Join(unit.Provides, ","))
 	fmt.Fprintf(h, "replaces:%s\n", strings.Join(unit.Replaces, ","))
@@ -198,6 +201,12 @@ func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 			fmt.Fprintf(h, "partition:%d:%s:%s:%s:%v:%s\n",
 				i, p.Label, p.Type, p.Size, p.Root,
 				strings.Join(p.Contents, ","))
+			if p.Role != "" {
+				fmt.Fprintf(h, "partition-role:%d:%s\n", i, p.Role)
+			}
+			if len(p.Features) > 0 {
+				fmt.Fprintf(h, "partition-features:%d:%s\n", i, strings.Join(p.Features, ","))
+			}
 		}
 	}
 
