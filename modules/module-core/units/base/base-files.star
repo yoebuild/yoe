@@ -29,6 +29,16 @@ def _runlevel_commands():
                         % (svc, runlevel, svc))
     return cmds
 
+def _has_boot_partition():
+    """True when the machine keeps boot files on their own partition."""
+    mc = getattr(ctx, "machine_config", None)
+    if mc == None:
+        return False
+    for p in mc.partitions:
+        if getattr(p, "role", "") == "boot":
+            return True
+    return False
+
 def base_files(name = "base-files", users = None):
     """Creates a base filesystem skeleton unit with the given users.
 
@@ -143,7 +153,9 @@ def base_files(name = "base-files", users = None):
                     " $DESTDIR/etc/passwd; fi",
                     install_template("inittab.tmpl", "$DESTDIR/etc/inittab"),
                     install_template("os-release.tmpl", "$DESTDIR/etc/os-release"),
-                    install_file("extlinux.conf",
+                    # A machine with a boot partition loads the kernel
+                    # from that partition's root and passes no root=.
+                    install_file("extlinux-boot.conf" if _has_boot_partition() else "extlinux.conf",
                                  "$DESTDIR/boot/extlinux/extlinux.conf"),
                     # Default /etc/apk/repositories — a commented-out
                     # template. Operators populate this with their actual

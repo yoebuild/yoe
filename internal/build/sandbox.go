@@ -240,13 +240,20 @@ func StageSysroot(destDir, buildDir string) error {
 // appendRuntimeClosureOfDeps), so split feed packages like Debian's
 // python3.11 → python3.11-minimal → libpython3.11-stdlib all appear
 // in TransitiveDeps without an extra runtime walk here.
-func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDir string, arch, distro string) error {
+//
+// Each dep is looked up in its own scope directory: a machine-scoped dep
+// (an initramfs, say) lives under the machine name, not the arch.
+func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDir string, arch, machine, distro string) error {
 	os.RemoveAll(sysrootDir)
 	if err := os.MkdirAll(sysrootDir, 0755); err != nil {
 		return err
 	}
 	for _, dep := range dag.TransitiveDeps(unit) {
-		stageDir := filepath.Join(UnitBuildDir(projectDir, arch, dep, distro), "sysroot-stage")
+		scopeDir := arch
+		if node, ok := dag.Nodes[dep]; ok && node.Unit != nil {
+			scopeDir = ScopeDir(node.Unit, arch, machine)
+		}
+		stageDir := filepath.Join(UnitBuildDir(projectDir, scopeDir, dep, distro), "sysroot-stage")
 		if _, err := os.Stat(stageDir); err != nil {
 			continue // dep has no staged output (e.g., image)
 		}

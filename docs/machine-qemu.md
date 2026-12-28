@@ -173,6 +173,18 @@ installation inserts its own boot sector ahead of the data partition, so the
 visible partition index starts at 2 once the image is on disk. The rootfs is
 still that single ext4 — it just lives at `vda2` from Linux's view.
 
+## qemu-x86_64-yoe-init
+
+The same virtual hardware as `qemu-x86_64`, booting through
+[yoe-init](updates.md): syslinux loads the kernel from a FAT boot partition, and
+the initramfs built into the kernel checks the disk, installs update bundles,
+and starts the root filesystem through an overlay on a data partition. Use it to
+try image updates without hardware. Alpine images only.
+
+`yoe run` takes two options for this: `--usb <image>` attaches a disk image as a
+USB drive, and `--keep-disk` reuses the disk from the previous run after the
+image is rebuilt.
+
 ## What runs inside the guest
 
 Both machines pick up the generic `linux` unit from `module-core`, not a

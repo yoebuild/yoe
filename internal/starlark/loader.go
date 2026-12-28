@@ -1250,6 +1250,9 @@ func buildMachineConfigStruct(m *Machine) *starlarkstruct.Struct {
 		if len(p.Contents) > 0 {
 			fields["contents"] = toStarlarkStringList(p.Contents)
 		}
+		if p.Role != "" {
+			fields["role"] = starlark.String(p.Role)
+		}
 		partList = append(partList, starlarkstruct.FromStringDict(starlark.String("partition"), fields))
 	}
 	machineDict["partitions"] = starlark.NewList(partList)
@@ -1282,7 +1285,20 @@ func buildMachineConfigStruct(m *Machine) *starlarkstruct.Struct {
 			}
 			kfields["distro_unit"] = du
 		}
+		if m.Kernel.Initramfs != "" {
+			kfields["initramfs"] = starlark.String(m.Kernel.Initramfs)
+		}
 		machineDict["kernel"] = starlarkstruct.FromStringDict(starlark.String("kernel"), kfields)
+	}
+	// Expose yoe_init only when set, so units can test for it with
+	// getattr(machine_config, "yoe_init", None). The configuration file and
+	// layout hash are computed here, once, so the initramfs and the update
+	// bundle cannot disagree.
+	if m.YoeInit != nil {
+		machineDict["yoe_init"] = starlarkstruct.FromStringDict(starlark.String("yoe_init"), starlark.StringDict{
+			"config_json": starlark.String(m.YoeInitJSON()),
+			"layout":      starlark.String(m.LayoutHash()),
+		})
 	}
 	return starlarkstruct.FromStringDict(starlark.String("machine_config"), machineDict)
 }

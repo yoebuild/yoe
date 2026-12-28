@@ -303,6 +303,11 @@ yoe run --daemon
 # Run the Debian build of an image that exists in several distros
 yoe run dev-image --distro debian
 
+# Attach a disk image as a USB drive, and keep the disk from the previous
+# run after a rebuild (used to try image updates, see updates.md)
+yoe run base-image --machine qemu-x86_64-yoe-init --keep-disk \
+    --usb build/alpine/base-image.qemu-x86_64-yoe-init/destdir/base-image.update.img
+
 # Boot smoke test: boot headless, wait for the login prompt, SSH in and run
 # a health check, then power off — exits non-zero on any failure
 yoe run --boot-test dev-image

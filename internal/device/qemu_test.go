@@ -1,6 +1,7 @@
 package device
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
@@ -364,5 +366,92 @@ func TestBuildQEMUArgsZbootUEFI(t *testing.T) {
 	wantBios := aarch64UEFIFirmware() != ""
 	if got := slices.Contains(zboot, "-bios"); got != wantBios {
 		t.Errorf("zboot -bios = %v, want %v (firmware=%q)", got, wantBios, aarch64UEFIFirmware())
+	}
+}
+
+// TestBuildQEMUArgsUSBDrives checks that --usb images appear as USB mass
+// storage on one controller, so the guest sees removable media.
+func TestBuildQEMUArgsUSBDrives(t *testing.T) {
+	machine := &yoestar.Machine{
+		Arch: "x86_64",
+		QEMU: &yoestar.QEMUConfig{Machine: "q35"},
+	}
+
+	none := BuildQEMUArgs(machine, QEMUOptions{}, "/img.img", "", "")
+	for _, a := range none {
+		if strings.Contains(a, "usb-storage") || strings.Contains(a, "qemu-xhci,id=yoeusb") {
+			t.Fatalf("no USB drives requested, got %v", none)
+		}
+	}
+
+	args := BuildQEMUArgs(machine, QEMUOptions{USBDrives: []string{"/a.img", "/b.img"}}, "/img.img", "", "")
+	controllers := 0
+	for _, a := range args {
+		if a == "qemu-xhci,id=yoeusb" {
+			controllers++
+		}
+	}
+	if controllers != 1 {
+		t.Errorf("expected one USB controller, got %d in %v", controllers, args)
+	}
+	for i, img := range []string{"/a.img", "/b.img"} {
+		drive := fmt.Sprintf("file=%s,format=raw,if=none,id=yoeusb%d", img, i)
+		dev := fmt.Sprintf("usb-storage,bus=yoeusb.0,drive=yoeusb%d", i)
+		if !containsPair(args, "-drive", drive) {
+			t.Errorf("expected -drive %s, got %v", drive, args)
+		}
+		if !containsPair(args, "-device", dev) {
+			t.Errorf("expected -device %s, got %v", dev, args)
+		}
+	}
+}
+
+// TestEnsureGrownQEMUImage covers where the run disk lives and when it is
+// reused: beside the destdir so a rebuild leaves it in place, replaced when
+// the image is newer, and kept regardless with keep (yoe run --keep-disk).
+func TestEnsureGrownQEMUImage(t *testing.T) {
+	unitDir := t.TempDir()
+	destDir := filepath.Join(unitDir, "destdir")
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(destDir, "img.img")
+	if err := os.WriteFile(src, []byte("image v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := ensureGrownQEMUImage(src, "1M", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(unitDir, "img.run.img"); run != want {
+		t.Fatalf("run disk = %s, want %s", run, want)
+	}
+	if info, _ := os.Stat(run); info.Size() != 1<<20 {
+		t.Errorf("run disk is %d bytes, want 1 MiB", info.Size())
+	}
+
+	// The guest writes to its disk; then the image is rebuilt.
+	if err := os.WriteFile(run, append([]byte("guest data"), make([]byte, 1<<20)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	newer := time.Now().Add(time.Hour)
+	if err := os.WriteFile(src, []byte("image v2"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(src, newer, newer)
+
+	if _, err := ensureGrownQEMUImage(src, "1M", true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(run); !strings.HasPrefix(string(got), "guest data") {
+		t.Errorf("keep replaced the run disk")
+	}
+
+	if _, err := ensureGrownQEMUImage(src, "1M", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(run); !strings.HasPrefix(string(got), "image v2") {
+		t.Errorf("a rebuilt image did not replace the run disk")
 	}
 }

@@ -43,9 +43,17 @@ architecture description live under `docs/` (start with `docs/intro.md` and
   - If the latest release breaks dependents and the fix is not small, stay on
     the previous release, say why in the unit, and file an issue to move
     forward.
-- **Native builds only — no cross-compilation.** Cross-arch is handled by
-  foreign-arch containers under QEMU user-mode (binfmt_misc); never propose a
-  cross-compile toolchain instead.
+- **Native builds by default.** Cross-arch is handled by foreign-arch containers
+  under QEMU user-mode (binfmt_misc), which keeps units free of cross-compile
+  toolchains and sysroots. Cross-compilation is fine where it is easy and
+  self-contained:
+  - Languages whose own toolchain cross-compiles without a sysroot (Go, Zig, and
+    the like) may cross-compile from the host architecture.
+  - Freestanding C builds such as kernels and bootloaders may become exceptions
+    too, since they need only a bare cross compiler and build slowly under QEMU.
+    Raise it as an option rather than assuming it.
+  - For ordinary C/C++ userspace, which would need a target sysroot, stay
+    native.
 - **Content-addressed caching.** Input hash determines output. When adding a new
   unit field that participates in the hash (`internal/resolve/hash.go`), gate
   the `fmt.Fprintf` on a non-empty/non-zero check so units that don't set the
