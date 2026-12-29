@@ -1,3 +1,10 @@
+# A machine whose kernel sets initramfs = "<unit>" gets that unit's cpio
+# archive embedded in the kernel image. yoe-init supports Alpine only, so the
+# Debian and Ubuntu builds of this kernel leave it out.
+_mc = getattr(ctx, "machine_config", None)
+_kernel = getattr(_mc, "kernel", None) if _mc != None else None
+_initramfs = getattr(_kernel, "initramfs", "") if _kernel != None else ""
+
 unit(
     name = "linux-rpi5",
     version = "6.18.70",
@@ -16,7 +23,8 @@ unit(
     # headers. Package name differs by backend: Alpine bundles them in
     # openssl-dev, the apt distros split them into libssl-dev.
     distro_deps = {
-        "alpine": ["openssl-dev"],
+        # zstd compresses the embedded initramfs.
+        "alpine": ["openssl-dev"] + ([_initramfs, "zstd"] if _initramfs else []),
         "debian": ["libssl-dev"],
         "ubuntu": ["libssl-dev"],
     },
@@ -25,14 +33,21 @@ unit(
     tasks = [
         task("build", steps=[
             install_file("container.cfg", "$SRCDIR/.yoe-container.cfg"),
+            install_file("yoe-init.cfg", "$SRCDIR/.yoe-init.cfg"),
             # Generate defconfig, merge container-runtime CONFIG fragment
             # (overlayfs, netfilter, namespaces, eBPF cgroup support) so
             # dockerd/podman/runc work out of the box, then resolve deps.
+            # yoe-init.cfg embeds the initramfs and builds in the
+            # filesystems yoe-init mounts.
             """
+fragments=".yoe-container.cfg"
+if [ -n "%s" ] && [ "$DISTRO" = alpine ]; then
+    fragments="$fragments .yoe-init.cfg"
+fi
 make ARCH=arm64 bcm2712_defconfig
-scripts/kconfig/merge_config.sh -m -O . .config .yoe-container.cfg
+scripts/kconfig/merge_config.sh -m -O . .config $fragments
 make ARCH=arm64 olddefconfig
-""",
+""" % _initramfs,
             # Audit the resolved .config for the CONFIG options Docker /
             # containerd / runc require. Fails fast (before the expensive
             # `make Image` step) if container.cfg drifts out of sync with

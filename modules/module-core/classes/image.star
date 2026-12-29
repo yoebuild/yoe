@@ -238,10 +238,11 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
 
     # A machine that boots through yoe-init also gets an update bundle for
     # the image, built from the same rootfs and boot files as the disk.
+    # yoe-init supports Alpine images only for now. On a machine whose kernel
+    # also builds for Debian and Ubuntu, those images mount their root
+    # filesystem directly and get no bundle.
     yoe_init = getattr(ctx.machine_config, "yoe_init", None)
-    if yoe_init != None and all_partitions:
-        if _is_apt_distro(effective_distro):
-            fail("image %s: machine %s boots through yoe-init, which supports Alpine images only for now" % (name, ctx.machine))
+    if yoe_init != None and all_partitions and not _is_apt_distro(effective_distro):
         image_tasks.append(task("update", fn=lambda: _package_update(name, version, all_partitions, yoe_init.layout)))
 
     unit(
@@ -528,6 +529,10 @@ def _create_disk_image_debian(name, partitions):
     """
     if not partitions:
         return
+
+    # The data partition belongs to yoe-init, which apt images do not boot
+    # through yet, so leave it out as _create_disk_image does.
+    partitions = [p for p in partitions if _role(p) != "data"]
 
     rootfs_mb = dir_size_mb("rootfs")
     total_mb = 1

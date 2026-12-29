@@ -41,9 +41,10 @@ Details: [QEMU Machines](machine-qemu.md).
 
 ## Raspberry Pi 4 and 5
 
-Both boards share the `rpi-firmware` unit, the `config.txt` mechanism, and the
-partition layout. They differ in the kernel unit (`linux-rpi4`, `linux-rpi5`),
-the DTB, and the serial console device. The GPU firmware loads the kernel
+Both boards share the `rpi-firmware` unit and the `config.txt` mechanism. They
+differ in the kernel unit (`linux-rpi4`, `linux-rpi5`), the DTB, and the serial
+console device. Alpine images on the Pi 5 boot through [yoe-init](updates.md),
+with a data partition and whole-image updates. The GPU firmware loads the kernel
 directly, with no U-Boot stage. The serial console is on GPIO header pins 8 and
 10 and needs a 3.3 V USB-TTL adapter.
 

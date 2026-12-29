@@ -12,8 +12,10 @@ exactly an image that was built and tested. This complements
 on a running system.
 
 Today this works for Alpine images on MBR disks. The `qemu-x86_64-yoe-init`
-machine is the reference. GPT disks, signed bundles, and provisioning a blank
-disk are planned.
+machine is the reference, and [`raspberrypi5`](machine-rpi.md) uses it on
+hardware. When a machine's kernel also builds for Debian and Ubuntu, those
+images mount their root filesystem directly and get no update bundle. GPT disks,
+signed bundles, and provisioning a blank disk are planned.
 
 ## What a machine declares
 
@@ -124,7 +126,8 @@ be given more than once.
   `e2fsprogs`, plus `/etc/yoe-init.json` generated from the machine definition.
   It sets `needs_repo = True`, which tells the build to refresh the project's
   package index first, because the unit installs packages from it.
-- **`linux`** embeds the archive when the machine's kernel sets `initramfs`.
+- The kernel unit (**`linux`** or **`linux-rpi5`**) embeds the archive when the
+  machine's kernel sets `initramfs`.
 - The **image class** installs the bootloader to the boot partition, leaves the
   data partition out of the image, and calls `package_update()` to write the
   bundle.

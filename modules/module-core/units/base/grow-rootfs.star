@@ -1,6 +1,6 @@
 unit(
     name = "grow-rootfs",
-    version = "1.0.0",
+    version = "1.0.1",
     license = "Apache-2.0",
     description = "First-boot service that expands the rootfs partition to fill the disk",
     services = ["grow-rootfs"],

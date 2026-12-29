@@ -13,6 +13,11 @@ and this project adheres to
   update bundle that installs from a USB drive or from `/data/update/`. The new
   `qemu-x86_64-yoe-init` machine lets you try an update in QEMU, with
   `yoe run --usb` and `--keep-disk`. Alpine images on MBR disks for now.
+- **Raspberry Pi 5 gains a data partition and whole-image updates.** Alpine
+  images for `raspberrypi5` now boot through yoe-init: `/data` fills the rest of
+  the card and survives updates. Reflash existing cards to move to the new
+  layout, and see [Booting from NVMe](docs/machine-rpi.md#booting-from-nvme) if
+  you boot from an SSD. Debian and Ubuntu images boot as before.
 - **Alpine images build for 32-bit Arm (armv7).** Machines can set
   `arch = "armv7"` for Cortex-A7 and similar boards, and the new `qemu-armv7`
   machine runs them under QEMU. Debian and Ubuntu images are not available on

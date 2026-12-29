@@ -26,8 +26,8 @@ do ARM builds._
   sandbox per-unit builds inside the build container.
 - **Developer tools** — helix (editor), yazi (file browser), zellij (terminal
   multiplexer), bash, htop, strace, less, file, curl, ssh.
-- **First-boot rootfs grow** — partition 2 expands to fill the SD/NVMe on the
-  first boot, then disables itself.
+- **First-boot data partition** — created on the first boot to fill the rest of
+  the SD/NVMe. Everything written to the root filesystem is stored there.
 
 ## Recommended hardware
 
@@ -66,17 +66,14 @@ target device.
    SSH public key, and disable password auth before connecting the device to any
    network you don't fully control. The same security note applies as for
    [the other RPi images](machine-rpi.md#first-boot).
-4. The rootfs grows to fill the device on first boot. `df -h /` shows the new
-   size.
+4. The data partition is created on first boot and fills the device. `df -h /`
+   shows its size, because changes to the root filesystem are stored on it.
 
 ## Booting from NVMe
 
-After flashing to an NVMe drive (with the SSD installed via the PCIe HAT):
-
-1. Edit `/boot/cmdline.txt` on the NVMe's boot partition, change
-   `root=/dev/mmcblk0p2` to `root=/dev/nvme0n1p2`.
-2. Boot. The first-boot grow service expands the NVMe's rootfs partition to fill
-   the SSD.
+Build and flash with a machine that names the NVMe drive as its disk. See
+[Booting from NVMe](machine-rpi.md#booting-from-nvme) for the machine
+definition.
 
 `dtparam=nvme` is already in `config.txt`, so the PCIe controller is enabled
 regardless of boot medium.
@@ -104,13 +101,14 @@ running yoe device on the same network.
 
 ## Storage and resource notes
 
-- The rootfs partition is 2 GB at flash time, then grown to fill the underlying
-  device on first boot. (Kept tight at flash time so `yoe flash` doesn't have to
-  write 4 GB of mostly-zero blocks to a microSD card — `flash_write.go` is not
-  sparse-aware yet.)
-- Docker's storage (`/var/lib/docker`) lives on the rootfs. No separate data
-  partition.
-- The project tree, build cache, and per-unit Docker images all live on the same
+- The rootfs partition is 2 GB and read-only. Changes go to an overlay on the
+  data partition, which fills the rest of the device.
+- Docker cannot use its overlay storage on the overlay root filesystem. Set the
+  Docker and containerd data directories to locations under `/data` before
+  running builds.
+- Keep projects under `/data`. An [image update](updates.md) resets everything
+  outside it.
+- The project tree, build cache, and per-unit Docker images all live on the data
   partition. An 8 GB SD will run out of room on non-trivial projects; an NVMe
   SSD with 64+ GB is the realistic target.
 - RAM matters more than people expect — concurrent unit builds (kernel, llvm)
@@ -121,7 +119,8 @@ running yoe device on the same network.
 - No multi-arch builds **from** the RPi5. To build x86_64 or RISC-V on the
   device, install `qemu-user-static` and register `binfmt` handlers yourself;
   baking this into the image is a follow-up.
-- No A/B partitions or atomic update/rollback.
+- No A/B partitions or rollback. [Image updates](updates.md) replace the root
+  filesystem in place.
 - No headless installer or kiosk variant — serial console + ssh only.
 - The same image is not yet validated on the RPi4, though the manifest should
   work with a `linux-rpi4` swap.
