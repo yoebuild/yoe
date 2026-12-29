@@ -62,6 +62,8 @@ type YoeInitConfig struct {
 	SplashRotation int
 	// SplashDisplayWaitS bounds the wait for a display to appear.
 	SplashDisplayWaitS *int
+	// SplashMinS is the shortest time the splash stays up on a boot.
+	SplashMinS int
 	// Hooks maps a stage to the absolute paths of its scripts.
 	Hooks map[string][]string
 	// Logo is the absolute path of the splash logo, a PNG file.
@@ -107,6 +109,9 @@ func parseYoeInitConfig(s *starlarkstruct.Struct, filesDir string) (*YoeInitConf
 	}
 	if n, ok := structInt(s, "splash_display_wait_s"); ok {
 		c.SplashDisplayWaitS = &n
+	}
+	if n, ok := structInt(s, "splash_min_s"); ok {
+		c.SplashMinS = n
 	}
 	if v, err := s.Attr("splash"); err == nil {
 		b, ok := v.(starlark.Bool)
@@ -217,6 +222,9 @@ func (m *Machine) validateYoeInit() error {
 	default:
 		return fmt.Errorf("machine %q: yoe_init splash_rotation must be 0, 90, 180, or 270", m.Name)
 	}
+	if c.SplashMinS < 0 || c.SplashMinS > 60 {
+		return fmt.Errorf("machine %q: yoe_init splash_min_s must be from 0 to 60", m.Name)
+	}
 	if c.WatchdogTimeoutS != 0 && c.Watchdog == "" {
 		return fmt.Errorf("machine %q: yoe_init watchdog_timeout_s needs watchdog (the device, e.g. \"/dev/watchdog0\")", m.Name)
 	}
@@ -291,6 +299,7 @@ type yoeInitSplashJSON struct {
 	Background   string `json:"background,omitempty"`
 	Rotation     int    `json:"rotation,omitempty"`
 	DisplayWaitS *int   `json:"display_wait_s,omitempty"`
+	MinS         int    `json:"min_s,omitempty"`
 }
 
 type yoeInitJSON struct {
@@ -329,12 +338,13 @@ func (m *Machine) YoeInitJSON() string {
 	if c.Watchdog != "" {
 		doc.Watchdog = &yoeInitWatchdogJSON{Device: c.Watchdog, TimeoutS: c.WatchdogTimeoutS}
 	}
-	if c.Splash != nil || c.SplashBackground != "" || c.SplashRotation != 0 || c.SplashDisplayWaitS != nil {
+	if c.Splash != nil || c.SplashBackground != "" || c.SplashRotation != 0 || c.SplashDisplayWaitS != nil || c.SplashMinS != 0 {
 		doc.Splash = &yoeInitSplashJSON{
 			Enabled:      c.Splash,
 			Background:   c.SplashBackground,
 			Rotation:     c.SplashRotation,
 			DisplayWaitS: c.SplashDisplayWaitS,
+			MinS:         c.SplashMinS,
 		}
 	}
 	for _, p := range m.Partitions {

@@ -85,6 +85,7 @@ machine(
 | `splash_background`     | Background color, `"#rrggbb"`                                  | `"#000000"`             |
 | `splash_rotation`       | Rotate the splash: 0, 90, 180, or 270                          | 0                       |
 | `splash_display_wait_s` | How long to keep looking for a display                         | 2                       |
+| `splash_min_s`          | Shortest time the splash stays up on a boot, in seconds        | 0                       |
 | `logo`                  | Splash logo, a PNG file                                        | none                    |
 | `hooks`                 | Scripts to run at boot stages; see [Hooks](#hooks)             | none                    |
 
@@ -218,6 +219,9 @@ update media, and the reason when it enters rescue. It releases the display
 before the installed system starts. Units without a display use the console
 only. To see it in QEMU, run an image for `qemu-x86_64-yoe-init` with
 `yoe run --display`.
+
+A normal boot can finish before a monitor shows a picture. `splash_min_s` keeps
+the splash up for at least that long; units without a display do not wait.
 
 yoe-init loads no kernel modules, so it needs a display driver built into the
 kernel, or a framebuffer (`/dev/fb0`) set up by the board's firmware. The

@@ -183,6 +183,7 @@ func TestParseYoeInitOptions(t *testing.T) {
 		"splash":             starlark.False,
 		"splash_background":  starlark.String("#1c1e2e"),
 		"splash_rotation":    starlark.MakeInt(90),
+		"splash_min_s":       starlark.MakeInt(3),
 		"hooks":              hooks,
 		"logo":               starlark.String("logo.png"),
 	}
@@ -225,6 +226,9 @@ func TestParseYoeInitOptions(t *testing.T) {
 	if doc.Splash.Enabled == nil || *doc.Splash.Enabled || doc.Splash.Background != "#1c1e2e" || doc.Splash.Rotation != 90 {
 		t.Errorf("splash = %+v", doc.Splash)
 	}
+	if !strings.Contains(m.YoeInitJSON(), `"min_s":3`) && !strings.Contains(m.YoeInitJSON(), `"min_s": 3`) {
+		t.Errorf("splash min_s missing from %s", m.YoeInitJSON())
+	}
 
 	// The hash follows file contents, so an edited script rebuilds the initramfs.
 	os.WriteFile(filepath.Join(dir, "hooks", "10-gpio.sh"), []byte("#!/bin/sh\necho changed\n"), 0o644)
@@ -264,6 +268,7 @@ func TestParseYoeInitRejects(t *testing.T) {
 		"background": func(c *YoeInitConfig) { c.SplashBackground = "blue" },
 		"rotation":   func(c *YoeInitConfig) { c.SplashRotation = 45 },
 		"timeout":    func(c *YoeInitConfig) { c.WatchdogTimeoutS = 30 },
+		"splash min": func(c *YoeInitConfig) { c.SplashMinS = -1 },
 	} {
 		m := yoeInitMachine()
 		edit(m.YoeInit)

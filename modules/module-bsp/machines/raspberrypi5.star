@@ -32,5 +32,8 @@ machine(
         disk = "mmcblk0",
         table = "mbr",
         logo = "logo.png",
+        # Monitors need a second or more to show a picture after the
+        # kernel's mode change, longer than yoe-init takes to boot.
+        splash_min_s = 3,
     ),
 )
