@@ -51,7 +51,7 @@ jobs:
           # yoe-init. Its kernel is built from source on every distro, and
           # the Debian and Ubuntu cells also build the Alpine initramfs that
           # kernel embeds. The boot test covers a first boot through
-          # yoe-init; installing an update is not yet automated.
+          # yoe-init; update-test.yaml covers installing an update.
           - arch: x86_64-yoe-init
             runner: ubuntu-24.04
             machine: qemu-x86_64-yoe-init
