@@ -221,7 +221,10 @@ func (s *Session) run() {
 			}
 			continue
 		}
-		s.setConnected(path, t)
+		if !s.setConnected(path, t) {
+			t.Close()
+			return
+		}
 		_ = s.log.Marker(fmt.Sprintf("serial capture started: %s %s %s %d", s.cfg.Machine, s.cfg.Mapped, path, s.cfg.Baud))
 		err = s.copyLoop(t)
 		s.dropTransport(t)
@@ -281,13 +284,20 @@ func (s *Session) copyLoop(t Transport) error {
 	}
 }
 
-func (s *Session) setConnected(path string, t Transport) {
+// setConnected records t as the open adapter. It returns false when the
+// session was closed while the adapter was opening: Close had no transport
+// to close then, so the caller must close t instead of reading from it.
+func (s *Session) setConnected(path string, t Transport) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.state.Kind == StateClosed {
+		return false
+	}
 	s.transport = t
 	s.state.Kind = StateConnected
 	s.state.Path = path
 	s.state.LastErr = ""
+	return true
 }
 
 func (s *Session) setWaiting(err error) {

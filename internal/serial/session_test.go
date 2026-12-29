@@ -3,6 +3,7 @@ package serial
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -316,5 +317,46 @@ func TestSession_StaleSocketIsReplaced(t *testing.T) {
 	s.Close()
 	if _, err := os.Stat(filepath.Dir(stale)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestSession_CloseWhileOpening closes a session while its adapter is still
+// being opened. Close must return, and the adapter must not stay open.
+func TestSession_CloseWhileOpening(t *testing.T) {
+	a := newFakeAdapter(true)
+	cfg := testConfig(t, a)
+	opening := make(chan struct{})
+	release := make(chan struct{})
+	cfg.open = func(path string, baud int) (Transport, error) {
+		close(opening)
+		<-release
+		return a.open(path, baud)
+	}
+	s, err := Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-opening
+
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	waitFor(t, "session to be marked closed", func() bool { return s.State().Kind == StateClosed })
+	close(release)
+
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	if k := s.State().Kind; k != StateClosed {
+		t.Errorf("state after Close = %v, want closed", k)
+	}
+	board := <-a.boardCh
+	_ = board.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := board.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("adapter left open: read = %v, want EOF", err)
 	}
 }
