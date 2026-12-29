@@ -8,74 +8,76 @@ and this project adheres to
 
 ## [Unreleased]
 
-- **The splash screen is easier to see in QEMU.** `qemu-x86_64-yoe-init` keeps
-  it up for at least two seconds when run with `yoe run --display`.
-- **The Raspberry Pi 5 uses an attached HDMI display.** It shows the `[yoe]`
-  splash screen, update progress, kernel messages, and a login prompt. The
-  serial console works as before.
+## [0.17.0] - 2026-12-29
+
+- **Whole-image updates with yoe-init.** A machine can boot through
+  [yoe-init](docs/updates.md), and every image built for it then comes with an
+  update bundle that installs from a USB drive or from `/data/update/`. The new
+  `qemu-x86_64-yoe-init` machine lets you try an update in QEMU, with
+  `yoe run --usb` and `--keep-disk`.
 - **Debian and Ubuntu images update through yoe-init.** Images for a yoe-init
   machine now get a data partition and an update bundle on all three distros,
   and `qemu-x86_64-yoe-init` builds Debian and Ubuntu images. The machine's
   kernel must be one `yoe` builds, and the project must load `module-alpine`,
   which builds the shared initramfs. See
   [Image Updates with yoe-init](docs/updates.md).
-- **Raspberry Pi 5 Debian and Ubuntu images boot through yoe-init.** They gain
-  `/data` and whole-image updates, as Alpine images have. Reflash existing
-  Debian and Ubuntu cards once: they mount the root filesystem directly and
-  cannot install a bundle.
-- **systemd takes over the watchdog from yoe-init.** On Debian and Ubuntu images
-  for a machine with a `watchdog`, systemd services the same device with the
-  same timeout once the system starts.
-- **A unit can use another distro's build of a unit.** `cross_distro_deps` names
-  units whose output comes from a specific distro's build, such as an
-  Alpine-built initramfs embedded in a Debian kernel. See
-  [Cross-distro build dependencies](docs/distro.md#cross-distro-build-dependencies).
-- **Closing a serial console no longer hangs.** `yoe` could stop responding when
-  the console was closed just as the adapter was connecting.
-- **A serial listen address that is in use reports an error.** `yoe` previously
-  stopped responding instead of saying that the address was taken.
-- **Whole-image updates with yoe-init.** A machine can boot through
-  [yoe-init](docs/updates.md), and every image built for it then comes with an
-  update bundle that installs from a USB drive or from `/data/update/`. The new
-  `qemu-x86_64-yoe-init` machine lets you try an update in QEMU, with
-  `yoe run --usb` and `--keep-disk`. Alpine images on MBR disks for now.
-- **Raspberry Pi 5 gains a data partition and whole-image updates.** Alpine
-  images for `raspberrypi5` now boot through yoe-init: `/data` fills the rest of
-  the card and survives updates. Reflash existing cards to move to the new
-  layout, and see [Booting from NVMe](docs/machine-rpi.md#booting-from-nvme) if
-  you boot from an SSD. Debian and Ubuntu images boot as before.
 - **Signed updates, blank-unit provisioning, and a splash screen for yoe-init
   machines.** A project can sign its update bundles with `update_signing_key`,
   and units built with the key install only signed bundles. A blank unit
   partitions and installs itself from removable media. Machines can also set a
   splash logo, boot-stage hooks, a watchdog, and GPT disks; see
   [Image Updates with yoe-init](docs/updates.md).
+- **Raspberry Pi 5 gains a data partition and whole-image updates.** Alpine
+  images for `raspberrypi5` now boot through yoe-init: `/data` fills the rest of
+  the card and survives updates. Reflash existing cards to move to the new
+  layout, and see [Booting from NVMe](docs/machine-rpi.md#booting-from-nvme) if
+  you boot from an SSD.
+- **Raspberry Pi 5 Debian and Ubuntu images boot through yoe-init.** They gain
+  `/data` and whole-image updates, as Alpine images have. Reflash existing
+  Debian and Ubuntu cards once: they mount the root filesystem directly and
+  cannot install a bundle.
+- **The Raspberry Pi 5 uses an attached HDMI display.** It shows the `[yoe]`
+  splash screen, update progress, kernel messages, and a login prompt. The
+  serial console works as before.
+- **systemd takes over the watchdog from yoe-init.** On Debian and Ubuntu images
+  for a machine with a `watchdog`, systemd services the same device with the
+  same timeout once the system starts.
+- **The splash screen is easier to see in QEMU.** `qemu-x86_64-yoe-init` keeps
+  it up for at least two seconds when run with `yoe run --display`.
 - **Alpine images build for 32-bit Arm (armv7).** Machines can set
   `arch = "armv7"` for Cortex-A7 and similar boards, and the new `qemu-armv7`
   machine runs them under QEMU. Debian and Ubuntu images are not available on
   armv7.
-- **Projects load on every architecture, even when some units have no build for
-  it.** A prebuilt-binary unit with no upstream release for the target arch
-  stops only when it is built, and a feed without packages for an arch reports
-  the missing package by name.
 - **embeddedTS TS-7553-V2 support.** The `ts7553v2` machine builds Alpine images
   for this i.MX6UL board with embeddedTS's LTS kernel, booted by its factory
   U-Boot. Wi-Fi and the TS-SILO shutdown monitor are not supported yet.
 - **Partitions can turn off ext4 features.** `partition(features = [...])`
   passes features to `mkfs.ext4 -O`, for bootloaders that cannot read newer ext4
   filesystems.
+- **A unit can use another distro's build of a unit.** `cross_distro_deps` names
+  units whose output comes from a specific distro's build, such as an
+  Alpine-built initramfs embedded in a Debian kernel. See
+  [Cross-distro build dependencies](docs/distro.md#cross-distro-build-dependencies).
+- **Projects load on every architecture, even when some units have no build for
+  it.** A prebuilt-binary unit with no upstream release for the target arch
+  stops only when it is built, and a feed without packages for an arch reports
+  the missing package by name.
+- **Changes to a unit's patches reach the build.** Adding, editing, or removing
+  a patch without changing the unit's tag could build the old source.
+- **`/etc/os-release` follows the project version.** Raising `version` in
+  `PROJECT.star` now updates the version shown on the device; before, the image
+  could keep the old one.
 - **`yoe module sync` follows a changed module `ref` again.** A module that had
   been in dev mode and switched back could stay on its old branch. Modules still
   in dev mode now show a warning when their branch differs from the project's
   `ref`.
+- **Closing a serial console no longer hangs.** `yoe` could stop responding when
+  the console was closed just as the adapter was connecting.
+- **A serial listen address that is in use reports an error.** `yoe` previously
+  stopped responding instead of saying that the address was taken.
 - **`ctrl-t` works in the serial console after other terminal programs.** A
   program that left the terminal in an enhanced keyboard mode could stop
   `ctrl-t q` from detaching and garble control keys sent to the board.
-- **`/etc/os-release` follows the project version.** Raising `version` in
-  `PROJECT.star` now updates the version shown on the device; before, the image
-  could keep the old one.
-- **Changes to a unit's patches reach the build.** Adding, editing, or removing
-  a patch without changing the unit's tag could build the old source.
 
 ## [0.16.0] - 2026-12-26
 
