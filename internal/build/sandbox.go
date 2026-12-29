@@ -233,66 +233,68 @@ func StageSysroot(destDir, buildDir string) error {
 	return nil
 }
 
-// AssembleSysroot merges the sysroot-stage dirs of all transitive deps
-// into a unit's private sysroot. distro is the consuming image's
-// effective distro — it locates each dep's UnitBuildDir under
-// build/<distro>/. The DAG already expands a build-time dep's runtime
-// closure into additional build edges (per BuildDAG's
-// appendRuntimeClosureOfDeps), so split feed packages like Debian's
-// python3.11 → python3.11-minimal → libpython3.11-stdlib all appear
-// in TransitiveDeps without an extra runtime walk here.
+// AssembleSysroot merges the sysroot-stage dirs of a unit's dependencies
+// into its private sysroot. Each one is read from the build tree of the
+// distro its key names, under build/<distro>/.
+//
+// Sysroot dependencies are staged with everything they depend on in
+// turn. The graph already expands a build-time dep's runtime closure
+// into additional edges (appendRuntimeClosureOfDeps), so split feed
+// packages like Debian's python3.11 → python3.11-minimal →
+// libpython3.11-stdlib all appear in TransitiveDeps without an extra
+// runtime walk here.
 //
 // Each dep is looked up in its own scope directory: a machine-scoped dep
 // (an initramfs, say) lives under the machine name, not the arch.
 func AssembleSysroot(sysrootDir string, dag *resolve.DAG, key yoestar.UnitKey, projectDir string, arch, machine string) error {
-	unit := key.Name
 	os.RemoveAll(sysrootDir)
 	if err := os.MkdirAll(sysrootDir, 0755); err != nil {
 		return err
 	}
-	for _, dep := range dag.TransitiveDeps(key) {
-		scopeDir := arch
-		if node, ok := dag.Nodes[dep]; ok && node.Unit != nil {
-			scopeDir = ScopeDir(node.Unit, arch, machine)
+	node, ok := dag.Nodes[key]
+	if !ok {
+		return fmt.Errorf("assembling the sysroot of %s (%s): the unit is not in the build graph", key.Name, key.Environment)
+	}
+	stageDirOf := func(dep yoestar.UnitKey) string {
+		return filepath.Join(UnitBuildDir(projectDir, ScopeDir(dag.Nodes[dep].Unit, arch, machine), dep.Name, dep.Environment), "sysroot-stage")
+	}
+	merge := func(dep yoestar.UnitKey, stageDir string) error {
+		if err := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
+			// Fall back to regular copy
+			if err := exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
+				return fmt.Errorf("merging sysroot from %s (%s): %w", dep.Name, dep.Environment, err)
+			}
 		}
-		stageDir := filepath.Join(UnitBuildDir(projectDir, scopeDir, dep.Name, dep.Environment), "sysroot-stage")
+		return nil
+	}
+	staged := map[yoestar.UnitKey]bool{}
+	for _, dep := range dag.TransitiveDeps(key) {
+		stageDir := stageDirOf(dep)
 		if _, err := os.Stat(stageDir); err != nil {
 			continue // dep has no staged output (e.g., image)
 		}
-		cmd := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/")
-		if err := cmd.Run(); err != nil {
-			// Fall back to regular copy
-			cmd = exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/")
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("merging sysroot from %s: %w", dep.Name, err)
-			}
+		if err := merge(dep, stageDir); err != nil {
+			return err
 		}
+		staged[dep] = true
 	}
-	// Cross-distro dependencies: stage the named unit's own output from
-	// the other distro's build tree, and nothing it depends on, so no
-	// library or header from that distro's libc reaches this sysroot.
-	// The nested build ran before this unit was scheduled, so a missing
-	// stage directory means the target staged nothing — an error, since
-	// the consumer asked for its output.
-	if node, ok := dag.Nodes[key]; ok {
-		for _, c := range node.Cross {
-			cdag, err := dag.CrossDAG(c.Environment)
-			if err != nil {
-				return fmt.Errorf("resolving %s from %s: %w", c.Unit, c.Environment, err)
-			}
-			cnode, ok := cdag.Nodes[c.Key()]
-			if !ok {
-				return fmt.Errorf("%s needs %s from %s, which has no unit of that name", unit, c.Unit, c.Environment)
-			}
-			stageDir := filepath.Join(UnitBuildDir(projectDir, ScopeDir(cnode.Unit, arch, machine), c.Unit, c.Environment), "sysroot-stage")
-			if _, err := os.Stat(stageDir); err != nil {
-				return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", unit, c.Unit, c.Environment, err)
-			}
-			if err := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
-				if err := exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
-					return fmt.Errorf("merging sysroot from %s (%s): %w", c.Unit, c.Environment, err)
-				}
-			}
+	// Output dependencies: stage the named unit's own output and nothing
+	// it depends on. For a unit of another distro that keeps that
+	// distro's libraries and headers out of this sysroot; for one of the
+	// same distro it keeps the unit's build tools out. The scheduler
+	// built the unit before this one, so a missing stage directory means
+	// it staged nothing — an error, since the consumer asked for its
+	// output.
+	for _, dep := range node.Outputs {
+		if staged[dep] {
+			continue
+		}
+		stageDir := stageDirOf(dep)
+		if _, err := os.Stat(stageDir); err != nil {
+			return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", key.Name, dep.Name, dep.Environment, err)
+		}
+		if err := merge(dep, stageDir); err != nil {
+			return err
 		}
 	}
 	return nil

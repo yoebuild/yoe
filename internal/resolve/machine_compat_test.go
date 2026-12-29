@@ -100,14 +100,14 @@ func resolveAlpImage(t *testing.T, skipped []string) (*yoestar.Unit, string) {
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	hashes, err := hashesByName(dag, "arm64", "board", nil, "alpine")
+	hashes, err := hashesByName(dag, "arm64", "board", nil)
 	if err != nil {
 		t.Fatalf("ComputeAllHashes: %v", err)
 	}
 	// A skipped image must contribute no build edges — it can never
 	// build, so an edge from it would schedule work for nothing.
 	for _, name := range skipped {
-		node, ok := dag.Nodes[dag.Key(name)]
+		node, ok := dag.Nodes[key(name)]
 		if !ok {
 			continue // registered under another distro's view; fine
 		}
@@ -190,7 +190,7 @@ func TestDescribe_UnbuildableImage(t *testing.T) {
 	}
 
 	var buf strings.Builder
-	if err := Describe(&buf, proj, "bun-image", DescribeOptions{Arch: "arm64", Environment: "alpine"}); err != nil {
+	if err := Describe(&buf, proj, key("bun-image"), DescribeOptions{Arch: "arm64"}); err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
 	out := buf.String()

@@ -125,14 +125,13 @@ func buildUnitForDeploy(proj *yoestar.Project, unit, machineName string) error {
 		return fmt.Errorf("deploy: %w", err)
 	}
 	opts := build.Options{
-		Ctx:         ctx,
-		ProjectDir:  projectDir(),
-		Arch:        targetArch,
-		Machine:     resolvedMachine,
-		Environment: distro,
+		Ctx:        ctx,
+		ProjectDir: projectDir(),
+		Arch:       targetArch,
+		Machine:    resolvedMachine,
 	}
 	closure := resolve.RuntimeClosure(proj, []string{unit}, distro)
-	return build.BuildUnits(proj, closure, opts, os.Stdout)
+	return build.BuildUnits(proj, yoestar.KeysFor(distro, closure), opts, os.Stdout)
 }
 
 // resolveOrStartFeed returns a feed URL and a teardown func. If a yoe

@@ -10,9 +10,9 @@ import (
 
 // DescribeOptions carries the inputs that decide a unit's content-addressed
 // hash. They must match what the build executor passes to ComputeAllHashes,
-// or the hash Describe prints keys nothing: distro, machine and the source
-// state each gate lines in the hash, so a distro-less DAG with an empty
-// machine and no source inputs produces a hash no build will ever write.
+// or the hash Describe prints keys nothing: machine and the source state
+// each gate lines in the hash, so an empty machine and no source inputs
+// produce a hash no build will ever write.
 type DescribeOptions struct {
 	// Arch is the target architecture the hash is computed for.
 	Arch string
@@ -21,11 +21,6 @@ type DescribeOptions struct {
 	// machine-specific units and feeds the hash directly.
 	Machine string
 
-	// Distro is the effective distro whose view the DAG is built against.
-	// A distro-less DAG resolves each unit's deps by its own tag rather
-	// than the consuming image's, which yields different hashes.
-	Environment yoestar.Environment
-
 	// SrcInputs reports a unit's current source state (dev-mode HEAD sha,
 	// working-tree diff sha). Supplied by the build package, which owns
 	// the on-disk layout; nil means "no source state", which is only
@@ -33,23 +28,19 @@ type DescribeOptions struct {
 	SrcInputs SrcInputs
 }
 
-// Describe prints detailed information about a unit. AnyUnit
-// suffices — describe surfaces source/version metadata that's
-// stable across modules (the distro-specific build artifact, if
-// any, lives off-Project).
-func Describe(w io.Writer, proj *yoestar.Project, name string, opts DescribeOptions) error {
-	unit := proj.AnyUnit(name)
-	if unit == nil {
-		return fmt.Errorf("unit %q not found", name)
-	}
+// Describe prints detailed information about a unit as built for the
+// distro its key names, including the hash that build is cached under.
+func Describe(w io.Writer, proj *yoestar.Project, key yoestar.UnitKey, opts DescribeOptions) error {
 	arch := opts.Arch
 
-	dag, err := BuildDAG(proj, opts.Environment)
+	dag, err := BuildGraph(proj, []yoestar.UnitKey{key})
 	if err != nil {
 		return err
 	}
+	node := dag.Nodes[key]
+	unit := node.Unit
 
-	hashes, err := ComputeAllHashes(dag, arch, opts.Machine, opts.SrcInputs, opts.Environment)
+	hashes, err := ComputeAllHashes(dag, arch, opts.Machine, opts.SrcInputs)
 	if err != nil {
 		return err
 	}
@@ -76,11 +67,8 @@ func Describe(w io.Writer, proj *yoestar.Project, name string, opts DescribeOpti
 	if len(unit.RuntimeDeps) > 0 {
 		fmt.Fprintf(w, "Runtime deps: %s\n", strings.Join(unit.RuntimeDeps, ", "))
 	}
-	key := dag.Key(name)
-	if node, ok := dag.Nodes[key]; ok {
-		for _, c := range node.Cross {
-			fmt.Fprintf(w, "Cross-distro: %s (built for %s)\n", c.Unit, c.Environment)
-		}
+	for _, out := range unit.OutputDepKeys() {
+		fmt.Fprintf(w, "Output dep:   %s (built for %s)\n", out.Name, out.Environment)
 	}
 
 	// A unit the selected machine cannot boot was never resolved, so its
@@ -109,57 +97,50 @@ func Describe(w io.Writer, proj *yoestar.Project, name string, opts DescribeOpti
 	return nil
 }
 
-// Refs prints what depends on a given unit (reverse dependencies).
-func Refs(w io.Writer, proj *yoestar.Project, name string, direct bool) error {
-	dag, err := BuildDAG(proj, "")
+// Refs prints what depends on a given unit (reverse dependencies), among
+// the units visible to the distro its key names and whatever those need
+// from other distros' builds.
+func Refs(w io.Writer, proj *yoestar.Project, key yoestar.UnitKey, direct bool) error {
+	dag, err := BuildDAG(proj, key.Environment)
 	if err != nil {
 		return err
 	}
-
-	key := dag.Key(name)
-	if _, ok := dag.Nodes[key]; !ok {
-		return fmt.Errorf("unit %q not found", name)
+	node, ok := dag.Nodes[key]
+	if !ok {
+		return fmt.Errorf("unit %q not found for %s", key.Name, key.Environment)
 	}
+	name := dag.Label(key)
 
-	if direct {
-		node := dag.Nodes[key]
-		if len(node.Rdeps) == 0 {
-			fmt.Fprintf(w, "Nothing depends on %s\n", name)
-			return nil
-		}
-		fmt.Fprintf(w, "Direct dependents of %s:\n", name)
-		for _, rdep := range node.Rdeps {
-			r := proj.AnyUnit(rdep.Name)
-			if r == nil {
-				continue
-			}
-			fmt.Fprintf(w, "  %s [%s]\n", rdep.Name, r.Class)
-		}
-	} else {
-		rdeps, err := dag.RdepsOf(key)
-		if err != nil {
+	rdeps, heading := node.Rdeps, "Direct dependents of %s:\n"
+	if !direct {
+		if rdeps, err = dag.RdepsOf(key); err != nil {
 			return err
 		}
-		if len(rdeps) == 0 {
-			fmt.Fprintf(w, "Nothing depends on %s\n", name)
-			return nil
-		}
-		fmt.Fprintf(w, "All dependents of %s (transitive):\n", name)
-		for _, rdep := range rdeps {
-			r := proj.AnyUnit(rdep.Name)
-			if r == nil {
-				continue
-			}
-			fmt.Fprintf(w, "  %s [%s]\n", rdep.Name, r.Class)
-		}
+		heading = "All dependents of %s (transitive):\n"
 	}
-
+	if len(rdeps) == 0 {
+		fmt.Fprintf(w, "Nothing depends on %s\n", name)
+		return nil
+	}
+	fmt.Fprintf(w, heading, name)
+	for _, rdep := range rdeps {
+		fmt.Fprintf(w, "  %s [%s]\n", dag.Label(rdep), dag.Nodes[rdep].Unit.Class)
+	}
 	return nil
 }
 
-// Graph prints the dependency graph in text or DOT format.
-func Graph(w io.Writer, proj *yoestar.Project, format string, filter string) error {
-	dag, err := BuildDAG(proj, "")
+// Graph prints the dependency graph in text or DOT format: the units
+// visible to env and whatever they need from other distros' builds, or,
+// when filter names a unit, that unit and what it depends on. A graph
+// that holds units of more than one distro prints distro-qualified names.
+func Graph(w io.Writer, proj *yoestar.Project, env yoestar.Environment, format string, filter *yoestar.UnitKey) error {
+	var dag *DAG
+	var err error
+	if filter != nil {
+		dag, err = BuildGraph(proj, []yoestar.UnitKey{*filter})
+	} else {
+		dag, err = BuildDAG(proj, env)
+	}
 	if err != nil {
 		return err
 	}
@@ -170,32 +151,24 @@ func Graph(w io.Writer, proj *yoestar.Project, format string, filter string) err
 	}
 
 	if format == "dot" {
-		return graphDOT(w, dag, order, filter)
+		return graphDOT(w, dag, order)
 	}
-	return graphText(w, dag, order, filter)
+	return graphText(w, dag, order)
 }
 
-func graphText(w io.Writer, dag *DAG, order []yoestar.UnitKey, filter string) error {
-	var keep map[yoestar.UnitKey]bool
-	if filter != "" {
-		// When filtering, show only the named unit and what it depends on.
-		fkey := dag.Key(filter)
-		deps, _ := dag.DepsOf(fkey)
-		keep = map[yoestar.UnitKey]bool{fkey: true}
-		for _, d := range deps {
-			keep[d] = true
-		}
-	}
+func graphText(w io.Writer, dag *DAG, order []yoestar.UnitKey) error {
+	qualified := len(dag.Environments()) > 1
 	for _, key := range order {
-		if keep != nil && !keep[key] {
+		edges := dag.Nodes[key].edges()
+		if len(edges) == 0 {
+			fmt.Fprintf(w, "%s\n", LabelFor(key, qualified))
 			continue
 		}
-		node := dag.Nodes[key]
-		if len(node.Deps) == 0 {
-			fmt.Fprintf(w, "%s\n", key.Name)
-		} else {
-			fmt.Fprintf(w, "%s → %s\n", key.Name, strings.Join(keyNames(node.Deps), ", "))
+		labels := make([]string, len(edges))
+		for i, e := range edges {
+			labels[i] = LabelFor(e, qualified)
 		}
+		fmt.Fprintf(w, "%s → %s\n", LabelFor(key, qualified), strings.Join(labels, ", "))
 	}
 	return nil
 }
@@ -209,29 +182,22 @@ func keyNames(keys []yoestar.UnitKey) []string {
 	return names
 }
 
-func graphDOT(w io.Writer, dag *DAG, order []yoestar.UnitKey, filter string) error {
+func graphDOT(w io.Writer, dag *DAG, order []yoestar.UnitKey) error {
 	fmt.Fprintln(w, "digraph deps {")
 	fmt.Fprintln(w, "  rankdir=LR;")
 
-	var nodes []yoestar.UnitKey
-	if filter != "" {
-		fkey := dag.Key(filter)
-		deps, _ := dag.DepsOf(fkey)
-		nodes = append([]yoestar.UnitKey{fkey}, deps...)
-	} else {
-		nodes = order
-	}
-
-	for _, key := range nodes {
+	qualified := len(dag.Environments()) > 1
+	for _, key := range order {
 		node := dag.Nodes[key]
-		label := fmt.Sprintf("%s\\n%s", key.Name, node.Unit.Version)
+		name := LabelFor(key, qualified)
+		label := fmt.Sprintf("%s\\n%s", name, node.Unit.Version)
 		shape := "box"
 		if node.Unit.Class == "image" {
 			shape = "box3d"
 		}
-		fmt.Fprintf(w, "  %q [label=%q, shape=%s];\n", key.Name, label, shape)
-		for _, dep := range node.Deps {
-			fmt.Fprintf(w, "  %q -> %q;\n", key.Name, dep.Name)
+		fmt.Fprintf(w, "  %q [label=%q, shape=%s];\n", name, label, shape)
+		for _, dep := range node.edges() {
+			fmt.Fprintf(w, "  %q -> %q;\n", name, LabelFor(dep, qualified))
 		}
 	}
 

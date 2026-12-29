@@ -196,10 +196,40 @@ anything runs when it does not:
 linux (debian) needs yoe-initramfs from alpine, which has no unit of that name; add module-alpine to the project
 ```
 
-`yoe build --dry-run` lists the other distro's units first, and
-`yoe build <unit>` accepts their names. `--force` and `--clean` apply to the
-units named on the command line, in either build:
-`yoe build --force linux yoe-initramfs` rebuilds both.
+`yoe build --dry-run` lists the units of every distro in one list, with
+distro-qualified names, and a unit of another distro can be named as a target
+the same way. `--force` and `--clean` apply to the units named on the command
+line, whichever distro each is built for:
+`yoe build --force linux alpine:yoe-initramfs` rebuilds both.
+
+### Dependencies that name no unit
+
+A dependency of either kind has to name a unit of the distro it is built for.
+When one does not, the unit that declares it cannot be built for that distro,
+and neither can anything that depends on it. The usual cause is a unit written
+for one distro (it names an Alpine package, say) that is also visible to
+another.
+
+A build of named targets needs every unit behind them, so it stops before
+anything is built and names the unit, the distro, and the dependency:
+
+```sh
+$ yoe build --distro debian python-hello
+Error: python-hello (debian) depends on "py3-pip", which debian does not provide (alpine has a unit of that name)
+```
+
+`yoe build` with no target builds every unit visible to the distro, which
+includes units no image of that distro uses. It leaves out the ones that cannot
+be built, with one notice each, and builds the rest:
+
+```sh
+$ yoe build --distro debian
+note: skipping python-hello (debian) depends on "py3-pip", which debian does not provide (alpine has a unit of that name)
+```
+
+To make such a unit buildable on the other distro, give it that distro's name
+for the dependency with `distro_deps`, or tag the unit with the one `distro` it
+is written for so the other distro no longer sees it.
 
 Set the field only where it applies. A unit that sets it on every machine makes
 every project load the other distro's packages.

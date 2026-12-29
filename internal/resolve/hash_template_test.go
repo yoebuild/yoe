@@ -45,11 +45,11 @@ func TestComputeAllHashes_TemplateVars(t *testing.T) {
 		}
 		proj.SyntheticModules = []*yoestar.SyntheticModule{{Environment: "alpine", Release: "v3.21"}}
 		change(proj)
-		dag, err := BuildDAG(proj, "")
+		dag, err := BuildDAG(proj, "alpine")
 		if err != nil {
 			t.Fatalf("BuildDAG: %v", err)
 		}
-		hashes, err := hashesByName(dag, "arm64", "board", nil, "alpine")
+		hashes, err := hashesByName(dag, "arm64", "board", nil)
 		if err != nil {
 			t.Fatalf("ComputeAllHashes: %v", err)
 		}

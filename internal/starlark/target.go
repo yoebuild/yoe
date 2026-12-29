@@ -131,6 +131,15 @@ func (p *Project) targetNotFound(key UnitKey) error {
 		key.Name, key.Environment, strings.Join(others, ", "))
 }
 
+// KeysFor returns the keys of the named units as built for env.
+func KeysFor(env Environment, names []string) []UnitKey {
+	keys := make([]UnitKey, len(names))
+	for i, n := range names {
+		keys[i] = UnitKey{Environment: env, Name: n}
+	}
+	return keys
+}
+
 // SingleEnvironment returns the one environment every key is built for,
 // or an error naming the targets that differ.
 func SingleEnvironment(keys []UnitKey) (Environment, error) {

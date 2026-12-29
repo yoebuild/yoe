@@ -91,12 +91,11 @@ func (m model) startDeployCmd() tea.Cmd {
 			return deployDoneMsg{err: fmt.Errorf("deploy: %w", err)}
 		}
 		closure := resolve.RuntimeClosure(proj, []string{unitName}, distro)
-		if err := build.BuildUnits(proj, closure, build.Options{
-			Ctx:         ctx,
-			ProjectDir:  projectDir,
-			Arch:        arch,
-			Machine:     machine,
-			Environment: distro,
+		if err := build.BuildUnits(proj, yoestar.KeysFor(distro, closure), build.Options{
+			Ctx:        ctx,
+			ProjectDir: projectDir,
+			Arch:       arch,
+			Machine:    machine,
 		}, buildOut); err != nil {
 			return deployDoneMsg{err: fmt.Errorf("build %s: %w", unitName, err)}
 		}

@@ -11,6 +11,21 @@ and this project adheres to
 - **Images always pick up changed packages.** Building a package on its own and
   then building an image could leave the old package in the image. Every image
   rebuilds once after this update.
+- **Units of several distros build together.** A Debian or Ubuntu image that
+  embeds the Alpine-built initramfs now builds both distros' units side by side
+  under the one `-j` limit, and `--dry-run` shows them in a single list with
+  distro-qualified names such as `alpine:busybox`. See
+  [Output dependencies](docs/distro.md#output-dependencies).
+- **A missing dependency is reported before anything builds.** A build of a
+  named target now stops with the unit, distro, and dependency when something it
+  needs names no unit, where the dependency used to be left out without notice.
+  `yoe build` with no target leaves such units out and says which. See
+  [Dependencies that name no unit](docs/distro.md#dependencies-that-name-no-unit).
+- **Smaller kernel sysroot on Alpine yoe-init machines.** The kernel stages only
+  the initramfs archive, not the packages it was assembled from. Those kernels
+  and the images that install them rebuild once after this update.
+- **`yoe desc`, `refs`, and `graph` follow the selected distro.** They accept
+  distro-qualified names and show the units a build for that distro would use.
 - **`cross_distro_deps` is now `output_deps`.** The field that stages another
   unit's own output into a build has a name that says what it does. Rename it in
   any unit that uses it. See

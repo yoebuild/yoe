@@ -20,7 +20,7 @@ func TestBuildDAG(t *testing.T) {
 		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"zlib", "openssl"}},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
@@ -30,7 +30,7 @@ func TestBuildDAG(t *testing.T) {
 	}
 
 	// Check reverse deps
-	zlibRdeps := dag.Nodes[dag.Key("zlib")].Rdeps
+	zlibRdeps := dag.Nodes[key("zlib")].Rdeps
 	if len(zlibRdeps) != 2 {
 		t.Errorf("zlib rdeps = %v, want 2 entries", zlibRdeps)
 	}
@@ -47,12 +47,12 @@ func TestBuildDAG_ContainerIsImplicitDep(t *testing.T) {
 		"musl":           {Environment: yoestar.AnyEnvironment, Name: "musl", Deps: nil, Container: "toolchain-musl"},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
 
-	deps, err := dag.DepsOf(dag.Key("musl"))
+	deps, err := dag.DepsOf(key("musl"))
 	if err != nil {
 		t.Fatalf("DepsOf: %v", err)
 	}
@@ -82,11 +82,11 @@ func TestBuildDAG_ExternalContainerImageNotADep(t *testing.T) {
 		"hello": {Environment: yoestar.AnyEnvironment, Name: "hello", Deps: nil, Container: "golang:1.24"},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	deps, err := dag.DepsOf(dag.Key("hello"))
+	deps, err := dag.DepsOf(key("hello"))
 	if err != nil {
 		t.Fatalf("DepsOf: %v", err)
 	}
@@ -104,17 +104,17 @@ func TestBuildDAG_ContainerDepDeduped(t *testing.T) {
 		"gcc":            {Environment: yoestar.AnyEnvironment, Name: "gcc", Deps: []string{"toolchain-musl"}, Container: "toolchain-musl"},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	if got := dag.Nodes[dag.Key("gcc")].Deps; len(got) != 1 {
+	if got := dag.Nodes[key("gcc")].Deps; len(got) != 1 {
 		t.Errorf("gcc deps = %v, want exactly one toolchain-musl", got)
 	}
 	if _, err := dag.TopologicalSort(); err != nil {
 		t.Fatalf("TopologicalSort: %v", err)
 	}
-	rdeps, _ := dag.RdepsOf(dag.Key("toolchain-musl"))
+	rdeps, _ := dag.RdepsOf(key("toolchain-musl"))
 	if len(rdeps) != 1 {
 		t.Errorf("RdepsOf(toolchain-musl) = %v, want exactly [gcc]", rdeps)
 	}
@@ -127,11 +127,11 @@ func TestBuildDAG_ContainerUnitNoSelfDep(t *testing.T) {
 		"toolchain-musl": {Environment: yoestar.AnyEnvironment, Name: "toolchain-musl", Class: "container", Container: "toolchain-musl"},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	if got := dag.Nodes[dag.Key("toolchain-musl")].Deps; len(got) != 0 {
+	if got := dag.Nodes[key("toolchain-musl")].Deps; len(got) != 0 {
 		t.Errorf("toolchain-musl deps = %v, want [] (no self-dep)", got)
 	}
 	if _, err := dag.TopologicalSort(); err != nil {
@@ -144,12 +144,20 @@ func TestBuildDAG_MissingDep(t *testing.T) {
 		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"nonexistent"}},
 	})
 
-	_, err := BuildDAG(proj, "")
-	if err == nil {
-		t.Fatal("expected error for missing dependency, got nil")
+	// Building the graph does not fail: whether the missing dependency
+	// matters is up to the build that asked for the graph.
+	dag, err := BuildDAG(proj, "alpine")
+	if err != nil {
+		t.Fatalf("BuildDAG: %v", err)
 	}
-	if !strings.Contains(err.Error(), "nonexistent") {
-		t.Errorf("error %q should mention missing dep", err)
+	got := dag.Unbuildable()
+	if len(got) != 1 || got[0].Key != key("openssh") || !got[0].Cause {
+		t.Fatalf("Unbuildable = %+v, want openssh as the one cause", got)
+	}
+	for _, want := range []string{"openssh (alpine)", `"nonexistent"`, "add module-alpine to the project"} {
+		if !strings.Contains(got[0].Reason, want) {
+			t.Errorf("reason %q should contain %q", got[0].Reason, want)
+		}
 	}
 }
 
@@ -161,7 +169,7 @@ func TestTopologicalSort(t *testing.T) {
 		"myapp":   {Environment: yoestar.AnyEnvironment, Name: "myapp", Deps: []string{"openssh"}},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
@@ -201,7 +209,7 @@ func TestTopologicalSort_Cycle(t *testing.T) {
 		"c": {Environment: yoestar.AnyEnvironment, Name: "c", Deps: []string{"a"}},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
@@ -222,7 +230,7 @@ func TestTopologicalSort_NoDeps(t *testing.T) {
 		"c": {Environment: yoestar.AnyEnvironment, Name: "c", Deps: nil},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
@@ -244,9 +252,9 @@ func TestDepsOf(t *testing.T) {
 		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"openssl"}},
 	})
 
-	dag, _ := BuildDAG(proj, "")
+	dag, _ := BuildDAG(proj, "alpine")
 
-	deps, err := dag.DepsOf(dag.Key("openssh"))
+	deps, err := dag.DepsOf(key("openssh"))
 	if err != nil {
 		t.Fatalf("DepsOf: %v", err)
 	}
@@ -265,9 +273,9 @@ func TestRdepsOf(t *testing.T) {
 		"curl":    {Environment: yoestar.AnyEnvironment, Name: "curl", Deps: []string{"openssl"}},
 	})
 
-	dag, _ := BuildDAG(proj, "")
+	dag, _ := BuildDAG(proj, "alpine")
 
-	rdeps, err := dag.RdepsOf(dag.Key("zlib"))
+	rdeps, err := dag.RdepsOf(key("zlib"))
 	if err != nil {
 		t.Fatalf("RdepsOf: %v", err)
 	}
@@ -280,7 +288,7 @@ func TestRdepsOf(t *testing.T) {
 
 func TestDepsOf_NotFound(t *testing.T) {
 	dag := &DAG{Nodes: make(map[yoestar.UnitKey]*Node)}
-	_, err := dag.DepsOf(dag.Key("nonexistent"))
+	_, err := dag.DepsOf(key("nonexistent"))
 	if err == nil {
 		t.Fatal("expected error for nonexistent unit, got nil")
 	}

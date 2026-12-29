@@ -372,15 +372,9 @@ func cmdBuild(args []string) {
 		os.Exit(1)
 	}
 	if len(keys) > 0 {
-		env, err := yoestar.SingleEnvironment(keys)
-		if err != nil {
+		if _, err := yoestar.SingleEnvironment(keys); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
-		}
-		opts.Environment = env
-		units = units[:0]
-		for _, k := range keys {
-			units = append(units, k.Name)
 		}
 	}
 
@@ -399,7 +393,7 @@ func cmdBuild(args []string) {
 		})
 	}
 
-	if err := build.BuildUnits(proj, units, opts, os.Stdout); err != nil {
+	if err := build.BuildUnits(proj, keys, opts, os.Stdout); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -828,17 +822,16 @@ func cmdDesc(args []string) {
 	}
 	proj := loadProject()
 	arch := defaultArch(proj)
-	distro, err := proj.EffectiveEnvironment()
+	key, err := proj.ResolveTarget(args[0])
 	if err != nil {
-		fail("Error: resolving effective distro: %v", err)
+		fail("Error: %v", err)
 	}
 	dir := projectDir()
 	machine := proj.Defaults.Machine
-	if err := resolve.Describe(os.Stdout, proj, args[0], resolve.DescribeOptions{
-		Arch:        arch,
-		Machine:     machine,
-		Environment: distro,
-		SrcInputs:   build.SrcInputsFn(dir, arch, machine),
+	if err := resolve.Describe(os.Stdout, proj, key, resolve.DescribeOptions{
+		Arch:      arch,
+		Machine:   machine,
+		SrcInputs: build.SrcInputsFn(dir, arch, machine),
 	}); err != nil {
 		fail("Error: %v", err)
 	}
@@ -854,7 +847,11 @@ func cmdRefs(args []string) {
 	}
 
 	proj := loadProject()
-	if err := resolve.Refs(os.Stdout, proj, fs.Arg(0), *direct); err != nil {
+	key, err := proj.ResolveTarget(fs.Arg(0))
+	if err != nil {
+		fail("Error: %v", err)
+	}
+	if err := resolve.Refs(os.Stdout, proj, key, *direct); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -864,10 +861,20 @@ func cmdGraph(args []string) {
 	format := fs.String("format", "text", "output format (text, dot)")
 	fs.Parse(args)
 
-	filter := fs.Arg(0)
-
 	proj := loadProject()
-	if err := resolve.Graph(os.Stdout, proj, *format, filter); err != nil {
+	env, err := proj.EffectiveEnvironment()
+	if err != nil {
+		fail("Error: resolving effective distro: %v", err)
+	}
+	var filter *yoestar.UnitKey
+	if fs.NArg() > 0 {
+		key, err := proj.ResolveTarget(fs.Arg(0))
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		filter = &key
+	}
+	if err := resolve.Graph(os.Stdout, proj, env, *format, filter); err != nil {
 		fail("Error: %v", err)
 	}
 }

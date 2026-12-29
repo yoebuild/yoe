@@ -663,13 +663,11 @@ type Unit struct {
 	DistroDeps        map[string][]string
 	DistroRuntimeDeps map[string][]string
 
-	// OutputDeps names units whose output comes from a specific
-	// distro's build, keyed by that distro. When the consumer builds for
-	// the same distro the entries are ordinary build deps (DepsForDistro
-	// folds them in). When it builds for another distro, the engine
-	// builds the named units as a build for the keyed distro and stages
-	// only their own output in the consumer's sysroot (CrossDepsFor).
-	// Build-time only.
+	// OutputDeps names units whose own output this unit needs, keyed by
+	// the distro each is built for. That distro can be this unit's own
+	// or another one. The engine builds the named units for the keyed
+	// distro and stages only what each produced in this unit's sysroot,
+	// not what it was built from (OutputDepKeys). Build-time only.
 	OutputDeps map[string][]string
 
 	// Build
@@ -882,6 +880,9 @@ func (u *Unit) UnbuildableReason() string {
 // callers (TUI list-all) — they get plain Deps and may miss
 // per-distro additions, which is fine for a search-as-you-type
 // surface.
+//
+// output_deps entries are not part of this list, whichever distro they
+// name: see OutputDepKeys.
 func (u *Unit) DepsForDistro(distro Environment) []string {
 	if u == nil {
 		return nil
@@ -889,50 +890,33 @@ func (u *Unit) DepsForDistro(distro Environment) []string {
 	if distro == "" {
 		return u.Deps
 	}
-	// A output_deps entry for the distro being built is an
-	// ordinary build dep: the unit it names is part of this build.
-	extra, same := u.DistroDeps[string(distro)], u.OutputDeps[string(distro)]
-	if len(extra) == 0 && len(same) == 0 {
+	extra := u.DistroDeps[string(distro)]
+	if len(extra) == 0 {
 		return u.Deps
 	}
-	out := make([]string, 0, len(u.Deps)+len(extra)+len(same))
+	out := make([]string, 0, len(u.Deps)+len(extra))
 	out = append(out, u.Deps...)
 	out = append(out, extra...)
-	out = append(out, same...)
 	return out
 }
 
-// CrossDep names a unit built for another distro than its consumer.
-type CrossDep struct {
-	Environment Environment
-	Unit        string
-}
-
-// Key returns the key of the unit the dependency names.
-func (c CrossDep) Key() UnitKey {
-	return UnitKey{Environment: c.Environment, Name: c.Unit}
-}
-
-// CrossDepsFor returns the unit's output_deps entries that name a
-// distro other than the one being built, sorted by distro and then in
-// declaration order. Entries for the distro being built are ordinary
-// deps and come back from DepsForDistro instead. A distro-less caller
-// gets none: without a consuming distro there is no "other" build.
-func (u *Unit) CrossDepsFor(distro Environment) []CrossDep {
-	if u == nil || distro == "" || len(u.OutputDeps) == 0 {
+// OutputDepKeys returns the unit's output dependencies (output_deps):
+// units whose own output is staged into this unit's sysroot, each built
+// for the distro its entry names. That distro can be the one this unit
+// is built for or another one. Sorted by distro, then as declared.
+func (u *Unit) OutputDepKeys() []UnitKey {
+	if u == nil || len(u.OutputDeps) == 0 {
 		return nil
 	}
 	distros := make([]string, 0, len(u.OutputDeps))
 	for d := range u.OutputDeps {
-		if d != string(distro) {
-			distros = append(distros, d)
-		}
+		distros = append(distros, d)
 	}
 	sort.Strings(distros)
-	var out []CrossDep
+	var out []UnitKey
 	for _, d := range distros {
 		for _, name := range u.OutputDeps[d] {
-			out = append(out, CrossDep{Environment: Environment(d), Unit: name})
+			out = append(out, UnitKey{Environment: Environment(d), Name: name})
 		}
 	}
 	return out

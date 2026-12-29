@@ -158,12 +158,12 @@ func TestComputeAllHashes(t *testing.T) {
 		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib", "openssl"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
 
-	hashes, err := hashesByName(dag, "arm64", "", nil, "")
+	hashes, err := hashesByName(dag, "arm64", "", nil)
 	if err != nil {
 		t.Fatalf("ComputeAllHashes: %v", err)
 	}
@@ -183,8 +183,8 @@ func TestComputeAllHashes(t *testing.T) {
 	// openssh hash includes openssl hash which includes zlib hash
 	// Changing zlib should cascade
 	proj.AnyUnit("zlib").Version = "1.4"
-	dag2, _ := BuildDAG(proj, "")
-	hashes2, _ := hashesByName(dag2, "arm64", "", nil, "")
+	dag2, _ := BuildDAG(proj, "alpine")
+	hashes2, _ := hashesByName(dag2, "arm64", "", nil)
 
 	if hashes["zlib"] == hashes2["zlib"] {
 		t.Error("zlib hash should change after version bump")
@@ -314,13 +314,19 @@ func TestComputeAllHashes_EffectiveDistroFlowsThrough(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
 		"zlib": {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 	})
-	dag, err := BuildDAG(proj, "")
-	if err != nil {
-		t.Fatalf("BuildDAG: %v", err)
+	hashes := func(env yoestar.Environment) map[string]string {
+		dag, err := BuildDAG(proj, env)
+		if err != nil {
+			t.Fatalf("BuildDAG: %v", err)
+		}
+		h, err := hashesByName(dag, "arm64", "", nil)
+		if err != nil {
+			t.Fatalf("ComputeAllHashes: %v", err)
+		}
+		return h
 	}
-	alpineHashes, _ := hashesByName(dag, "arm64", "", nil, "alpine")
-	debianHashes, _ := hashesByName(dag, "arm64", "", nil, "debian")
-	if alpineHashes["zlib"] == debianHashes["zlib"] {
+	alpineHashes, debianHashes := hashes("alpine"), hashes("debian")
+	if alpineHashes["zlib"] == "" || alpineHashes["zlib"] == debianHashes["zlib"] {
 		t.Error("ComputeAllHashes must produce distinct hashes per effective distro for the same source unit")
 	}
 }
@@ -370,11 +376,11 @@ func TestComputeAllHashes_ImageFollowsPackages(t *testing.T) {
 		}
 		proj := makeProject(units)
 		proj.Provides = map[string]string{"linux": "linux-x"}
-		dag, err := BuildDAG(proj, "")
+		dag, err := BuildDAG(proj, "alpine")
 		if err != nil {
 			t.Fatal(err)
 		}
-		hashes, err := hashesByName(dag, "x86_64", "qemu", nil, "alpine")
+		hashes, err := hashesByName(dag, "x86_64", "qemu", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

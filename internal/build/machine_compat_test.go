@@ -49,7 +49,7 @@ func TestBuildUnits_NamedUnbuildableImageErrors(t *testing.T) {
 	var buf bytes.Buffer
 	opts := Options{DryRun: true, ProjectDir: t.TempDir(), Arch: "arm64", Machine: "arduino-uno-q"}
 
-	err := BuildUnits(compatProject(), []string{"bun-image"}, opts, &buf)
+	err := BuildUnits(compatProject(), []yoestar.UnitKey{{Environment: "alpine", Name: "bun-image"}}, opts, &buf)
 	if err == nil {
 		t.Fatal("building an image the machine cannot boot should error")
 	}
@@ -100,7 +100,7 @@ func TestBuildUnits_NamedBuildableTargetIsQuiet(t *testing.T) {
 	var buf bytes.Buffer
 	opts := Options{DryRun: true, ProjectDir: t.TempDir(), Arch: "arm64", Machine: "arduino-uno-q"}
 
-	if err := BuildUnits(compatProject(), []string{"busybox"}, opts, &buf); err != nil {
+	if err := BuildUnits(compatProject(), []yoestar.UnitKey{{Environment: "alpine", Name: "busybox"}}, opts, &buf); err != nil {
 		t.Fatalf("BuildUnits: %v", err)
 	}
 	if out := buf.String(); strings.Contains(out, "note: skipping") {
@@ -192,9 +192,8 @@ func TestE2E_SingleDistroMachineEvaluates(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := BuildUnits(proj, []string{"base-image"}, Options{
+	err := BuildUnits(proj, []yoestar.UnitKey{{Environment: effective, Name: "base-image"}}, Options{
 		DryRun: true, ProjectDir: t.TempDir(), Arch: "arm64", Machine: "arduino-uno-q",
-		Environment: effective,
 	}, &buf)
 	if err == nil {
 		t.Fatal("naming a marked image should refuse, not build")

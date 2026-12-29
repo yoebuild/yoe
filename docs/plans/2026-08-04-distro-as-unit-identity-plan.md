@@ -335,7 +335,7 @@ every distro in the graph:
 `CrossDAG` and the nested build stay in place, so the graph still holds one
 distro and behavior does not change.
 
-#### Step 6: Cross-distro dependencies become edges
+#### Step 6: Cross-distro dependencies become edges (done)
 
 - Build the graph outward from the target keys. A unit reached through
   `output_deps` becomes an ordinary node with its own distro, joined by an

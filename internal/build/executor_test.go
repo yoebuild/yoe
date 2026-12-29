@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yoebuild/yoe/internal/resolve"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
 
@@ -85,41 +84,6 @@ func TestIsBuildCached(t *testing.T) {
 	}
 }
 
-func TestFilterBuildOrder(t *testing.T) {
-	proj := &yoestar.Project{
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-			"a": {Environment: yoestar.AnyEnvironment, Name: "a"},
-			"b": {Environment: yoestar.AnyEnvironment, Name: "b", Deps: []string{"a"}},
-			"c": {Environment: yoestar.AnyEnvironment, Name: "c", Deps: []string{"b"}},
-			"d": {Environment: yoestar.AnyEnvironment, Name: "d"},
-		}},
-	}
-
-	dag, _ := resolve.BuildDAG(proj, "")
-	order, _ := dag.TopologicalSort()
-
-	filtered, err := filterBuildOrder(dag, order, []yoestar.UnitKey{dag.Key("c")})
-	if err != nil {
-		t.Fatalf("filterBuildOrder: %v", err)
-	}
-
-	// c depends on b depends on a — should include all three but not d
-	if len(filtered) != 3 {
-		t.Errorf("got %d units, want 3 (a, b, c)", len(filtered))
-	}
-
-	has := make(map[string]bool)
-	for _, n := range filtered {
-		has[n.Name] = true
-	}
-	if !has["a"] || !has["b"] || !has["c"] {
-		t.Errorf("filtered = %v, should contain a, b, c", filtered)
-	}
-	if has["d"] {
-		t.Error("filtered should not contain d")
-	}
-}
-
 func TestBuildUnits_WithDeps(t *testing.T) {
 	if os.Getenv("CI") != "" {
 		t.Skip("requires --privileged container with user namespace support")
@@ -180,7 +144,7 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 		Arch:       "x86_64",
 	}
 
-	if err := BuildUnits(proj, []string{"hello"}, opts, &buf); err != nil {
+	if err := BuildUnits(proj, []yoestar.UnitKey{{Environment: "alpine", Name: "hello"}}, opts, &buf); err != nil {
 		t.Fatalf("BuildUnits: %v", err)
 	}
 

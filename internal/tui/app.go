@@ -632,18 +632,14 @@ func newModel(proj *yoestar.Project, projectDir string, cfg Config) (model, erro
 		return model{}, fmt.Errorf("resolving effective distro: %w", err)
 	}
 
-	// Build the DAG against the effective distro's view, matching the
-	// build executor and the in-app recompute path. A distro-less DAG
-	// resolves each unit's deps by its own tag (first-match-wins across
-	// modules), which yields different hashes than the per-distro view
-	// the build path uses — so IsBuildCached would miss on every cached
-	// unit and the status lines would render blank until the first build
-	// recomputed them.
+	// Build the graph of the effective distro's units, matching the
+	// build executor and the in-app recompute path, so the hashes here
+	// are the ones builds are cached under.
 	dag, err := resolve.BuildDAG(proj, distro)
 	if err != nil {
 		return model{}, fmt.Errorf("building DAG: %w", err)
 	}
-	hashes, err := resolve.ComputeAllHashes(dag, arch, proj.Defaults.Machine, build.SrcInputsFn(projectDir, arch, proj.Defaults.Machine), distro)
+	hashes, err := resolve.ComputeAllHashes(dag, arch, proj.Defaults.Machine, build.SrcInputsFn(projectDir, arch, proj.Defaults.Machine))
 	if err != nil {
 		return model{}, fmt.Errorf("computing hashes: %w", err)
 	}
@@ -5219,7 +5215,6 @@ func (m *model) startBuild(name string) tea.Cmd {
 		// "the" dev-image when both alpine.dev-image and
 		// debian.dev-image are registered.
 		key, derr := freshProj.ResolveTarget(unitName)
-		distro := key.Environment
 		if derr != nil {
 			return buildDoneMsg{unit: unitName, err: fmt.Errorf("resolve effective distro: %w", derr)}
 		}
@@ -5230,13 +5225,12 @@ func (m *model) startBuild(name string) tea.Cmd {
 		// own to write to. The TUI renders that same progress live in
 		// the units list from OnEvent, so it is discarded here rather
 		// than teed into some unit's log.
-		err = build.BuildUnits(freshProj, []string{unitName}, build.Options{
-			Ctx:         ctx,
-			Force:       true,
-			ProjectDir:  projectDir,
-			Arch:        arch,
-			Machine:     machine,
-			Environment: distro,
+		err = build.BuildUnits(freshProj, []yoestar.UnitKey{key}, build.Options{
+			Ctx:        ctx,
+			Force:      true,
+			ProjectDir: projectDir,
+			Arch:       arch,
+			Machine:    machine,
 			OnEvent: func(ev build.BuildEvent) {
 				if tuiProgram != nil {
 					tuiProgram.Send(buildEventMsg{key: ev.Key, status: ev.Status})
@@ -6089,7 +6083,7 @@ func (m *model) recomputeStatuses() {
 	// m.visible would carry stale indices into the old slice.
 	m.applyQuery()
 
-	hashes, err := resolve.ComputeAllHashes(m.dag, m.arch, m.proj.Defaults.Machine, build.SrcInputsFn(m.projectDir, m.arch, m.proj.Defaults.Machine), m.distro)
+	hashes, err := resolve.ComputeAllHashes(m.dag, m.arch, m.proj.Defaults.Machine, build.SrcInputsFn(m.projectDir, m.arch, m.proj.Defaults.Machine))
 	if err != nil {
 		return
 	}

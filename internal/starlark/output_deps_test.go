@@ -26,25 +26,15 @@ func TestUnit_OutputDepsKwarg(t *testing.T) {
 		t.Error("output_deps must be a typed field, not an Extra kwarg")
 	}
 
-	// Building for the keyed distro: an ordinary build dependency.
-	if got, want := u.DepsForDistro("alpine"), []string{"toolchain", "zstd", "yoe-initramfs"}; !reflect.DeepEqual(got, want) {
+	// An output dependency is not a sysroot dependency, whichever distro
+	// the unit is built for.
+	if got, want := u.DepsForDistro("alpine"), []string{"toolchain", "zstd"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("DepsForDistro(alpine) = %v, want %v", got, want)
 	}
-	if got := u.CrossDepsFor("alpine"); len(got) != 0 {
-		t.Errorf("CrossDepsFor(alpine) = %v, want none", got)
-	}
-
-	// Building for another distro: not a dependency of this build, but
-	// one on the keyed distro's build.
 	if got, want := u.DepsForDistro("debian"), []string{"toolchain"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("DepsForDistro(debian) = %v, want %v", got, want)
 	}
-	if got, want := u.CrossDepsFor("debian"), []CrossDep{{Environment: "alpine", Unit: "yoe-initramfs"}}; !reflect.DeepEqual(got, want) {
-		t.Errorf("CrossDepsFor(debian) = %v, want %v", got, want)
-	}
-
-	// Without a consuming distro there is no other build to depend on.
-	if got := u.CrossDepsFor(""); len(got) != 0 {
-		t.Errorf("CrossDepsFor(\"\") = %v, want none", got)
+	if got, want := u.OutputDepKeys(), []UnitKey{{Environment: "alpine", Name: "yoe-initramfs"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("OutputDepKeys = %v, want %v", got, want)
 	}
 }
