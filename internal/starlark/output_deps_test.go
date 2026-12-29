@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestUnit_CrossDistroDepsKwarg(t *testing.T) {
+func TestUnit_OutputDepsKwarg(t *testing.T) {
 	eng := NewEngine()
 	eng.SetCurrentModule("module-core", 1)
 	if err := eng.ExecString("units/linux.star", `unit(
@@ -13,7 +13,7 @@ func TestUnit_CrossDistroDepsKwarg(t *testing.T) {
     version = "1.0",
     deps = ["toolchain"],
     distro_deps = {"alpine": ["zstd"]},
-    cross_distro_deps = {"alpine": ["yoe-initramfs"]},
+    output_deps = {"alpine": ["yoe-initramfs"]},
 )
 `); err != nil {
 		t.Fatal(err)
@@ -22,8 +22,8 @@ func TestUnit_CrossDistroDepsKwarg(t *testing.T) {
 	if u == nil {
 		t.Fatal("linux not registered")
 	}
-	if _, ok := u.Extra["cross_distro_deps"]; ok {
-		t.Error("cross_distro_deps must be a typed field, not an Extra kwarg")
+	if _, ok := u.Extra["output_deps"]; ok {
+		t.Error("output_deps must be a typed field, not an Extra kwarg")
 	}
 
 	// Building for the keyed distro: an ordinary build dependency.

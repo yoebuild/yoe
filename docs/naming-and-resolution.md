@@ -77,15 +77,27 @@ A **unit** is a named build definition declared via `unit()`, `image()`, or a
 class function like `autotools()` or `cmake()`. Each unit produces one or more
 packages (`.apk` or `.deb`, per the consuming image's distro).
 
-### Current naming model
+### Naming model
 
-Unit names are **flat strings** with no module namespace. Within a single module
-the name must be unique — defining `unit(name = "zstd", ...)` twice in one
-module is an error. Across modules, a same-named unit is a **shadow**: the
-higher-priority unit wins and a notice is emitted on stderr. Priority follows
-the project's module list order (project root > last module > … > first module).
-See [Unit replacement via name shadowing](#unit-replacement-via-name-shadowing)
-for the full rule and use cases.
+A unit in a build is identified by **distro and name**. `busybox` built for
+Alpine and `busybox` built for Debian are different units with different hashes,
+build directories, and packages, even when one `.star` file defines both. A unit
+definition may carry a `distro` tag, which limits it to that distro; an untagged
+definition serves every distro and is built once for each distro that uses it.
+When a tagged and an untagged definition share a name, the tagged one is used
+for its distro.
+
+On the command line a bare name means the unit for the project's effective
+distro (or, for an image, the image's own distro), and `alpine:busybox` names a
+specific distro's build. See [Yoe and distributions](distro.md).
+
+Unit names are strings with no module namespace. Within a single module the name
+must be unique — defining `unit(name = "zstd", ...)` twice in one module is an
+error. Across modules, a same-named unit is a **shadow**: the higher-priority
+unit wins and a notice is emitted on stderr. Priority follows the project's
+module list order (project root > last module > … > first module). See
+[Unit replacement via name shadowing](#unit-replacement-via-name-shadowing) for
+the full rule and use cases.
 
 ## Dependencies
 

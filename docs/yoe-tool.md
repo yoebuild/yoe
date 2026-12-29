@@ -120,6 +120,12 @@ yoe build base-image --machine raspberrypi4
 # Build for ARM64 on an x86_64 host (uses QEMU user-mode emulation)
 yoe build base-image --machine qemu-arm64
 
+# Build images of different distros in one command; each builds for its own
+yoe build edge-image gateway-image
+
+# Build a unit as a specific distro builds it
+yoe build alpine:busybox
+
 # Build all units (packages and images)
 yoe build --all
 
@@ -147,6 +153,31 @@ yoe build --dry-run --all
 # List available image/machine combinations
 yoe build --list-targets                  # planned
 ```
+
+**Which distro a target builds for:**
+
+- An image builds for its own distro: its `distro` field, or the project's
+  effective distro when it has none.
+- Any other bare name builds for the project's effective distro (`--distro`,
+  then `local.star`'s `default_distro_override`, then `defaults.distro`).
+- A qualified name, `<distro>:<unit>`, builds for the distro it states.
+
+`--distro` replaces the project default for one command. It does not change an
+image that sets its own distro, or a qualified name.
+
+A name is looked up only in the distro chosen this way. When another loaded
+distro has a unit of that name, the error names the qualified form:
+
+```
+unit "yoe-initramfs" not found for debian; alpine has one: alpine:yoe-initramfs
+```
+
+One build can hold units of several distros, either because the targets differ
+or because a unit has an [output dependency](distro.md#output-dependencies) on
+another distro's build. They share one graph and one `-j` limit, and `--dry-run`
+lists them together, printing qualified names when more than one distro is
+present. `desc`, `refs`, `graph`, `log`, `dev`, and `clean` accept and print
+names the same way.
 
 **What happens during a build:**
 
@@ -899,6 +930,17 @@ package from the release's security or updates suite shows that suite in
 parentheses, e.g. `debian.main (security)`, so you can see which packages carry
 fixes released after the distro release.
 
+A DISTRO column appears when the list holds units of more than one distro, for
+example a Debian image whose kernel embeds the Alpine-built initramfs. Each row
+is one distro's build of a unit, so a name such as `busybox` can appear once per
+distro, and every action (build, log, clean, source mode, detail) applies to the
+selected row's build.
+
+`A` switches between the usual list and an all-distros list: every unit of every
+distro the project's images use, one row per distro it is built for. The
+`distro:` filter narrows either list, e.g. `distro:alpine`. The all-distros list
+is a view only; it does not change the project's default distro.
+
 #### Status indicators
 
 | Indicator      | Color          | Meaning                                        |
@@ -978,31 +1020,32 @@ visible. Press `P` to capture the new HEAD as the new pin.
 
 #### Key bindings (unit list)
 
-| Key         | Action                                                         |
-| ----------- | -------------------------------------------------------------- |
-| `b`         | Build selected unit in background                              |
-| `B`         | Build all visible units in background                          |
-| `x`         | Cancel an in-progress build for the selected unit              |
-| `r`         | Run an image unit (boot in QEMU)                               |
-| `f`         | Flash a built image to a removable device                      |
-| `D`         | Deploy a non-image unit to a host over SSH                     |
-| `e`         | Open unit's `.star` file in `$EDITOR` (hidden for feed units)  |
-| `$`         | Open `$SHELL` in the unit's checked-out source dir             |
-| `u`         | Toggle the unit's source between pin and dev mode              |
-| `l`         | Open unit's build log in `$EDITOR`                             |
-| `d`         | Launch `claude diagnose` for the unit                          |
-| `a`         | Launch `claude /new-unit`                                      |
-| `s`         | Open Setup (machine / image / parallel builds / QEMU / serial) |
-| `/`         | Edit the active query (substring + `type:` `module:` `in:`)    |
-| `\`         | Snap query back to the saved default in `local.star`           |
-| `S`         | Save the current query as the new default                      |
-| `o` / `O`   | Cycle sort column / toggle direction                           |
-| `tab`       | Switch to the next home-screen tab (Units → Modules → …)       |
-| `Enter`     | Open detail view for the selected unit                         |
-| `j/k` `↑/↓` | Navigate up/down                                               |
-| `g/G`       | Jump to top / bottom                                           |
-| `?`         | Show the keyboard cheat sheet for this page                    |
-| `q`         | Quit                                                           |
+| Key         | Action                                                                |
+| ----------- | --------------------------------------------------------------------- |
+| `b`         | Build selected unit in background                                     |
+| `B`         | Build all visible units in background                                 |
+| `x`         | Cancel an in-progress build for the selected unit                     |
+| `r`         | Run an image unit (boot in QEMU)                                      |
+| `f`         | Flash a built image to a removable device                             |
+| `D`         | Deploy a non-image unit to a host over SSH                            |
+| `e`         | Open unit's `.star` file in `$EDITOR` (hidden for feed units)         |
+| `$`         | Open `$SHELL` in the unit's checked-out source dir                    |
+| `u`         | Toggle the unit's source between pin and dev mode                     |
+| `A`         | Toggle the all-distros list                                           |
+| `l`         | Open unit's build log in `$EDITOR`                                    |
+| `d`         | Launch `claude diagnose` for the unit                                 |
+| `a`         | Launch `claude /new-unit`                                             |
+| `s`         | Open Setup (machine / image / parallel builds / QEMU / serial)        |
+| `/`         | Edit the active query (substring + `type:` `module:` `distro:` `in:`) |
+| `\`         | Snap query back to the saved default in `local.star`                  |
+| `S`         | Save the current query as the new default                             |
+| `o` / `O`   | Cycle sort column / toggle direction                                  |
+| `tab`       | Switch to the next home-screen tab (Units → Modules → …)              |
+| `Enter`     | Open detail view for the selected unit                                |
+| `j/k` `↑/↓` | Navigate up/down                                                      |
+| `g/G`       | Jump to top / bottom                                                  |
+| `?`         | Show the keyboard cheat sheet for this page                           |
+| `q`         | Quit                                                                  |
 
 The cursor auto-follows whatever unit is actively building, but only when you've
 been idle for a couple of seconds — pressing `j/k` or typing into the query bar
@@ -1157,16 +1200,17 @@ character.
 #### Search
 
 Press `/` to edit the active query. The query bar accepts plain substrings plus
-field filters: `type:image`, `module:rpi`, `status:failed`, and `in:<unit>` —
-the last expands to the runtime closure of that unit, so `in:dev-image` shows
-only what your image needs. When the active query is non-empty, `/` opens the
-bar with a trailing space so you can immediately type an additional term. `Tab`
-completes field names and values; when there are multiple equally-good matches
-the candidate list renders as a vertical column directly under the query bar so
-you can see the next character to type. Press `Ctrl+U` to clear the input back
-to a blank bar in one keystroke. Press Enter to accept, Esc to revert. The TUI
-starts filtered to your default image's closure; press `\` to snap back to the
-saved default and `S` to save the current query as the new default.
+field filters: `type:image`, `module:rpi`, `distro:alpine`, `status:failed`, and
+`in:<unit>` — the last expands to the runtime closure of that unit, so
+`in:dev-image` shows only what your image needs. When the active query is
+non-empty, `/` opens the bar with a trailing space so you can immediately type
+an additional term. `Tab` completes field names and values; when there are
+multiple equally-good matches the candidate list renders as a vertical column
+directly under the query bar so you can see the next character to type. Press
+`Ctrl+U` to clear the input back to a blank bar in one keystroke. Press Enter to
+accept, Esc to revert. The TUI starts filtered to your default image's closure;
+press `\` to snap back to the saved default and `S` to save the current query as
+the new default.
 
 Builds call `build.BuildUnits()` directly (in-process, no subprocess). The
 executor sends events to the TUI as each unit starts and finishes building.

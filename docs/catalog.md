@@ -41,8 +41,8 @@ MODULE.star), but per-name `*Unit` allocation is lazy.
 **Materialization.** The act of allocating a `*Unit` for a name a synthetic
 module exposes. A synthetic's `Lookup` parses the upstream catalog entry (Alpine
 APKINDEX or Debian `Packages`), builds dep tokens, constructs the `*Unit`, and
-returns it. The walker then registers it into `UnitsByModule` and updates the
-affected `DistroViews` entries.
+returns it. The catalog then stores it under its module and under the key that
+asked for it.
 
 **BFS (breadth-first search).** The traversal algorithm the closure walker uses:
 maintain a queue, dequeue from the front, enqueue each visited unit's
@@ -57,11 +57,10 @@ can't blow the call stack.
 plus per-distro filtering (a provides entry tagged for a different distro is
 invisible to the lookup).
 
-**Distro view.** A precomputed table `DistroViews[distro][name] → *Unit`
-populated once at the end of the loader's evaluation phase. Maps every name
-reachable in any image's closure to the winner of the per-distro resolution
-(filter by distro tag → apply `prefer_modules` pin → apply module priority).
-Consumers query through `LookupUnit` which reads this map in O(1).
+**Unit key.** The pair `(distro, name)` that identifies a unit in the catalog
+and in the build graph. Resolving a key picks one definition (filter by distro
+tag → apply `prefer_modules` pin → apply module priority) and remembers it, so
+later lookups of the same key are a single map read.
 
 ## Three classes of units
 
@@ -93,83 +92,83 @@ currently provides it (see
 
 ## Storage shape
 
-The catalog has two layers: a primary store keyed by source module, and a set of
-precomputed per-distro views that consumers actually query.
+The catalog is one structure, owned by the engine, that answers a single
+question: which unit is `(distro, name)`.
 
 ```go
-type Engine struct {
-    unitsByModule    map[string]map[string]*Unit  // [module][name]*Unit
-    syntheticModules []*SyntheticModule
-    project          *Project
-    ...
+type UnitKey struct {
+    Environment Environment // the distro the unit is built for
+    Name        string
 }
 
-type Project struct {
-    UnitsByModule    map[string]map[string]*Unit  // primary storage; shared with Engine
-    DistroViews      map[string]map[string]*Unit  // [distro][name]*Unit; precomputed
-    Provides         map[string]string
-    SyntheticModules []*SyntheticModule
-    ...
+type Catalog struct {
+    definitions map[string]map[string]*Unit // [module][name]: every definition
+    resolved    map[UnitKey]*Unit           // the unit each key resolves to
+    synthetic   []*SyntheticModule          // feeds, materialized on demand
 }
 ```
 
-**`UnitsByModule` is the primary store.** Every Unit registration — eager from
+The typed value is called an **environment** in the code: a libc and ABI, a
+toolchain, and a package format. Every environment in the tree today is a
+distro, so this page uses the two words for the same thing.
+
+**`definitions` holds what was declared.** Every unit registration — eager from
 `.star` evaluation, lazy from a `SyntheticModule.Lookup` return — lands under
 its source module. Cross-module same-name registrations coexist; `module-core`'s
 `syslinux` and `alpine.main`'s `syslinux` live in separate buckets and never
 overwrite each other.
 
-**`DistroViews` is what consumers query.** Built once at the end of the loader's
-evaluation phase via `buildDistroViews(proj)`. For each distinct unit name
-across the project and for each distro the project sees, the loader runs a
-three-step resolution:
+**`resolved` is what consumers query.** A lookup is a keyed read:
 
-1. **Filter** the candidate pool to units in `UnitsByModule[*][name]` whose
-   `Distro` is `""` (visible to every distro) or matches the target distro.
-   Cross-distro entries are eliminated structurally.
-2. **Pin** — if `prefer_modules[name]` names a module still among survivors,
-   that module's variant wins. Pins are hints, not guarantees: a pin that names
-   a module the distro filter eliminated falls through to step 3 with a
-   diagnostic.
-3. **Priority** — pick the survivor from the highest-priority module. Project
+```go
+func (c *Catalog) Lookup(key UnitKey) (*Unit, error)
+```
+
+On a hit it returns the stored pointer. On a miss it resolves that one key and
+stores the answer, so each key is resolved at most once:
+
+1. **Filter** the candidates to definitions of that name whose distro tag
+   matches the key, plus untagged definitions, which serve every distro. A feed
+   for the key's distro that lists the name contributes a candidate too, which
+   is the point where a feed entry is materialized. Definitions tagged for
+   another distro are never candidates.
+2. **Pin** — if `prefer_modules[name]` names a module still among the
+   candidates, that module's variant wins. Pins are hints, not guarantees: a pin
+   that names a module the distro filter eliminated falls through to step 3 with
+   a diagnostic.
+3. **Priority** — pick the candidate from the highest-priority module. Project
    root outranks every external module; later-declared external modules outrank
    earlier-declared ones; every synthetic (feed-materialized) module ranks below
    every real module. The "synthetics rank below reals" rule means a from-source
    override in `module-core` automatically beats a same-named feed entry,
    without needing a `prefer_modules` pin to make it so.
 
-The result is `DistroViews[distro][name] → *Unit`. Read-only after construction.
-The closure walker, build executor, and any other consumer with distro context
-call:
+A key always carries a decided distro. There is no lookup by name alone, and no
+"any distro" key: an untagged unit used by an Alpine image and a Debian image is
+one definition reached through two keys. The one place that reads a unit before
+a distro is known is `PeekImageEnvironment(name)`, which returns the distro an
+image declares so that the image's own key can be formed. Consumers that list
+units without building anything (the TUI's unit list) iterate the definitions.
 
-```go
-func (p *Project) LookupUnit(distro, name string) *Unit {
-    return p.DistroViews[distro][name]
-}
-```
+**Distro is part of identity; module is the priority axis.** Two orthogonal
+concerns. Storage keeps what each module declared, and resolution picks one
+definition per key. This preserves the "module-core wins by default" semantics —
+`module-core`'s source-built `syslinux` wins any `(distro, syslinux)` lookup
+because `module-core` is the highest-priority module — while `alpine.main`'s
+`libcap2` and `debian.main`'s `libcap2` resolve under different keys and never
+compete.
 
-— a single map access. Consumers without distro context (TUI list-all, source
-workspace) iterate via `AllUnits()`, an `iter.Seq2[string, *Unit]` over
-`UnitsByModule` that yields every registered unit. For same-name units across
-modules, `AllUnits()` yields each separately; the caller decides what to do with
-the collision.
+**Diagnostics-not-mutation.** Shadowing is observable but not stored in
+`resolved`: the loser is not chosen and the collision is recorded in
+`Project.Diagnostics.Shadows` for the TUI to surface. The same applies to a
+`prefer_modules` pin that fell through because its module was distro-filtered
+out: the diagnostic records the fallthrough so the user can see why their pin
+didn't take effect.
 
-**Distro is a visibility filter; module is the priority axis.** Two orthogonal
-concerns. The catalog's job is to keep them separate: storage keys by module
-(the source-of-truth label), the views slice by distro (the
-runtime-compatibility class). This preserves the "module-core wins by default"
-semantics — `module-core`'s source-built `syslinux` wins for any image's
-`syslinux` lookup because `module-core` is the highest-priority module — while
-letting `alpine.main`'s `libcap2` and `debian.main`'s `libcap2` coexist in
-separate candidate pools, each visible only to closures of its own distro.
-
-**Diagnostics-not-mutation.** Shadowing within a distro view is observable but
-not visible in `DistroViews` itself: the loser is dropped from the view and the
-collision is recorded in `Project.Diagnostics.Shadows` for the TUI to surface.
-This is intentional — `DistroViews` is the _resolved_ state; the journey is in
-Diagnostics. The same applies to a `prefer_modules` pin that fell through
-because its module was distro-filtered out: the diagnostic records the
-fallthrough so the user can see why their pin didn't take effect.
+**The build graph uses the same key.** A graph node is a `UnitKey`, so a build
+can hold `(alpine, busybox)` and `(debian, busybox)` at once, and a unit's
+[output dependencies](distro.md#output-dependencies) are ordinary edges to nodes
+of another distro.
 
 ## Lazy materialization
 
@@ -198,8 +197,8 @@ lookups that miss the catalog drive materialization.
 
 Materializations don't repeat across closures. If three alpine images all
 reference `openssh-server`, the synthetic `Lookup` fires once (during the first
-image's walk); the other two walks read the cached `*Unit` from
-`DistroViews["alpine"]["openssh-server"]`. The cost is union-of-closures, not
+image's walk); the other two walks read the cached `*Unit` from the catalog
+entry for `(alpine, openssh-server)`. The cost is union-of-closures, not
 sum-of-closures.
 
 What doesn't trigger materialization:
@@ -223,9 +222,9 @@ For each name dequeued from the BFS frontier:
 1. **Resolve provides.** If the name is a virtual like `toolchain`,
    `ResolveProvidesForDistro(distro, name)` substitutes the concrete providing
    unit's name (e.g. `toolchain-debian-13` for distro=debian).
-2. **Check the view.** `LookupUnit(distro, resolved)` reads
-   `DistroViews[distro][resolved]`. Hit → return the existing `*Unit`, no
-   allocation. (This is the common case after the first walk visits a name.)
+2. **Check the view.** `LookupUnit(distro, resolved)` reads the catalog entry
+   for `(distro, resolved)`. Hit → return the existing `*Unit`, no allocation.
+   (This is the common case after the first walk visits a name.)
 3. **Walk synthetics on miss.** Visit each `SyntheticModule` in priority order.
    For each, call `sm.Lookup(resolved)`.
 4. **First synthetic that has the name materializes it.** Inside `sm.Lookup`:
@@ -342,9 +341,9 @@ materialization. For each invocation, the closure walker:
 1. **BFS** the runtime-dep graph rooted at the artifact names. For each name
    dequeued:
    - Resolve provides through `ResolveProvidesForDistro(distro, name)`.
-   - `LookupUnit(distro, resolved)` returns the `*Unit` from
-     `DistroViews[distro][resolved]`; on a miss, the synthetic walk fires and
-     registers the result before returning.
+   - `LookupUnit(distro, resolved)` returns the `*Unit` from the catalog entry
+     for `(distro, resolved)`; on a miss, the synthetic walk fires and registers
+     the result before returning.
    - Push the returned unit's `RuntimeDeps` onto the back of the queue.
 
 2. **Topological sort** of the visited set. Emits units in dependency order so

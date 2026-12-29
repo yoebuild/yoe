@@ -23,12 +23,12 @@ deleting the flat model. The goal is a **net reduction** in distro-branching
 code and an end to the per-call-site bug class — not a new feature.
 
 **Revised 2026-12-29.** Since this spec was written, Ubuntu became a third
-distro and `cross_distro_deps` let a unit use another distro's build of a unit
-(a Debian kernel embedding an Alpine initramfs). That works through a second
-graph and a nested build, which is the same dual-model shape one level up. The
-spec now also covers the build graph: one graph whose nodes are identified by
-distro and name, so a single build can hold units from several distros. R10–R16
-and KD6–KD8 are the additions; R1, R2, R4, R6, R7, and R9 are amended. The
+distro and `output_deps` let a unit use another distro's build of a unit (a
+Debian kernel embedding an Alpine initramfs). That works through a second graph
+and a nested build, which is the same dual-model shape one level up. The spec
+now also covers the build graph: one graph whose nodes are identified by distro
+and name, so a single build can hold units from several distros. R10–R16 and
+KD6–KD8 are the additions; R1, R2, R4, R6, R7, and R9 are amended. The
 [implementation plan](../plans/2026-08-04-distro-as-unit-identity-plan.md)
 carries the step order and verification.
 
@@ -109,7 +109,7 @@ removes code rather than adding it.
   size.
 - A documented governance rule (consume vs decide) that prevents re-sprawl.
 - One build graph for every distro a build touches, replacing the nested build
-  behind `cross_distro_deps`, with no limit on how deep such dependencies go.
+  behind `output_deps`, with no limit on how deep such dependencies go.
 - Packaging behavior looked up from declared distro properties, so an unknown
   distro is an error instead of being treated as Alpine.
 - The catalog reconciliation seam retires more distro-branching code than the
@@ -216,7 +216,7 @@ hashes once, and each is a fix to what the hash covers:
 - An image's hash includes the hashes of the packages it installs, so an image
   rebuilds when a package was rebuilt on its own. Every image hash changed once
   (landed 2026-12-29).
-- A `cross_distro_deps` entry naming the distro being built becomes an output
+- A `output_deps` entry naming the distro being built becomes an output
   dependency (R11) and is hashed as one. Alpine kernels that embed the initramfs
   rebuild once.
 
@@ -232,11 +232,11 @@ never splits or assembles a string.
 
 **R11 — Two kinds of dependency.** A sysroot dependency (`deps`) stages the
 dependency and everything it depends on, and stays within one distro. An output
-dependency (`cross_distro_deps`) stages only the files the named unit produced,
-and may cross distros. Both order the build, contribute the dependency's hash,
-and cause a rebuild. A dependency between distros is always an output
-dependency, so no library or header from one libc reaches the other's sysroot.
-An output dependency within one distro behaves the same way.
+dependency (`output_deps`) stages only the files the named unit produced, and
+may cross distros. Both order the build, contribute the dependency's hash, and
+cause a rebuild. A dependency between distros is always an output dependency, so
+no library or header from one libc reaches the other's sysroot. An output
+dependency within one distro behaves the same way.
 
 **R12 — A closure stays in one distro.** `runtime_deps` and an image's
 `artifacts` never cross. Foreign output enters an image inside a package native
@@ -352,6 +352,12 @@ beyond the two corrections in R9; load time, whose cost is parsing feed indexes.
 - **Catalog owner.** The `Engine` (KD7).
 - **Bootstrap-peek API.** `Project.PeekImageEnvironment` (KD7).
 - **What to call the axis.** `environment` (KD9).
+- **Who declares a distro's properties.** A table in Go for now. The declaration
+  moves to the feed module when a second release of one distro is wanted.
+- **The kwarg name.** `output_deps`, renamed from `cross_distro_deps`, since it
+  also covers output dependencies within one distro (R11).
+- **`--distro` with several targets.** It replaces the project default only; a
+  named image and a qualified name keep their own distro.
 - **Migration sequencing.** Type change first, then the graph, then the catalog
   (KD8).
 - **What `UnitKey.Environment` means.** The build distro, never `AnyEnvironment`
@@ -368,13 +374,3 @@ beyond the two corrections in R9; load time, whose cost is parsing feed indexes.
   [axis naming spec](2026-06-29-distro-axis-naming.md)'s questions about the
   kwarg prefix and the directory level, touches every module repo, and moves
   cache paths. Recommendation: do it after this work is verified.
-- **Who declares a distro's properties.** A table in Go, or the feed module
-  (`alpine_feed` / `apt_feed`). A second release of one distro registered as its
-  own distro value needs the module to declare them. Recommendation: the feed
-  module, with the table in Go as the first step if that is simpler.
-- **The name `cross_distro_deps`.** It also covers output dependencies within
-  one distro (R11), so a name such as `output_deps` would fit better.
-  Recommendation: rename before the target-state docs are written.
-- **`--distro` with several targets.** Whether it overrides every target's
-  distro or only the project default. Recommendation: the project default only,
-  so a named image and a qualified name keep their own distro.

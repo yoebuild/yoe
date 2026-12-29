@@ -138,6 +138,20 @@ architecture description live under `docs/` (start with `docs/intro.md` and
   [docs/module-alpine.md](docs/module-alpine.md). Do not scan the rootfs for
   init scripts as an enable mechanism — explicit companion units are how a
   package's services become enabled.
+- **Decide the distro once; carry it everywhere else.** The value a unit is
+  built for is a typed `Environment` (every environment today is a distro), and
+  a unit in a build is identified by `UnitKey{Environment, Name}`. Code may
+  _use_ an environment it was given anywhere. Code may _decide_ one in exactly
+  two places: resolving a command's targets (the project default or override, an
+  image's own `distro`, or a qualified name such as `alpine:busybox`), and
+  following an `output_deps` entry, whose key names the distro. Everything below
+  those points receives a key or an environment as an argument. Do not call a
+  resolver from a leaf, do not treat an empty value as "default" or "any", and
+  do not split or assemble a key as a string. Packaging behavior comes from the
+  environment's declared properties (its package format), never from comparing
+  its name in Go; an environment with no declared properties is an error. Units
+  and build steps may still branch on `$DISTRO`. When adding a distro
+  touchpoint, count decision points, not usage points.
 - **No backward compatibility concerns.** The project is pre-1.0. Do not add
   compatibility shims, legacy conversion paths, or deprecated-but-still- working
   code. When a design changes, update everything to the new design and delete

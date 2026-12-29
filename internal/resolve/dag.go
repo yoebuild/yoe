@@ -42,7 +42,7 @@ type Node struct {
 	Deps  []string // build-time dependency names
 	Rdeps []string // reverse dependencies (computed)
 	// Cross lists the units this one needs from another distro's build
-	// (cross_distro_deps). They are not nodes of this graph: each lives
+	// (output_deps). They are not nodes of this graph: each lives
 	// in the graph CrossDAG returns for its distro.
 	Cross []yoestar.CrossDep
 }

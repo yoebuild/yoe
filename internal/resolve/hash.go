@@ -215,7 +215,7 @@ func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 	// anywhere in it rebuilds this unit. A target the other distro's
 	// graph lacks hashes as "missing"; the build reports that as an
 	// error before anything runs.
-	if len(unit.CrossDistroDeps) > 0 {
+	if len(unit.OutputDeps) > 0 {
 		for _, c := range cross {
 			ch, ok := crossHashes[crossKey(c)]
 			if !ok {

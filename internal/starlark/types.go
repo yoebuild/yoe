@@ -723,14 +723,14 @@ type Unit struct {
 	DistroDeps        map[string][]string
 	DistroRuntimeDeps map[string][]string
 
-	// CrossDistroDeps names units whose output comes from a specific
+	// OutputDeps names units whose output comes from a specific
 	// distro's build, keyed by that distro. When the consumer builds for
 	// the same distro the entries are ordinary build deps (DepsForDistro
 	// folds them in). When it builds for another distro, the engine
 	// builds the named units as a build for the keyed distro and stages
 	// only their own output in the consumer's sysroot (CrossDepsFor).
 	// Build-time only.
-	CrossDistroDeps map[string][]string
+	OutputDeps map[string][]string
 
 	// Build
 	Container     string // default container for all tasks
@@ -949,9 +949,9 @@ func (u *Unit) DepsForDistro(distro string) []string {
 	if distro == "" {
 		return u.Deps
 	}
-	// A cross_distro_deps entry for the distro being built is an
+	// A output_deps entry for the distro being built is an
 	// ordinary build dep: the unit it names is part of this build.
-	extra, same := u.DistroDeps[distro], u.CrossDistroDeps[distro]
+	extra, same := u.DistroDeps[distro], u.OutputDeps[distro]
 	if len(extra) == 0 && len(same) == 0 {
 		return u.Deps
 	}
@@ -968,17 +968,17 @@ type CrossDep struct {
 	Unit   string
 }
 
-// CrossDepsFor returns the unit's cross_distro_deps entries that name a
+// CrossDepsFor returns the unit's output_deps entries that name a
 // distro other than the one being built, sorted by distro and then in
 // declaration order. Entries for the distro being built are ordinary
 // deps and come back from DepsForDistro instead. A distro-less caller
 // gets none: without a consuming distro there is no "other" build.
 func (u *Unit) CrossDepsFor(distro string) []CrossDep {
-	if u == nil || distro == "" || len(u.CrossDistroDeps) == 0 {
+	if u == nil || distro == "" || len(u.OutputDeps) == 0 {
 		return nil
 	}
-	distros := make([]string, 0, len(u.CrossDistroDeps))
-	for d := range u.CrossDistroDeps {
+	distros := make([]string, 0, len(u.OutputDeps))
+	for d := range u.OutputDeps {
 		if d != distro {
 			distros = append(distros, d)
 		}
@@ -986,7 +986,7 @@ func (u *Unit) CrossDepsFor(distro string) []CrossDep {
 	sort.Strings(distros)
 	var out []CrossDep
 	for _, d := range distros {
-		for _, name := range u.CrossDistroDeps[d] {
+		for _, name := range u.OutputDeps[d] {
 			out = append(out, CrossDep{Distro: d, Unit: name})
 		}
 	}

@@ -19,8 +19,8 @@ The work has three parts:
 - **Foundation (steps 1–4):** a typed environment, decided once per target, with
   its packaging properties in one place.
 - **Single graph (steps 5–8):** a build is one graph whose nodes are identified
-  by distro and name. Replaces the nested build behind `cross_distro_deps`, then
-  lets one command build targets of several distros.
+  by distro and name. Replaces the nested build behind `output_deps`, then lets
+  one command build targets of several distros.
 - **Keyed catalog (steps 9–10):** the original core of this plan. One unit
   catalog identified the same way, with the flat model deleted.
 
@@ -52,12 +52,13 @@ so the rule against cycles has to apply to units.
 
 ## What has changed since August
 
-- **`cross_distro_deps` exists.** A unit can name units built for another
-  distro. It works through a second graph (`DAG.CrossDAG`) and a nested build
-  (`buildCrossDeps`) that finishes before the main build starts any unit.
+- **`output_deps` exists** (named `cross_distro_deps` until step 1). A unit can
+  name units built for another distro. It works through a second graph
+  (`DAG.CrossDAG`) and a nested build (`buildCrossDeps`) that finishes before
+  the main build starts any unit.
 - **Ubuntu is a third distro** in the CI matrix and in the e2e project.
-- **The build-dependency fixpoint also covers distros named by
-  `cross_distro_deps`.** Step 10 has to preserve that.
+- **The build-dependency fixpoint also covers distros named by `output_deps`.**
+  Step 10 has to preserve that.
 - **Unit counts have grown,** and now depend on the machine. See Verification.
 
 Three catalog findings from
@@ -122,9 +123,9 @@ given and never splits or assembles a string.
 | **Sysroot** | The dependency and everything it depends on | No                      |
 | **Output**  | Only the files the named unit produced      | Yes                     |
 
-Ordinary `deps` are sysroot dependencies. `cross_distro_deps` are output
-dependencies. Both order the build, both contribute the dependency's hash, and
-both cause a rebuild. They differ only in what is staged.
+Ordinary `deps` are sysroot dependencies. `output_deps` are output dependencies.
+Both order the build, both contribute the dependency's hash, and both cause a
+rebuild. They differ only in what is staged.
 
 ### Rules
 
@@ -229,6 +230,13 @@ world would declare "none" as its package format.
   and the "not found" error suggests the qualified name when another loaded
   distro has a unit of that name.
 
+- **`output_deps` is the kwarg name,** renamed from `cross_distro_deps` in step
+  1, since after step 6 it also covers output dependencies within one distro.
+- **A Go table declares each distro's properties** for now. The declaration
+  moves to the feed module when a second release of one distro is wanted.
+- **`--distro` replaces the project default only.** A named image keeps its own
+  distro and a qualified name keeps the one it states.
+
 **Open**
 
 - **How far the name reaches in this plan.** The Go symbols are renamed in
@@ -241,17 +249,6 @@ world would declare "none" as its package format.
   touches every module repo and moves cache paths, so it should not ride along
   with a change that is checked by comparing hashes.
 
-- **Who declares a distro's properties.** A table in Go, or the feed module
-  (`alpine_feed` / `apt_feed`). _Recommendation:_ start with the Go table in
-  step 3 and move the declaration to the feed module when a second release of
-  one distro is wanted.
-- **The name `cross_distro_deps`.** After step 6 it also covers output
-  dependencies within one distro. _Recommendation:_ rename it (for example
-  `output_deps`) in step 1, so the docs and units change once.
-- **`--distro` with several targets.** _Recommendation:_ it replaces the project
-  default only. A named image keeps its own distro and a qualified name keeps
-  the one it states.
-
 ## Steps
 
 Each step builds, vets, and passes the full suite on its own, and is verified as
@@ -259,14 +256,14 @@ described under Verification.
 
 ### Foundation
 
-#### Step 1: Target-state docs
+#### Step 1: Target-state docs (done)
 
 Per the project convention, describe the finished behavior first:
 
 - `docs/distro.md`: unit identity, the two kinds of dependency, the rules above,
   and mixing distros in one build.
 - `docs/naming-and-resolution.md`: the keyed catalog.
-- `docs/metadata-format.md`: `cross_distro_deps` without the depth limit.
+- `docs/metadata-format.md`: `output_deps` without the depth limit.
 - `CLAUDE.md`: code may use a distro it was given anywhere, and may decide one
   only at the enumerated boundaries (the spec's R8).
 
@@ -341,7 +338,7 @@ distro and behavior does not change.
 #### Step 6: Cross-distro dependencies become edges
 
 - Build the graph outward from the target keys. A unit reached through
-  `cross_distro_deps` becomes an ordinary node with its own distro, joined by an
+  `output_deps` becomes an ordinary node with its own distro, joined by an
   output edge. The scheduler runs it like any other node, under the one
   parallelism limit.
 - Delete `buildCrossDeps`, `CrossDAG`, `crossHashes`, and `splitCrossTargets` in
@@ -357,10 +354,10 @@ distro and behavior does not change.
 - Detect cycles between keys and remove the depth limit.
 - Keep today's hash input lines for both kinds of dependency, so existing hashes
   do not change.
-- Treat a `cross_distro_deps` entry that names the distro being built as an
-  output dependency too, instead of an ordinary one. This changes what the
-  Alpine kernel's sysroot holds, so write it to the hash as a cross-distro
-  dependency. Those kernels rebuild once.
+- Treat a `output_deps` entry that names the distro being built as an output
+  dependency too, instead of an ordinary one. This changes what the Alpine
+  kernel's sysroot holds, so write it to the hash as a cross-distro dependency.
+  Those kernels rebuild once.
 
 #### Step 7: Targets of several distros in one command
 

@@ -19,8 +19,8 @@ func crossProject() *yoestar.Project {
 	}
 	linux := &yoestar.Unit{
 		Name: "linux", Version: "7.3", Class: "unit", Scope: "machine",
-		Deps:            []string{"toolchain"},
-		CrossDistroDeps: map[string][]string{"alpine": {"yoe-initramfs"}},
+		Deps:       []string{"toolchain"},
+		OutputDeps: map[string][]string{"alpine": {"yoe-initramfs"}},
 	}
 	zlib := &yoestar.Unit{Name: "zlib", Version: "1.3", Class: "unit", Deps: []string{"toolchain"}}
 	return &yoestar.Project{
@@ -37,7 +37,7 @@ func crossProject() *yoestar.Project {
 	}
 }
 
-func TestBuildDAG_CrossDistroDeps(t *testing.T) {
+func TestBuildDAG_OutputDeps(t *testing.T) {
 	proj := crossProject()
 
 	deb, err := BuildDAG(proj, "debian")
@@ -74,7 +74,7 @@ func TestBuildDAG_CrossDistroDeps(t *testing.T) {
 	}
 }
 
-func TestComputeAllHashes_CrossDistroDeps(t *testing.T) {
+func TestComputeAllHashes_OutputDeps(t *testing.T) {
 	hash := func(proj *yoestar.Project, distro string) map[string]string {
 		t.Helper()
 		dag, err := BuildDAG(proj, distro)
@@ -168,7 +168,7 @@ func TestCheckCross_Errors(t *testing.T) {
 		{
 			name: "second level",
 			mutate: func(p *yoestar.Project) {
-				p.DistroViews["alpine"]["busybox"].CrossDistroDeps = map[string][]string{"debian": {"zlib"}}
+				p.DistroViews["alpine"]["busybox"].OutputDeps = map[string][]string{"debian": {"zlib"}}
 			},
 			want: []string{"one level deep", "busybox", "zlib from debian"},
 		},

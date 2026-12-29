@@ -146,43 +146,56 @@ specific patches), or when the two backends warrant materially different build
 recipes — then maintain two tagged units rather than one unit with branching
 build steps.
 
-### Cross-distro build dependencies
+### Output dependencies
 
-Sometimes a unit needs the _output_ of another distro's build. The kernel of a
-Debian image embeds the [yoe-init](updates.md) initramfs, which is built on
-Alpine: Zig, which yoe-init builds with, comes from the Alpine feed, and one
-initramfs then serves every distro. `cross_distro_deps` names such units, keyed
-by the distro that builds them:
+A unit has two ways to depend on another unit at build time:
+
+| Kind        | Field         | What reaches the consumer's sysroot         | May name another distro |
+| ----------- | ------------- | ------------------------------------------- | ----------------------- |
+| **Sysroot** | `deps`        | The dependency and everything it depends on | No                      |
+| **Output**  | `output_deps` | Only the files the named unit produced      | Yes                     |
+
+Both order the build, and a change in either rebuilds the consumer. They differ
+only in what is staged.
+
+`output_deps` is how a unit uses the _output_ of another distro's build. The
+kernel of a Debian image embeds the [yoe-init](updates.md) initramfs, which is
+built on Alpine: Zig, which yoe-init builds with, comes from the Alpine feed,
+and one initramfs then serves every distro. The entries are keyed by the distro
+that builds them:
 
 ```python
 unit(
     name = "linux",
     ...
-    cross_distro_deps = {"alpine": ["yoe-initramfs"]},
+    output_deps = {"alpine": ["yoe-initramfs"]},
 )
 ```
 
-- **Built for another distro.** When `linux` builds for Debian, `yoe` first
-  builds `yoe-initramfs` as an Alpine build, then places its output in the
-  kernel's sysroot.
-- **Built for the same distro.** When `linux` builds for Alpine, the entry is an
-  ordinary build dependency.
 - **Only the named unit's output is staged,** not the things it was built from,
   so no musl library or header reaches a glibc sysroot. This suits
-  self-contained output such as an archive or a static binary.
-- **One level deep.** A unit reached this way cannot need a third distro in
-  turn; the build reports an error.
+  self-contained output such as an archive, a static binary, or a firmware file.
+- **The same on every distro.** When `linux` builds for Alpine, the entry still
+  stages only the initramfs archive, not the packages it was assembled from.
+- **Any depth.** A unit reached this way may have output dependencies of its
+  own, including one back on the first distro: Debian to Alpine to Debian is
+  valid. A unit that ends up depending on itself is reported as a cycle.
 - **Build-time only.** Packages from two distros do not share a root filesystem,
-  so there is no runtime form.
+  so `runtime_deps` and an image's `artifacts` always stay within one distro. To
+  carry another distro's output on a device, put it inside a package of the
+  image's own distro: a unit with an output dependency installs the file, and
+  the image lists that unit.
 
-The project must load the module for the named distro. The build says so when it
-does not:
+The units of every distro in a build run in one graph, side by side, under the
+one `-j` limit.
+
+The project must load the module for the named distro. The build says so before
+anything runs when it does not:
 
 ```
-linux needs yoe-initramfs from alpine, which has no unit of that name; add module-alpine to the project
+linux (debian) needs yoe-initramfs from alpine, which has no unit of that name; add module-alpine to the project
 ```
 
-A change anywhere in the other distro's build of the unit rebuilds the consumer.
 `yoe build --dry-run` lists the other distro's units first, and
 `yoe build <unit>` accepts their names. `--force` and `--clean` apply to the
 units named on the command line, in either build:
@@ -363,13 +376,14 @@ distros separated:
   `build/<distro>/<unit>.<scope>/destdir/`. A source-built unit consumed by both
   an alpine and a debian image has two separate destdirs, each holding a
   libc-correct binary.
-- **The in-memory catalog** stores every unit by `(module, name)` and exposes
-  per-distro views: an alpine image queries `DistroViews["alpine"]` and gets
-  alpine-tagged units (plus distro-neutral source units); a debian image queries
-  `DistroViews["debian"]` and gets debian-tagged units (plus the same source
-  units). Same-named entries from different distro feeds live in different
-  `UnitsByModule` buckets and different `DistroViews` cells; they never clobber
-  each other.
+- **The in-memory catalog** identifies every unit by distro and name. An alpine
+  image asks for `(alpine, openssl)` and a debian image for `(debian, openssl)`;
+  each gets the unit tagged for its distro, or a distro-neutral source unit of
+  that name. Same-named entries from different distro feeds are different keys
+  and never replace each other.
+- **The build graph** uses the same identity. `busybox` built for Alpine and
+  `busybox` built for Debian are two nodes, each with its own hash, build
+  directory, log, and status.
 
 What this implies for builds — expected behavior, not a special case:
 
@@ -382,6 +396,19 @@ What this implies for builds — expected behavior, not a special case:
   definition of how the package is built; only the build context (toolchain,
   libc) differs. The cost is one cache entry per (unit, distro) pair, and every
   subsequent build hits the cache.
+- **One command can build for several distros.** Each image named on the command
+  line builds for its own distro, in one graph:
+
+  ```sh
+  yoe build edge-image gateway-image    # an alpine image and a debian image
+  ```
+
+- **A unit of a specific distro has a qualified name.** A bare name that is not
+  an image means the unit as built for the project's effective distro.
+  `alpine:busybox` names the Alpine build whatever the project's distro is. The
+  `build`, `desc`, `refs`, `graph`, `log`, `dev`, and `clean` commands all
+  accept this form, and print it whenever their output covers more than one
+  distro. See [`yoe build`](yoe-tool.md#yoe-build).
 
 ### The primary multi-distro use case: alpine app containers on a debian host
 
@@ -397,9 +424,9 @@ A representative `PROJECT.star` shape:
 
 ```python
 # Host image: debian. Boots the device, runs vendor agents,
-# manages the container runtime, handles OTA. The app container
-# is in artifacts, so the image build embeds it into the host's
-# container store at image-assembly time.
+# manages the container runtime, handles OTA. "app" in artifacts
+# is a .deb whose payload is the alpine container's archive, so
+# apt owns, upgrades, and removes the container like any package.
 image(
     name = "device-host",
     distro = "debian",
@@ -430,8 +457,9 @@ container(                                          # (planned)
 > [Deployable Containers spec](https://github.com/yoebuild/yoe/blob/main/docs/specs/2026-05-25-deployable-containers.md)
 > for the spec and the current implementation status. The architectural shape
 > this section describes — distros as orthogonal axes, multi-distro projects,
-> three-layer separation — is current behavior; only the deployable-container
-> form of the `container(...)` builtin is future work.
+> three-layer separation, output dependencies between distros — is current
+> behavior; only the deployable-container form of the `container(...)` builtin
+> is future work.
 
 Both build from the same `PROJECT.star`, share the same source-built units where
 applicable (a source unit consumed by both builds twice — once musl-linked for
@@ -442,7 +470,7 @@ Other multi-distro shapes exist (a product line with a small alpine edge device
 and a larger debian gateway, both shipped from one repo) but the
 alpine-app-in-debian-host pattern is the one `[yoe]`'s distro mixing was
 designed to make ergonomic. For the practical current-state behavior of
-multi-distro projects on versions where catalog separation is still landing, see
+multi-distro projects, see
 [module-debian.md known limitations](module-debian.md#known-limitations).
 
 ## How distros plug in (high-level)
@@ -483,8 +511,11 @@ The pattern is parallel across distros: a Go-side parser for the upstream
 format, a feed builtin that registers a synthetic module with a `Lookup`
 callback, a materializer that constructs `*Unit` objects from upstream entries,
 a project repo emitter for republishing verified-mirror packages, and an image
-assembler branch that knows how to install packages of the format. The two
-existing distros are the reference templates:
+assembler branch that knows how to install packages of the format. Each distro
+also declares its package format (`apk`, `deb`, or none) in one table that both
+the Go code and `image.star` read; a distro with no entry is an error, never a
+silent fallback to another distro's packaging. The two existing distros are the
+reference templates:
 
 - Alpine: `internal/apkindex/`, `internal/feeds/alpine/`,
   `internal/artifact/apk.go`, `internal/repo/index.go`.

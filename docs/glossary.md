@@ -126,7 +126,7 @@ participates in the cache hash) rather than mapping to a typed field.
 | `runtime_deps`        | list[str]            | Runtime dependencies recorded in package metadata and resolved by apk/apt at install time. |
 | `distro_deps`         | dict[str, list[str]] | Per-distro additions to `deps`, keyed by distro name; merged in during the closure walk.   |
 | `distro_runtime_deps` | dict[str, list[str]] | Per-distro additions to `runtime_deps`, same shape as `distro_deps`.                       |
-| `cross_distro_deps`   | dict[str, list[str]] | Units whose output comes from the keyed distro's build, staged at build time.              |
+| `output_deps`         | dict[str, list[str]] | Units whose own output, without their dependencies, is staged at build time, by distro.    |
 
 ### Build execution
 

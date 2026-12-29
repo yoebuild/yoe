@@ -15,7 +15,7 @@
 # with, comes from the Alpine feed, and yoe-init removes the initramfs
 # before it starts the installed system, so the archive's libc never meets
 # the root filesystem's. A Debian or Ubuntu kernel embeds this same archive
-# through cross_distro_deps.
+# through output_deps.
 
 _mc = getattr(ctx, "machine_config", None)
 _yoe_init = getattr(_mc, "yoe_init", None) if _mc != None else None

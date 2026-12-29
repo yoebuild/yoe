@@ -23,8 +23,8 @@ func crossProject() *yoestar.Project {
 	}
 	linux := &yoestar.Unit{
 		Name: "linux", Version: "7.3", Class: "unit", Scope: "machine", Tasks: task,
-		Deps:            []string{"toolchain"},
-		CrossDistroDeps: map[string][]string{"alpine": {"yoe-initramfs"}},
+		Deps:       []string{"toolchain"},
+		OutputDeps: map[string][]string{"alpine": {"yoe-initramfs"}},
 	}
 	zlib := &yoestar.Unit{Name: "zlib", Version: "1.3", Class: "unit", Deps: []string{"toolchain"}, Tasks: task}
 	return &yoestar.Project{

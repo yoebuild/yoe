@@ -717,7 +717,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// image targets must be pre-materialized regardless of which variant
 	// won the bare name.
 	//
-	// A unit with cross_distro_deps needs the named distro's build of
+	// A unit with output_deps needs the named distro's build of
 	// those units, so that distro's feed-only build deps must be
 	// materialized too — otherwise a Debian-only project would find
 	// busybox or zig missing from the Alpine view its initramfs builds
@@ -729,7 +729,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 			if u.Class == "image" && u.Distro != "" {
 				distroSet[u.Distro] = struct{}{}
 			}
-			for d := range u.CrossDistroDeps {
+			for d := range u.OutputDeps {
 				distroSet[d] = struct{}{}
 			}
 		}

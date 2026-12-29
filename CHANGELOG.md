@@ -11,6 +11,10 @@ and this project adheres to
 - **Images always pick up changed packages.** Building a package on its own and
   then building an image could leave the old package in the image. Every image
   rebuilds once after this update.
+- **`cross_distro_deps` is now `output_deps`.** The field that stages another
+  unit's own output into a build has a name that says what it does. Rename it in
+  any unit that uses it. See
+  [Output dependencies](docs/distro.md#output-dependencies).
 
 ## [0.17.0] - 2026-12-29
 

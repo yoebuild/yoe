@@ -398,7 +398,7 @@ unit(
 
 A unit that builds for more than one distro can vary its dependencies by distro
 with `distro_deps` and `distro_runtime_deps`, and can take another distro's
-build of a unit as a build input with `cross_distro_deps`:
+build of a unit as a build input with `output_deps`:
 
 ```python
 unit(
@@ -409,7 +409,7 @@ unit(
         "debian": ["libssl-dev"],
     },
     # The initramfs is built on Alpine and embedded on every distro.
-    cross_distro_deps = {"alpine": ["yoe-initramfs"]},
+    output_deps = {"alpine": ["yoe-initramfs"]},
 )
 ```
 
