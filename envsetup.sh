@@ -9,6 +9,14 @@ yoe_build() {
 	CGO_ENABLED=0 go build -ldflags "-X main.version=${version}" -o "${OE_BASE}/yoe" "${OE_BASE}/cmd/yoe" || return 1
 }
 
+yoe_build_and_install() {
+	local version
+	version=$(cd "${OE_BASE}" && git describe --tags --always --dirty 2>/dev/null || echo "dev")
+	CGO_ENABLED=0 go build -ldflags "-X main.version=${version}" -o "${OE_BASE}/yoe" "${OE_BASE}/cmd/yoe" || return 1
+	mv ~/.local/bin/yoe /tmp/yoe-bak || true
+	cp yoe ~/.local/bin/yoe
+}
+
 yoe_test() {
 	(cd "${OE_BASE}" && go test ./...) || return 1
 }
