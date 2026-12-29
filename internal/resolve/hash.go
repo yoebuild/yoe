@@ -79,6 +79,7 @@ func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 	fmt.Fprintf(h, "tag:%s\n", unit.Tag)
 	fmt.Fprintf(h, "branch:%s\n", unit.Branch)
 	fmt.Fprintf(h, "patches:%s\n", strings.Join(unit.Patches, "|"))
+	hashSharedPatches(h, unit)
 
 	// Dev-mode source state. Gated on non-empty so pin units stay
 	// cache-neutral — adding this hash input must not invalidate every
@@ -298,6 +299,27 @@ func sortedMap(v any) any {
 		return out
 	default:
 		return v
+	}
+}
+
+// hashSharedPatches writes the contents of patches that live outside the
+// unit's own files directory, such as one shared with a sibling unit.
+// hashFilesDir covers the rest, so units without shared patches stay
+// cache-neutral. A patch that cannot be read is left out here; applying it
+// reports the error.
+func hashSharedPatches(h io.Writer, unit *yoestar.Unit) {
+	if unit.DefinedIn == "" {
+		return
+	}
+	ownDir := filepath.Join(unit.DefinedIn, unit.Name) + string(filepath.Separator)
+	for _, patch := range unit.Patches {
+		path := filepath.Join(unit.DefinedIn, patch)
+		if strings.HasPrefix(path, ownDir) {
+			continue
+		}
+		if data, err := os.ReadFile(path); err == nil {
+			fmt.Fprintf(h, "patch-sha256:%s:%x\n", patch, sha256.Sum256(data))
+		}
 	}
 }
 

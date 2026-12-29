@@ -361,7 +361,7 @@ SHA256 hash of:
 
 - Unit identity: name, version, class
 - Architecture
-- Source: URL, SHA256, tag, branch, patches
+- Source: URL, SHA256, tag, branch, patches (names and contents)
 - Build configuration: build steps, configure args, Go package
 - **Dependency hashes (transitive)**: the input hash of every dependency
 
