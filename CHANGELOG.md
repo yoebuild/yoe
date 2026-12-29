@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Images always pick up changed packages.** Building a package on its own and
+  then building an image could leave the old package in the image. Every image
+  rebuilds once after this update.
+
 ## [0.17.0] - 2026-12-29
 
 - **Whole-image updates with yoe-init.** A machine can boot through

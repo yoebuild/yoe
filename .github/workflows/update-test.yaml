@@ -1,0 +1,93 @@
+name: Update Test
+
+# Installs an update the way a deployed unit would: builds the Alpine
+# dev-image for qemu-x86_64-yoe-init, boots it in QEMU, builds the next
+# version, copies that bundle to /data/update over SSH, reboots, and checks
+# that the new version is running. The steps are in scripts/update-test.sh,
+# which also runs on a developer machine.
+#
+# Alpine only: yoe-init installs updates from the same initramfs on every
+# distro, and the E2E build boot-tests each distro's image. The script accepts
+# the other distros for a manual run.
+#
+# It runs nightly and on demand, like the E2E build, because it needs the same
+# from-source image build.
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-test:
+    name: Update Test (alpine)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          # The build, two image versions, and the guest's disk need more
+          # headroom than the runner ships with.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Enable unprivileged user namespaces
+        run: |
+          # Ubuntu 24.04 restricts unprivileged user namespaces via AppArmor,
+          # which stops bwrap inside the build container.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build yoe
+        run: |
+          VERSION=$(git describe --tags HEAD 2>/dev/null || echo "dev")
+          go build -ldflags "-X main.version=${VERSION}" -o yoe ./cmd/yoe
+
+      # The E2E build's alpine / x86_64-yoe-init cell builds this same image, so start
+      # from the cache it saved. Restore only: a second copy would use up the
+      # repository's cache quota without holding anything new.
+      - name: Restore yoe build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: testdata/e2e-project/cache
+          key: yoe-cache-alpine-x86_64-yoe-init-${{ github.run_id }}
+          restore-keys: |
+            yoe-cache-alpine-x86_64-yoe-init-
+
+      # A restored cache holds modules at the commit they were cached at; this
+      # moves them to the latest commit of their pinned ref.
+      - name: Sync modules
+        working-directory: testdata/e2e-project
+        run: ../../yoe module sync
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+          # Let the runner user use KVM when the runner has it; otherwise yoe
+          # falls back to slower emulation.
+          [ -e /dev/kvm ] && sudo chmod 666 /dev/kvm || true
+
+      - name: Install an update and verify the version
+        run: scripts/update-test.sh alpine
+
+      - name: Upload console log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-test-console-alpine
+          path: testdata/e2e-project/build/update-test-alpine.log
+          if-no-files-found: ignore
+          retention-days: 7

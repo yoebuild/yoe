@@ -18,7 +18,7 @@ name: E2E Build
 # /dev/kvm and falls back to slower TCG emulation otherwise.
 #
 # The x86_64-yoe-init cells build the same image for qemu-x86_64-yoe-init,
-# which boots through yoe-init. They build only.
+# which boots through yoe-init, and run the same boot test.
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -50,12 +50,11 @@ jobs:
           # The same virtual hardware as qemu-x86_64, booting through
           # yoe-init. Its kernel is built from source on every distro, and
           # the Debian and Ubuntu cells also build the Alpine initramfs that
-          # kernel embeds. Build only: these cells skip the boot test until
-          # it covers a first boot and an update through yoe-init.
+          # kernel embeds. The boot test covers a first boot through
+          # yoe-init; update-test.yaml covers installing an update.
           - arch: x86_64-yoe-init
             runner: ubuntu-24.04
             machine: qemu-x86_64-yoe-init
-            boot: false
 
     steps:
       - name: Checkout code

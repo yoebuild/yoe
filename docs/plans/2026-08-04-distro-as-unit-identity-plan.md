@@ -1,6 +1,9 @@
 <!--
-Plan: Distro as unit identity — implementation
+Plan: Distro as unit identity, and one build graph for several distros
 Date: 2026-08-04
+Refreshed: 2026-12-29 (cross-distro dependencies, the single graph, containers, firmware)
+Revised: 2026-12-29 (review: key meaning, step boundaries, target naming, verification;
+         the axis is named environment)
 Spec: docs/specs/2026-05-29-distro-as-unit-identity.md
 -->
 
@@ -8,198 +11,527 @@ Spec: docs/specs/2026-05-29-distro-as-unit-identity.md
 
 Implements
 [distro-as-unit-identity](https://github.com/yoebuild/yoe/blob/main/docs/specs/2026-05-29-distro-as-unit-identity.md),
-folding in the supporting findings from
-[the internal simplification review](https://github.com/yoebuild/yoe/blob/main/docs/plans/2026-08-03-internal-simplification-plan.md).
+which covers both the unit catalog and the build graph, so one build can contain
+units from several distros. Requirement numbers (R1–R16) refer to that spec.
 
-## What this plan assumes is already done
+The work has three parts:
 
-The simplification review's Phases 0–3 landed first, and three of its catalog
-findings landed with them. Those are not repeated here:
+- **Foundation (steps 1–4):** a typed environment, decided once per target, with
+  its packaging properties in one place.
+- **Single graph (steps 5–8):** a build is one graph whose nodes are identified
+  by distro and name. Replaces the nested build behind `cross_distro_deps`, then
+  lets one command build targets of several distros.
+- **Keyed catalog (steps 9–10):** the original core of this plan. One unit
+  catalog identified the same way, with the flat model deleted.
 
-- Cross-distro same-name units no longer report as shadowing, and the
-  lower-priority one is no longer dropped from the per-module catalog (the
-  review's F-S5).
-- The kwarg-to-field mapping is one table that also derives the reserved-kwarg
-  set, so a field cannot be added without being excluded from the hashed `Extra`
-  map (F-S6).
-- The closure walk resolves each dependency once, during the walk, and sorts
-  topologically with Kahn's algorithm over a sorted ready queue (F-S2). The
-  order is now reproducible rather than dependent on Go's map iteration.
-- `ResolveProvidesForDistro`'s per-distro tier reads a precomputed index instead
-  of scanning every unit in every module (F-S1, first half).
+## Terms
 
-## The measurement that shapes this plan
+The axis a unit is built along is its **environment**: a libc and ABI, a
+toolchain, and a package format or none. A **distro** (Alpine, Debian, Ubuntu)
+is one kind of environment, and the only kind in the tree today, so this plan
+says "distro" where it means one of those three and "environment" for the typed
+value and the key.
 
-Before assuming any of this is a speedup, it was measured. Loading the e2e
-project (710 units in the Ubuntu view, an apt feed with a 50k-entry index) takes
-~1.9s, and neither the closure rewrite nor the provides index moved it. The cost
-is in feed index parsing, not in the resolution walks.
+## What this needs to support
 
-Two consequences:
+One product often contains software from more than one build world:
 
-1. **Do not sequence this work as a performance project.** The reason to
-   collapse the catalog is that the seam between two models is where the distro
-   bug class lives. Perf is not the payoff and should not be used to justify a
-   risky step.
-2. **The one measured hot spot is feed index parsing.** If perf becomes the
-   goal, that is where to look, and it is out of scope here.
+| Case                                     | Host image        | Foreign part                    | Status                                                                                                                     |
+| ---------------------------------------- | ----------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Initramfs embedded in a kernel           | Debian or Ubuntu  | Alpine `yoe-initramfs`          | Works today through a nested build                                                                                         |
+| Application container on a device        | Debian            | Alpine container                | Planned: [deployable containers](https://github.com/yoebuild/yoe/blob/main/docs/specs/2026-05-25-deployable-containers.md) |
+| Firmware for a companion microcontroller | Any               | Zephyr or bare-metal image      | Not started. The BeaglePlay R5 bootloader is a working example of the bare-metal case                                      |
+| Container that itself carries firmware   | Debian            | Alpine container, then firmware | Not possible today: cross-distro dependencies go one level deep                                                            |
+| Container on the same distro             | Alpine            | Alpine container                | Needs its packages kept out of the host's root filesystem                                                                  |
+| Several images in one build              | Debian and Alpine | None                            | Today every target builds for the first named image's distro                                                               |
 
-## The trap this plan exists to avoid
+The fourth case matters more than it may seem. The Zephyr SDK ships glibc host
+tools, so an Alpine container that carries Zephyr firmware leads from Debian to
+Alpine and back to Debian. That is a loop between distros but not between units,
+so the rule against cycles has to apply to units.
 
-An attempt to replace the build-dependency fixpoint (`loader.go`, the
-`for { added := 0; for d := range distroSet { for name := range eng.Units() ... } } }`
-loop) with a per-distro worklist was made and reverted. It dropped 411 of 699
-units from the Debian view and 342 of 710 from Ubuntu. Two things were wrong,
-and both are easy to repeat:
+## What has changed since August
 
-- **Materialization can register a unit under a name other than the one looked
-  up.** Queueing the name that was looked up leaves the unit that actually
-  appeared with its own edges never walked, so the whole tail of a feed's
-  closure goes missing.
-- **The fixpoint's convergence is global across distros, not per distro.** The
-  distro loop sits _inside_ the round loop, so a unit materialized while
-  processing Debian is visible when the next round processes Ubuntu, and a unit
-  that was not resolvable in round N can become resolvable in round N+1. A
-  worklist that finishes one distro before starting the next does not reproduce
-  that.
+- **`cross_distro_deps` exists.** A unit can name units built for another
+  distro. It works through a second graph (`DAG.CrossDAG`) and a nested build
+  (`buildCrossDeps`) that finishes before the main build starts any unit.
+- **Ubuntu is a third distro** in the CI matrix and in the e2e project.
+- **The build-dependency fixpoint also covers distros named by
+  `cross_distro_deps`.** Step 10 has to preserve that.
+- **Unit counts have grown,** and now depend on the machine. See Verification.
 
-So: **do not rewrite the fixpoint as a standalone optimization.** It is listed
-as a step below, but only after the catalog is keyed — at which point
-"materialize `(distro, name)` on miss" makes the fixpoint's job small enough
-that its shape stops mattering.
+Three catalog findings from
+[the internal simplification review](https://github.com/yoebuild/yoe/blob/main/docs/plans/2026-08-03-internal-simplification-plan.md)
+landed before this plan and are not repeated here: same-name units in different
+distros no longer shadow each other (F-S5), one table maps kwargs to fields
+(F-S6), and the closure walk resolves each dependency once in a reproducible
+order (F-S2, and the first half of F-S1).
 
-Whatever replaces it must be verified the way the failure was found:
-`yoe build --distro <d> --dry-run` on `testdata/e2e-project` for alpine, debian,
-and ubuntu, diffed against the same command before the change. Unit _count_ is
-the signal that caught this; hash equality alone would not have, because the
-missing units were simply absent rather than different.
+## What the review found
 
-## Decisions the spec left open
+These affect builds that mix distros, and each is assigned to a step.
 
-**Distro representation** — `type Distro string`. The migration is then
-compiler-driven and mechanical, which is what makes step 1 safe to land on its
-own. Libc family stays fused into distro, as today: nothing in the tree wants
-alpine-glibc, and splitting the axis is a separate change with its own reason to
-exist. Record the seam in `docs/distro.md` rather than building for it.
+1. **An image's hash did not include its packages.** `unitHash` wrote the names
+   of an image's artifacts, but not their hashes, so an image could stay cached
+   after a package was built on its own. Fixed. (Step 2)
+2. **An unknown distro is treated as Alpine.** `IsAptFamily` returns false for
+   anything it does not list, and false selects the apk path. `image.star` keeps
+   a second copy of the list. `device/deploy.go` keeps a third; it reports an
+   unknown distro as an error, but it is one more list to keep in step. Firmware
+   has no package format at all. (Step 3)
+3. **A provider from the wrong distro can be returned.**
+   `ResolveProvidesForDistro` documents that its fallback to the global table is
+   filtered by distro, but it returns the entry unfiltered. (Step 9)
+4. **Missing dependencies are dropped silently.** `BuildDAG` includes every unit
+   visible to a distro, so it has to tolerate dependencies that only exist in
+   another distro's feed. A real missing dependency is dropped the same way and
+   appears later as an incomplete sysroot. (Step 6)
+5. **The first named image decides the distro for the whole command.**
+   `yoe build` stops at the first image it finds, then builds every target for
+   that distro. (Step 4)
+6. **The deployable containers spec assumes an Alpine host.** It makes the
+   `.apk` the canonical artifact, which a Debian image cannot install. See rule
+   3 below.
 
-**Catalog owner** — the `Engine`. It is what materializes, and materialization
-is the only thing that mutates the catalog. `Project` keeps a read handle
-populated at the end of loading, which is what every consumer outside the loader
-already uses. Making `Project` the owner would mean the engine mutating another
-object's state throughout evaluation, which is the arrangement being removed.
+## Design
 
-**Bootstrap peek** — `Project.PeekImageDistro(name string) (Distro, error)`.
-Deliberately narrower than a general `AnyUnit`: it answers one question, for
-image units only, and returns an error rather than a unit, so it cannot become
-the escape hatch `AnyUnit` became. Everything else that reaches for `AnyUnit`
-today either has a distro available or is resolving a container reference, which
-`resolve.ResolveContainer` already handles.
+### A unit is identified by environment and name
+
+```go
+type UnitKey struct {
+        Environment Environment
+
+    Name   string
+}
+```
+
+The graph, hashes, build plans, events, and TUI state use this key.
+`Environment` is the one the unit is built for, never `AnyEnvironment`: an
+untagged `zlib` built for Debian and Alpine is two nodes from one definition.
+`AnyEnvironment` is only a tag on a unit definition. A catalog lookup takes a
+build distro and returns the unit tagged for it, or else the untagged unit of
+that name.
+
+Treat the key as opaque: code that needs the distro reads it from the key it was
+given and never splits or assembles a string.
+
+### Dependencies come in two kinds
+
+| Kind        | What reaches the consumer's sysroot         | Allowed between distros |
+| ----------- | ------------------------------------------- | ----------------------- |
+| **Sysroot** | The dependency and everything it depends on | No                      |
+| **Output**  | Only the files the named unit produced      | Yes                     |
+
+Ordinary `deps` are sysroot dependencies. `cross_distro_deps` are output
+dependencies. Both order the build, both contribute the dependency's hash, and
+both cause a rebuild. They differ only in what is staged.
+
+### Rules
+
+1. **A dependency between distros is always an output dependency.** No library
+   or header from one libc reaches the other's sysroot.
+2. **A closure stays in one distro.** `runtime_deps` and an image's `artifacts`
+   never cross.
+3. **Foreign output enters an image inside a native package.** An Alpine
+   container goes into a Debian image as a `.deb` whose payload is the container
+   archive. Firmware goes in as a package that installs a file under
+   `/lib/firmware`. The device's package manager then owns, upgrades, and
+   removes it like anything else, and no runtime dependency between distros is
+   needed.
+4. **Cycles are detected between units, not distros,** and there is no depth
+   limit.
+5. **Only what the targets need is in the graph.** Feeds hold tens of thousands
+   of packages, and one initramfs must not bring in a whole second catalog.
+6. **Packaging is looked up, never inferred.** Each distro declares its package
+   format: apk, deb, or none. An undeclared distro is an error. Go code selects
+   a backend from the declared property and never compares a distro's name.
+   Units and build steps may still branch on `$DISTRO` and key `distro_deps` by
+   name; that varies along an axis the build key already carries.
+
+### Application containers
+
+A container is two units:
+
+- **The payload,** tagged with the container's distro. It assembles a root
+  filesystem as `image()` does and produces an OCI archive.
+- **The package,** with no distro tag. It has an output dependency on the
+  payload and installs the archive, the service files, and the container runtime
+  as a `runtime_deps` entry, with `distro_runtime_deps` where names differ.
+
+`container(...)` can declare both, so a project still writes one definition and
+lists one name in `artifacts`. The OCI archive becomes the shared artifact and
+each host distro gets its own package around it. The deployable containers spec
+needs that correction before it is implemented; its registry and local Docker
+destinations read the archive directly and are otherwise unaffected.
+
+Output dependencies must also work within one distro. An Alpine container on an
+Alpine host must not place its packages in the host package's sysroot.
+
+### Microcontroller firmware
+
+Firmware does not need a distro of its own to start with. A Zephyr application
+can be an ordinary unit that:
+
+- is tagged with the distro whose build environment it uses, most likely Debian,
+  because the Zephyr SDK's host tools need glibc;
+- names its Zephyr board in its own fields, so two boards are two units;
+- produces a firmware file, which consumers reach through an output dependency.
+
+This follows `u-boot-beagleplay-r5`, which builds Cortex-R5 code inside the
+board's normal toolchain container. The output is freestanding, so every host
+distro can use one build of it.
+
+A separate build world for Zephyr is worth adding only when many units have to
+be shared between firmware targets. Rule 6 keeps that possible, since such a
+world would declare "none" as its package format.
+
+### What stays outside the key
+
+- **Architecture and machine.** A project is evaluated for one selected machine,
+  and units read it while they are being defined. A graph covering two machines
+  needs a change to evaluation, not another field in the key. Companion firmware
+  does not need this, as described above.
+- **Distro release.** `debian` means one release per project, and
+  `CodenameForDistro` enforces it. A Debian 12 container on a Debian 13 host is
+  a reasonable request, and it could be met later by registering a second distro
+  value with the same package format. Rule 6 is what keeps that possible, and it
+  would also need the feed module, not a Go table, to declare the properties.
+
+## Decisions
+
+**Settled**
+
+- **The axis is named `environment`,** as the
+  [axis naming spec](https://github.com/yoebuild/yoe/blob/main/docs/specs/2026-06-29-distro-axis-naming.md)
+  recommends. Step 3 introduces the type under that name, so the tree is touched
+  once. "Distro" stays the word for an actual Linux distribution: module names,
+  `alpine_feed` / `apt_feed`, and prose about Alpine, Debian, or Ubuntu.
+- **`type Environment string`.** The migration is compiler-driven and
+  mechanical. Libc stays part of the environment, because nothing in the tree
+  wants glibc on Alpine.
+- **The `Engine` owns the catalog.** It is what materializes units, and that is
+  the only thing that changes the catalog. `Project` keeps a read handle.
+- **`Project.PeekImageEnvironment(name string) (Environment, error)`** replaces
+  `AnyUnit` for reading an image's distro before one is known. It answers that
+  single question, so it cannot become a general escape hatch.
+- **The graph comes before the catalog.** `CrossDAG` already shows that a graph
+  can be built over today's per-distro views, so the graph does not depend on
+  the catalog. It is also what containers, firmware, and the TUI are waiting
+  for, and it can be compared against a working nested build. The catalog change
+  carries the most risk and has no visible benefit of its own.
+- **Targets are resolved without a graph.** A named image uses its own distro.
+  Any other bare name uses the project's effective distro. `alpine:busybox`
+  names a unit of a specific distro. A bare name is not searched for in other
+  distros: the graph is built from the target keys, so there is nothing to
+  search yet. This changes two things. `yoe build debian-image busybox` builds
+  `busybox` for the project's distro, where today it follows the first image.
+  `yoe build yoe-initramfs` in a Debian project needs `alpine:yoe-initramfs`,
+  and the "not found" error suggests the qualified name when another loaded
+  distro has a unit of that name.
+
+**Open**
+
+- **How far the name reaches in this plan.** The Go symbols are renamed in
+  step 3. The Starlark kwargs (`distro`, `distro_deps`, `default_distro`, …),
+  the `--distro` flag, `$DISTRO`, and the `build/<distro>/` and
+  `repo/…/<distro>/` directories keep their names here. _Recommendation:_ rename
+  them in one pass after step 12, once the
+  [axis naming spec](https://github.com/yoebuild/yoe/blob/main/docs/specs/2026-06-29-distro-axis-naming.md)'s
+  questions on the kwarg prefix and the directory level are answered. That pass
+  touches every module repo and moves cache paths, so it should not ride along
+  with a change that is checked by comparing hashes.
+
+- **Who declares a distro's properties.** A table in Go, or the feed module
+  (`alpine_feed` / `apt_feed`). _Recommendation:_ start with the Go table in
+  step 3 and move the declaration to the feed module when a second release of
+  one distro is wanted.
+- **The name `cross_distro_deps`.** After step 6 it also covers output
+  dependencies within one distro. _Recommendation:_ rename it (for example
+  `output_deps`) in step 1, so the docs and units change once.
+- **`--distro` with several targets.** _Recommendation:_ it replaces the project
+  default only. A named image keeps its own distro and a qualified name keeps
+  the one it states.
 
 ## Steps
 
-Each step builds, vets, and passes the full suite on its own, and each is
-verified against the e2e project as described under Verification.
+Each step builds, vets, and passes the full suite on its own, and is verified as
+described under Verification.
 
-### Step 1 — Target-state docs
+### Foundation
 
-Rewrite `docs/distro.md` and the catalog section of
-`docs/naming-and-resolution.md` to describe the single keyed catalog, the typed
-`Distro`, and the decide-once rule — in final form, with no "planned" markers,
-per the project's convention once a plan commits. Add the governance rule from
-the spec's R8 to `CLAUDE.md`: a new touchpoint may consume a carried `Distro`
-freely and may decide one only at the enumerated boundaries.
+#### Step 1: Target-state docs
 
-This lands first so the target is reviewable before any code moves.
+Per the project convention, describe the finished behavior first:
 
-### Step 2 — Typed `Distro`, mechanical
+- `docs/distro.md`: unit identity, the two kinds of dependency, the rules above,
+  and mixing distros in one build.
+- `docs/naming-and-resolution.md`: the keyed catalog.
+- `docs/metadata-format.md`: `cross_distro_deps` without the depth limit.
+- `CLAUDE.md`: code may use a distro it was given anywhere, and may decide one
+  only at the enumerated boundaries (the spec's R8).
 
-Introduce `type Distro string`, `AnyDistro`, and an invalid zero. Convert fields
-and parameters, letting the compiler find the call sites. No behavior change:
-this step is complete when the tree builds and every test passes with no logic
-edited.
+Containers and Zephyr stay marked `(planned)`. This plan makes them possible and
+does not implement them.
 
-Two places need judgment rather than a mechanical swap:
+#### Step 2: Images rebuild when their packages change (done)
 
-- `Unit.Distro`, where `""` legitimately means "every distro" today. That value
-  becomes `AnyDistro`, and the Starlark parse layer maps an absent `distro =`
-  kwarg to it. Hash input must not change — see Verification.
-- Function parameters where `""` currently means "not decided". Those become the
-  invalid zero, and every one of them is a site that must either receive a
-  decided distro or fail loudly.
+An image's hash covers the hashes of the packages it installs. This landed ahead
+of the rest on 2026-12-29 and changed the hash of every image once. The payload
+of a container needs the same treatment when that class is added.
 
-### Step 3 — Collapse the resolvers
+#### Step 3: Typed `Environment` with declared properties
 
-Reduce `EffectiveDistro`, `EffectiveDistroForImage`, and the inline
-`DefaultDistroOverride → DefaultDistro` chain to one owner of precedence, with
-the image-scoped form delegating to it. Add `PeekImageDistro`. No leaf may call
-a resolver after this step; a leaf that needs a distro receives one.
+Name the type and everything derived from it for the axis: `Environment`,
+`AnyEnvironment`, `EffectiveEnvironment`, `DefaultEnvironment`, and the
+`Environment` fields on `Unit`, `Options`, and `BuildEvent`. Hash input lines
+keep their current text (`effective_distro:`, `task_distros:`), so no hash
+changes.
 
-### Step 4 — One keyed catalog
+Introduce `type Environment string`, `AnyEnvironment`, and an invalid zero
+value. Convert fields and parameters, letting the compiler find the call sites.
+`AnyEnvironment` must not reach a hash input, `build.json`, a path, or a value
+Starlark can read; confirm that with the hash comparison. Two places need
+judgment:
 
-Collapse `Engine.units`, `Engine.unitsByModule`, `Project.UnitsByModule` and
-`Project.DistroViews` into one `(Distro, name) → *Unit` structure owned by the
-engine, populated lazily on miss by materializing that specific key. Delete
-`lookupOrMaterialize`'s priority walk, pin probe and visibility reconciliation;
-delete `visibleToDistro` and `AnyUnit`'s shadow fallback.
+- `Unit.Distro`, where `""` means "every distro" today, becomes
+  `Unit.Environment` with the value `AnyEnvironment`.
+- Parameters where `""` means "not decided" become the invalid zero, and each of
+  those sites must receive a distro or fail with a clear error.
 
-The lazy-on-miss property is not optional: a Debian feed's index has 50k+
-entries and eager materialization is what the current design was built to avoid.
-`SyntheticModule.Names` must still not allocate a `*Unit`, and `closure_test.go`
-guards that.
+Then replace `IsAptFamily` and its copies with one table of declared properties,
+starting with the package format. Expose it to Starlark so `image.star` reads
+the same table. An undeclared distro is an error everywhere.
 
-### Step 5 — Simplify the build-dependency fixpoint
+#### Step 4: Decide the distro once per target
 
-Only after step 4. With `(distro, name)` as the key, the fixpoint no longer has
-to reconcile which variant a name means for a distro, which is what made its
-shape load-bearing. Re-derive it from what it now needs to do rather than
-porting the existing loop.
+Reduce `EffectiveDistro`, `EffectiveDistroForImage`, and the inline copies of
+that logic to one owner of precedence, and add `PeekImageEnvironment`. The
+result is a list of target keys, one for each name on the command line, each
+with its own distro, following the rule under Decisions. Accept distro-qualified
+names here, since resolving targets needs them. No code below that point chooses
+a distro.
 
-Read the trap section above before starting. Verify by unit count per distro,
-not by hashes.
+An image the selected machine cannot boot keeps today's behavior (`NotBuildable`
+and `skipUnbuildable`): an error when named, a notice when swept into an unnamed
+build. Check it against the target's own distro.
 
-### Step 6 — Tests and fixtures
+Until step 7, a command whose targets have different distros reports an error
+instead of building some of them for the wrong one. A foreign unit named on its
+own, such as `alpine:yoe-initramfs`, is one distro and builds.
 
-Migrate tests off `SetFlatUnits` to keyed construction. Add regression tests for
-the scenarios the spec lists: per-image distro selection, cross-distro variant
-selection, and the empty-distro shadowing case (which should by then be
-unrepresentable — assert that the type makes it so, rather than testing the old
-behavior).
+### Single graph
 
-### Step 7 — Close the gap between docs and code
+#### Step 5: Key the graph by environment and name
 
-Re-read what step 1 wrote against what shipped, and fix whichever is wrong.
-Record the measured e2e numbers.
+Change `DAG.Nodes`, the hash map, build plans, `rebuilt`, and `BuildEvent` to
+use `UnitKey`. Pass each unit's distro to `buildOne` from its key instead of
+from `Options`. The TUI consumes `BuildEvent`, so its per-unit state moves to
+the key in this step; what it displays changes in step 8.
+
+Move the state a build keeps for its one distro to a map by distro, set up for
+every distro in the graph:
+
+- publishing the project's public key;
+- whether a package was published and whether an image refreshed the index,
+  which decide the index refresh at the end of a build.
+
+`CrossDAG` and the nested build stay in place, so the graph still holds one
+distro and behavior does not change.
+
+#### Step 6: Cross-distro dependencies become edges
+
+- Build the graph outward from the target keys. A unit reached through
+  `cross_distro_deps` becomes an ordinary node with its own distro, joined by an
+  output edge. The scheduler runs it like any other node, under the one
+  parallelism limit.
+- Delete `buildCrossDeps`, `CrossDAG`, `crossHashes`, and `splitCrossTargets` in
+  the same change, so nothing is built twice.
+- A dependency that cannot be resolved is an error when a target needs it. The
+  message names the unit, the distro, and the module to add. Expect this to
+  reveal dependencies that are dropped silently today, and list them before
+  changing the behavior.
+- A build with no targets starts from every unit visible to the project's
+  distro, as today. Some of those only work on another distro, so skip them with
+  a message that says what is missing. Use one skip path for these and for
+  images the machine cannot boot.
+- Detect cycles between keys and remove the depth limit.
+- Keep today's hash input lines for both kinds of dependency, so existing hashes
+  do not change.
+- Treat a `cross_distro_deps` entry that names the distro being built as an
+  output dependency too, instead of an ordinary one. This changes what the
+  Alpine kernel's sysroot holds, so write it to the hash as a cross-distro
+  dependency. Those kernels rebuild once.
+
+#### Step 7: Targets of several distros in one command
+
+Remove step 4's error. `yoe build debian:dev-image alpine:dev-image` builds one
+graph with both closures, each target for its own distro.
+
+Units such as `yoe-initramfs` install from their own distro's repo while other
+units are publishing. Check that index reads and writes stay consistent when two
+distros build at once. The publish locks (`apkPublishMu`, `debPublishMu`) are
+process-wide, one per package format, so they already serialize copies across
+distros. What needs checking is an index refresh for one distro running while
+another unit of that distro publishes, which a build with more nodes in flight
+makes more likely.
+
+#### Step 8: Show every distro in the tools
+
+- **TUI:** key rows and per-unit state by `UnitKey`, list foreign units that the
+  selected image needs, and show a DISTRO column when more than one is present.
+  Logs, details, source mode, clean, and build use the row's distro.
+- **TUI, all-distros view:** a toggle switches the unit list between the
+  selected image's closure and every unit of every distro the project's images
+  use. The same name appears once per distro it is built for, with its own
+  status, and the DISTRO column is always shown. The usual filter narrows the
+  list by distro as well as by name. Building from this view builds the selected
+  row's key, so it relies on step 7 when rows of two distros are chosen. The
+  view is for display and does not change the project's default distro. It
+  hashes one graph per distro, so compute the rows in the background and keep
+  the list responsive while they arrive.
+- **CLI:** `desc`, `refs`, `graph`, `log`, `dev`, `clean`, and `build --dry-run`
+  accept and print distro-qualified names, using step 4's resolution. Print the
+  qualified form only when the output holds more than one distro, so
+  single-distro output is unchanged.
+
+Test with a name that exists in both distros, such as `busybox`: opening a log
+or cleaning a build must act on the row that was selected. Run the same test in
+the all-distros view, where both rows are on screen at once.
+
+### Keyed catalog
+
+#### Step 9: One keyed catalog
+
+Collapse `Engine.units`, `Engine.unitsByModule`, `Project.UnitsByModule`, and
+`Project.DistroViews` into one structure keyed by `UnitKey` and owned by the
+engine. A missing entry is materialized for that specific key. Delete
+`lookupOrMaterialize`'s priority walk, pin probe, and visibility reconciliation,
+along with `visibleToDistro`, `AnyUnit`, and the unfiltered fallback in
+`ResolveProvidesForDistro`. Tests that build a catalog with `SetFlatUnits` move
+to keyed construction in this step, since the flat model they use is gone.
+
+Materializing on demand is required: a Debian feed's index has more than 50,000
+entries. `SyntheticModule.Names` must still not allocate a `*Unit`, and
+`closure_test.go` guards that.
+
+Some `AnyUnit` callers have no distro to pass, such as
+`container.DefaultContainerImage`, which names `toolchain-musl` directly. Each
+one needs a decided distro or a narrower function.
+
+#### Step 10: Simplify the build-dependency fixpoint
+
+Read [the fixpoint warning](#the-fixpoint-warning) first. With `UnitKey`, the
+fixpoint no longer has to work out which variant a name means. Derive it again
+from what it now needs to do, including distros reached only through output
+dependencies.
+
+### Finish
+
+#### Step 11: Tests
+
+Tests land with the step they cover. This step confirms that each case below is
+covered and adds any that are missing:
+
+- an image that sets its own distro, and variant selection between distros;
+- two images with different distros in one command;
+- a chain from Debian to Alpine to Debian, and a real cycle that is reported;
+- the same unit name built for two distros in one graph;
+- an output dependency within one distro that stages only the named unit;
+- a foreign unit's change rebuilding its consumer and the image above it;
+- a dependency that cannot be resolved, and a distro with no declared
+  properties.
+
+#### Step 12: Compare docs and code
+
+Read what step 1 wrote against what shipped, fix whichever is wrong, and record
+the measured numbers.
+
+## The fixpoint warning
+
+An earlier attempt replaced the build-dependency fixpoint (`loader.go`, the
+nested loop over `distroSet` and `eng.Units()`) with a worklist per distro, and
+was reverted. It lost 411 of 699 units from the Debian view and 342 of 710 from
+Ubuntu, for two reasons:
+
+- **Materializing can register a unit under a name other than the one looked
+  up.** Queueing the requested name leaves the unit that appeared with its own
+  dependencies never visited.
+- **The fixpoint converges across all distros, not one at a time.** A unit
+  materialized for Debian is visible when the next round processes Ubuntu. A
+  worklist that finishes one distro before starting the next does not reproduce
+  that.
+
+Do not rewrite it as a standalone optimization. Leave it unchanged until step
+10, when the keyed catalog is in place. Step 6 builds the graph from the loaded
+catalog and leaves it alone.
+
+This is not a performance project. When measured in August, loading the e2e
+project took about 1.9 seconds, almost all of it parsing feed indexes, and
+neither the closure rewrite nor the provides index changed that.
 
 ## Verification
 
-Run for every step, not only at the end.
+Run for every step.
 
-**Hash and membership neutrality.** For each of alpine, debian, ubuntu:
+**Hashes and unit counts.** For each distro and machine:
 
 ```sh
 cd testdata/e2e-project
-YOE_PROJECT=. yoe build --distro <d> --dry-run | sed 's/ \[cached, skip\]//' | sort
+yoe build --distro <d> --machine <m> --dry-run | sed 's/ \[cached, skip\]//' | sort
 ```
 
-Diff against the same output from the previous commit's binary. Both the hashes
-and the number of lines must match. The line count is what catches a unit
-silently dropping out of the catalog, which is the failure mode this area
-actually has.
+Compare with the same output from the previous commit's binary, on the same
+project and module versions. Hashes and the number of lines must both match,
+except where a step says otherwise (step 6). The line count is what reveals a
+unit missing from the catalog. A comparison of hashes alone would not, because
+the unit is absent rather than different.
 
-Expected counts as of this plan: alpine 396, debian 699, ubuntu 710.
+The output format changes in step 6, where the nested build's separate list
+joins the main one. Reduce both sides to sorted `distro name hash` lines before
+comparing, so a format change is not mistaken for a difference.
 
-**Determinism.** Run each of the above five times and confirm identical output.
-Resolution feeds an image's artifact list; an order or membership that varies
-between runs is a difference with no cause behind it.
+Counts on 2026-12-29 at `cd4d1b5`:
 
-**Boot.** At the end of step 4 and again at step 7, build and boot one image per
-distro in QEMU and confirm SSH. Neither the dry-run diff nor the test suite
-covers rootfs assembly.
+| Machine                | Alpine | Debian          | Ubuntu          |
+| ---------------------- | ------ | --------------- | --------------- |
+| `qemu-x86_64`          | 413    | 710             | 768             |
+| `qemu-x86_64-yoe-init` | 415    | 702 + 24 Alpine | 739 + 24 Alpine |
 
-## What this plan does not do
+These are a reference. Feed updates change them, so always capture a new
+baseline from the previous commit. From step 6, the Alpine units appear in the
+same list as the rest. Step 6 reports the units it skips, so account for each
+one in the comparison.
 
-- It does not add a third distro, change packaging format, toolchain selection,
-  or repo layout.
-- It does not touch split-package runtime-closure propagation.
-- It does not chase load time. The one measured hot spot is feed index parsing,
-  which is untouched here and would be its own effort.
+**Reproducibility.** Run each command five times and confirm identical output.
+
+**A real build of both distros.** After steps 6 and 7, build the Debian
+`dev-image` for `qemu-x86_64-yoe-init` from an empty build directory. Confirm
+that Debian units run alongside the Alpine ones, and that the kernel embeds the
+initramfs. After step 6, also build and boot the Alpine `dev-image` for that
+machine: its kernel's sysroot is the one thing step 6 changes on purpose, and it
+should now hold the initramfs without the initramfs's own dependencies.
+
+**Boot.** After steps 7, 9, and 12, boot one image per distro in QEMU and
+confirm SSH. On `qemu-x86_64-yoe-init`, also install an update. This is by hand
+until [#315](https://github.com/yoebuild/yoe/issues/315) automates it.
+
+## Risks
+
+| Risk                                                              | Response                                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Units silently disappear from the catalog                         | Compare counts at every step, and leave the fixpoint until step 10                           |
+| Step 6 turns silently dropped dependencies into build failures    | List them first, and fix the units in the same step                                          |
+| Two distros publishing at once corrupt or outdate a package index | Per-distro index state in step 5, tested with parallel builds in step 7                      |
+| A bare name that used to find a foreign unit no longer does       | The "not found" error suggests the qualified name                                            |
+| A tool acts on the wrong distro's build directory                 | Pass keys, not names; test with a name that exists in both                                   |
+| The change is large                                               | Each step is usable alone. The work can stop after step 4 or step 8 with a consistent result |
+
+## Out of scope
+
+- The `container(...)` class, OCI output, and Zephyr units. Each needs its own
+  plan, and this one provides what they build on.
+- Several machines or architectures in one build, and two releases of one distro
+  in one project.
+- A configuration language such as Bazel's `select()`.
+- Changes to package formats, repo layout, or toolchain selection.
+- Load time. The cost is in parsing feed indexes, which is separate work.

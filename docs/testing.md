@@ -69,16 +69,17 @@ minutes of compute.
 
 ### CI
 
-Three workflows run under `.github/workflows/`:
+Four workflows run under `.github/workflows/`:
 
 - `ci.yaml` — on every push to `main` and every pull request: `go test ./...`, a
   `yoe` binary build, and `prettier --check` on `**/*.md`.
 - `e2e-build.yaml` — a full from-source build of `dev-image` (bootstrap
   toolchain, libc, busybox, the kernel, image assembly) for every distro on both
   host architectures, followed by a QEMU boot test that waits for the login
-  prompt, SSHes in, and runs a health command. Because it is expensive (Docker,
-  tens of minutes per cell), it runs on a nightly schedule and via manual
-  dispatch — not on pull requests.
+  prompt, SSHes in, and runs a health command. It also builds and boots
+  `qemu-x86_64-yoe-init` for every distro, which covers a first boot through
+  yoe-init. Because it is expensive (Docker, tens of minutes per cell), it runs
+  on a nightly schedule and via manual dispatch — not on pull requests.
 - `machine-build.yaml` — the same from-source build of `dev-image` for each
   supported hardware machine (Raspberry Pi 4 and 5, BeaglePlay), covering the
   board's kernel, bootloader, and partition layout. Runs nightly and on manual
@@ -97,7 +98,16 @@ Three workflows run under `.github/workflows/`:
   the next night's cache, so a board's sources stay cached even on a night its
   upstream host is down.
 
-Both nightly workflows reuse the content-addressed cache via `actions/cache`, so
+- `update-test.yaml` — installs an update on `qemu-x86_64-yoe-init`, for Alpine
+  only, since yoe-init installs updates from the same initramfs on every distro.
+  It boots `dev-image`, builds the next version, copies that bundle to
+  `/data/update/` with `scp`, reboots, and confirms over SSH that the new
+  version is running. Runs nightly and on manual dispatch, starting from the
+  cache `e2e-build.yaml` saved, and uploads the console log. To run it locally
+  after building `yoe`, use `scripts/update-test.sh <distro>`; it replaces the
+  image's QEMU run disk.
+
+The nightly workflows reuse the content-addressed cache via `actions/cache`, so
 an unchanged graph rebuilds incrementally.
 
 ## Build-time Package QA (planned)
@@ -251,7 +261,7 @@ harness.
 
 ## CI Integration
 
-Three CI tiers, in order of cost:
+CI tiers, in order of cost:
 
 1. **Go tests** — `go test ./...` on every push and PR (`ci.yaml`). Cheap,
    catches the bulk of regressions. The dry-run image build lives here too:
@@ -268,7 +278,10 @@ Three CI tiers, in order of cost:
    build. Hardware machines have no boot tier: QEMU cannot stand in for the
    board, so `machine-build.yaml` stops at verifying the image artifact.
    _Implemented._
-4. **Image smoke tests** — richer per-image assertions over SSH (the
+4. **Image update test** — `scripts/update-test.sh` installs the next version of
+   an image through yoe-init in QEMU and checks that it is running
+   (`update-test.yaml`). _Implemented._
+5. **Image smoke tests** — richer per-image assertions over SSH (the
    `yoe test <image>` driver below). _Planned;_ once it lands, `e2e-build.yaml`
    gains a `yoe test dev-image` step after the boot test.
 

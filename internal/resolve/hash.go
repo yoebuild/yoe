@@ -44,13 +44,14 @@ func hashStringMap(h io.Writer, label string, m map[string]string) {
 //     hashes differently for alpine vs debian builds).
 //   - Project-level values (tmplVars, from Project.TemplateVars) that the
 //     unit's templates use, such as the project version in os-release.
+//   - For an image, the hashes of the packages it installs.
 //
 // This ensures any change to a unit, its source, or any of its dependencies
 // produces a new hash and triggers a rebuild.
 func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string, tmplVars map[string]string) string {
 	// Without the other distro's graph there are no hashes for
 	// cross-distro dependencies; they are still recorded by name.
-	return unitHash(unit, arch, depHashes, srcInputs, effectiveDistro, unit.CrossDepsFor(effectiveDistro), nil, tmplVars)
+	return unitHash(unit, arch, depHashes, srcInputs, effectiveDistro, unit.CrossDepsFor(effectiveDistro), nil, tmplVars, unit.Artifacts)
 }
 
 // crossKey identifies a cross-distro dependency in the hash map
@@ -59,8 +60,9 @@ func crossKey(c yoestar.CrossDep) string { return c.Distro + ":" + c.Unit }
 
 // unitHash is UnitHash plus the hashes of the unit's cross-distro
 // dependencies, keyed by crossKey. cross is the resolved list for the
-// distro being built (Node.Cross).
-func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string, cross []yoestar.CrossDep, crossHashes, tmplVars map[string]string) string {
+// distro being built (Node.Cross). imageDeps is what an image is assembled
+// from, by resolved unit name (Node.Deps); other units ignore it.
+func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string, cross []yoestar.CrossDep, crossHashes, tmplVars map[string]string, imageDeps []string) string {
 	h := sha256.New()
 
 	// Unit identity
@@ -229,6 +231,16 @@ func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 		copy(pkgs, unit.Artifacts)
 		sort.Strings(pkgs)
 		fmt.Fprintf(h, "packages:%s\n", strings.Join(pkgs, ","))
+		// The names above do not change when a package is rebuilt, so
+		// hash what each one was built from. Without this an image stays
+		// cached when a package changed in an earlier run.
+		installed := append([]string{}, imageDeps...)
+		sort.Strings(installed)
+		for _, dep := range installed {
+			if dh, ok := depHashes[dep]; ok {
+				fmt.Fprintf(h, "image-dep:%s:%s\n", dep, dh)
+			}
+		}
 		fmt.Fprintf(h, "exclude:%s\n", strings.Join(unit.Exclude, ","))
 		fmt.Fprintf(h, "hostname:%s\n", unit.Hostname)
 		fmt.Fprintf(h, "timezone:%s\n", unit.Timezone)
@@ -317,7 +329,7 @@ func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInpu
 		if srcInputs != nil {
 			src = srcInputs(node.Unit, distro)
 		}
-		hashes[name] = unitHash(node.Unit, unitArch, hashes, src, distro, node.Cross, cross, tmplVars)
+		hashes[name] = unitHash(node.Unit, unitArch, hashes, src, distro, node.Cross, cross, tmplVars, node.Deps)
 	}
 	return hashes
 }
