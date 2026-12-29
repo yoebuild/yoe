@@ -48,6 +48,8 @@ and this project adheres to
 - **`/etc/os-release` follows the project version.** Raising `version` in
   `PROJECT.star` now updates the version shown on the device; before, the image
   could keep the old one.
+- **Changes to a unit's patches reach the build.** Adding, editing, or removing
+  a patch without changing the unit's tag could build the old source.
 
 ## [0.16.0] - 2026-12-26
 
