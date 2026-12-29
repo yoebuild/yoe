@@ -136,12 +136,12 @@ type QEMUOptions struct {
 
 // RunQEMU launches an image in QEMU.
 func RunQEMU(proj *yoestar.Project, unitName, machineName, projectDir string, opts QEMUOptions, w io.Writer) error {
-	// Find the image unit. AnyUnit suffices to read class + name;
-	// the actual built artifact lives at a per-machine path.
-	unit := proj.AnyUnit(unitName)
-	if unit == nil {
-		return fmt.Errorf("unit %q not found", unitName)
+	key, err := proj.ResolveTarget(unitName)
+	if err != nil {
+		return err
 	}
+	distro, unitName := key.Environment, key.Name
+	unit := proj.LookupUnit(distro, unitName)
 	if unit.Class != "image" {
 		return fmt.Errorf("unit %q is not an image", unitName)
 	}
@@ -156,10 +156,6 @@ func RunQEMU(proj *yoestar.Project, unitName, machineName, projectDir string, op
 	}
 
 	// Find the built image
-	distro, err := proj.EffectiveEnvironmentForImage(unitName)
-	if err != nil {
-		return fmt.Errorf("resolving distro for %q: %w", unitName, err)
-	}
 	imgPath := findImage(projectDir, machine.Name, unitName, distro)
 	if imgPath == "" {
 		return fmt.Errorf("no built image for %q — run yoe build %s first", unitName, unitName)

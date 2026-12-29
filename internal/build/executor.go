@@ -69,7 +69,7 @@ type Options struct {
 	// hashes differently per consumer. Empty falls back to the project-level
 	// EffectiveEnvironment() (DefaultEnvironmentOverride -> DefaultEnvironment). Per-
 	// image callers should pass the image's value explicitly via
-	// proj.EffectiveEnvironmentForImage(name).
+	// proj.ResolveTarget(name).
 	Environment yoestar.Environment
 }
 

@@ -5165,13 +5165,8 @@ func (m *model) startBuild(name string) tea.Cmd {
 		// derivation so TUI and CLI agree on which dev-image is
 		// "the" dev-image when both alpine.dev-image and
 		// debian.dev-image are registered.
-		var distro yoestar.Environment
-		var derr error
-		if u := freshProj.AnyUnit(unitName); u != nil && u.Class == "image" {
-			distro, derr = freshProj.EffectiveEnvironmentForImage(unitName)
-		} else {
-			distro, derr = freshProj.EffectiveEnvironment()
-		}
+		key, derr := freshProj.ResolveTarget(unitName)
+		distro := key.Environment
 		if derr != nil {
 			return buildDoneMsg{unit: unitName, err: fmt.Errorf("resolve effective distro: %w", derr)}
 		}
@@ -5706,20 +5701,13 @@ func (m *model) recomputeMetrics() {
 		// non-image units (single deploy contexts) fall back to the
 		// project default.
 		var distro yoestar.Environment
-		if u.Class == "image" {
-			d, err := m.proj.EffectiveEnvironmentForImage(name)
+		{
+			key, err := m.proj.ResolveTarget(name)
 			if err != nil {
 				deps[name] = 0
 				continue
 			}
-			distro = d
-		} else {
-			d, err := m.proj.EffectiveEnvironment()
-			if err != nil {
-				deps[name] = 0
-				continue
-			}
-			distro = d
+			distro = key.Environment
 		}
 		closure := resolve.RuntimeClosure(m.proj, roots, distro)
 		count := len(closure)
@@ -6629,10 +6617,11 @@ func findImageForFlash(proj *yoestar.Project, unitName, projectDir string) (stri
 	if !ok {
 		return "", 0, fmt.Errorf("default machine %q not found", proj.Defaults.Machine)
 	}
-	distro, err := proj.EffectiveEnvironmentForImage(unitName)
+	key, err := proj.ResolveTarget(unitName)
 	if err != nil {
-		return "", 0, fmt.Errorf("resolving distro for %q: %w", unitName, err)
+		return "", 0, err
 	}
+	distro := key.Environment
 	imgPath := filepath.Join(projectDir, "build", string(distro), unitName+"."+machine.Name, "destdir", unitName+".img")
 	info, err := os.Stat(imgPath)
 	if err != nil {

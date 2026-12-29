@@ -330,7 +330,7 @@ func Arch() string { return arch.Host() }
 // An empty distro is a programmer error and panics. Every caller in
 // the build path knows the consuming distro — either from
 // opts.Environment, proj.EffectiveEnvironment(), or
-// proj.EffectiveEnvironmentForImage(name) — and must thread it through
+// a key from proj.ResolveTarget(name) — and must thread it through
 // rather than silently writing to a legacy distro-less directory.
 func UnitBuildDir(projectDir, scopeDir, unitName string, distro yoestar.Environment) string {
 	if distro == "" {

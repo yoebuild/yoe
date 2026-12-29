@@ -299,7 +299,7 @@ Then replace `IsAptFamily` and its copies with one table of declared properties,
 starting with the package format. Expose it to Starlark so `image.star` reads
 the same table. An undeclared distro is an error everywhere.
 
-#### Step 4: Decide the distro once per target
+#### Step 4: Decide the distro once per target (done)
 
 Reduce `EffectiveDistro`, `EffectiveDistroForImage`, and the inline copies of
 that logic to one owner of precedence, and add `PeekImageEnvironment`. The

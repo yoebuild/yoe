@@ -364,23 +364,23 @@ func cmdBuild(args []string) {
 		Machine:    resolvedMachine,
 	}
 
-	// Derive the consuming distro from the requested target. When the
-	// user names an image, use that image's effective distro so the
-	// per-distro view picks the right variants for cross-distro
-	// same-name collisions. When the user names a non-image unit (or
-	// no name — build everything), fall back to the project default.
-	//
-	// AnyUnit rather than a lookup in the default distro's view: an image
-	// may be registered under a non-default distro (debian.dev-image in a
-	// project whose default is alpine), and naming it should still select
-	// its own distro.
-	for _, n := range units {
-		if u := proj.AnyUnit(n); u == nil || u.Class != "image" {
-			continue
+	// Decide once which distro each target builds for. No code below
+	// this point chooses one.
+	keys, err := proj.ResolveTargets(units)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if len(keys) > 0 {
+		env, err := yoestar.SingleEnvironment(keys)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
 		}
-		if d, err := proj.EffectiveEnvironmentForImage(n); err == nil {
-			opts.Environment = d
-			break
+		opts.Environment = env
+		units = units[:0]
+		for _, k := range keys {
+			units = append(units, k.Name)
 		}
 	}
 
@@ -799,14 +799,11 @@ func unitBuildDirForCWD(dir, unitName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	// An image may pin its own distro; fall back to the project-level
-	// effective distro for non-image units.
-	distro, err := proj.EffectiveEnvironmentForImage(unitName)
+	key, err := proj.ResolveTarget(unitName)
 	if err != nil {
-		if distro, err = proj.EffectiveEnvironment(); err != nil {
-			return "", err
-		}
+		return "", err
 	}
+	distro, unitName := key.Environment, key.Name
 	scopeDir := arch
 	if u := proj.LookupUnit(distro, unitName); u != nil {
 		scopeDir = build.ScopeDir(u, arch, machine)

@@ -277,60 +277,6 @@ type QEMUConfig struct {
 	Ports    []string // host:guest port mappings for user-mode networking
 }
 
-// EffectiveEnvironmentForImage returns the effective distro for the named
-// image after applying the cascade:
-//
-//	image.distro -> DefaultEnvironmentOverride -> DefaultEnvironment -> error
-//
-// When multiple modules ship same-named images (alpine.dev-image AND
-// debian.dev-image), variant selection consults the project's
-// effective distro first: the variant whose Distro matches the
-// project default (or override) wins, even when a higher-priority
-// module ships a different-distro variant. Only when the project
-// default has no visible variant does AnyUnit's module-priority
-// pick decide — that's the "debian-only image inside an alpine
-// project" case where the user explicitly named the cross-distro
-// image.
-//
-// Error: the named image isn't an image-class unit, isn't in the
-// project, or has no resolvable distro after the cascade.
-func (p *Project) EffectiveEnvironmentForImage(imageName string) (Environment, error) {
-	if p == nil {
-		return "", fmt.Errorf("EffectiveEnvironmentForImage: nil project")
-	}
-	// Prefer the variant visible in the project's effective-distro
-	// view so an alpine project picks alpine.dev-image even when
-	// module-debian sits at higher module priority and also ships a
-	// dev-image.
-	projDistro := p.DefaultEnvironmentOverride
-	if projDistro == "" {
-		projDistro = p.DefaultEnvironment
-	}
-	var u *Unit
-	if projDistro != "" {
-		u = p.LookupUnit(projDistro, imageName)
-	}
-	if u == nil {
-		u = p.AnyUnit(imageName)
-	}
-	if u == nil {
-		return "", fmt.Errorf("EffectiveEnvironmentForImage: unit %q not found", imageName)
-	}
-	if u.Class != "image" {
-		return "", fmt.Errorf("EffectiveEnvironmentForImage: unit %q is not an image (class=%q)", imageName, u.Class)
-	}
-	if u.Environment.Decided() {
-		return u.Environment, nil
-	}
-	if p.DefaultEnvironmentOverride != "" {
-		return p.DefaultEnvironmentOverride, nil
-	}
-	if p.DefaultEnvironment != "" {
-		return p.DefaultEnvironment, nil
-	}
-	return "", fmt.Errorf("image %q has no distro and project has no defaults.distro (set distro on the image or defaults.distro on project)", imageName)
-}
-
 // SetFlatUnits is a test helper that registers a name→*Unit map under
 // the project-root module key in UnitsByModule. Production code never
 // calls this — the loader builds UnitsByModule through per-module
