@@ -430,7 +430,7 @@ dependencies.
 
 ### Finish
 
-#### Step 11: Tests
+#### Step 11: Tests (done)
 
 Tests land with the step they cover. This step confirms that each case below is
 covered and adds any that are missing:
@@ -444,10 +444,48 @@ covered and adds any that are missing:
 - a dependency that cannot be resolved, and a distro with no declared
   properties.
 
-#### Step 12: Compare docs and code
+#### Step 12: Compare docs and code (done)
 
 Read what step 1 wrote against what shipped, fix whichever is wrong, and record
 the measured numbers.
+
+## Results
+
+Measured on 2026-12-30 with the e2e project, after step 12.
+
+Unit counts from `yoe build --dry-run`, against the baseline taken before step
+1:
+
+| Machine                | Alpine    | Debian                          | Ubuntu                          |
+| ---------------------- | --------- | ------------------------------- | ------------------------------- |
+| `qemu-x86_64`          | 413 (413) | 702 (710), 8 skipped            | 759 (768), 9 skipped            |
+| `qemu-x86_64-yoe-init` | 415 (415) | 718 (726), 8 skipped; 24 Alpine | 754 (763), 9 skipped; 24 Alpine |
+
+- **Hashes.** Every hash matches the baseline except 13 on Alpine
+  `qemu-x86_64-yoe-init`: `linux`, `linux-rpi5`, and the 11 images above them,
+  from step 6's change to what the kernel's sysroot holds.
+- **Skipped units.** A build with no targets now skips units whose dependencies
+  the distro does not provide, with a notice each. These had their missing
+  dependency dropped silently before. On Debian and Ubuntu: `docker-enable`,
+  `navidrome-enable`, `sshd-enable`, `python-hello`, `jetson-extlinux`,
+  `linux-tegra`, `nvidia-kernel-oot-dtb`, `tegra-bsp`; on Ubuntu also
+  `u-boot-beagleplay-r5`. None is in any image's closure.
+- **Load time.** A Debian `qemu-x86_64-yoe-init` dry run takes about 2.0 s,
+  against 2.1 s before the catalog change.
+- **Still to run.** The real builds and the boot and update runs under
+  Verification have not been run against the finished code. The Debian index
+  concurrency test needs `dpkg-deb` and did not run on the development host.
+
+Left for later work:
+
+- An image that sets no `distro` is evaluated for the project's effective distro
+  only, so `alpine:dev-image` does not exist in a Debian-default project.
+- A lower-priority definition that registers after a higher-priority one of the
+  same name is still not stored in the catalog.
+- The Debian index is several files, so an apt reader can see a new `Packages`
+  with an old `Release` while another unit of that distro refreshes the index.
+- The Starlark kwargs, `--distro`, `$DISTRO`, and directory names keep the word
+  "distro" (see Decisions).
 
 ## The fixpoint warning
 

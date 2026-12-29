@@ -1014,7 +1014,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, key 
 	// Debian image, .apk otherwise — so module-core's bash becomes a
 	// .deb in a Debian closure and a .apk in an Alpine closure. Feed
 	// passthrough units only ever appear in their own distro's closure,
-	// so EffectiveDistro matches their tag and the branch is unchanged
+	// so the build environment matches their tag and the branch is unchanged
 	// for them.
 	if unit.Class != "image" && unit.Class != "container" {
 		switch format {

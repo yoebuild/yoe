@@ -279,13 +279,13 @@ func TestUnitHash_SrcInputsCacheNeutral(t *testing.T) {
 	}
 }
 
-// TestUnitHash_EffectiveDistroDisambiguates confirms R14a's cache
+// TestUnitHash_EnvironmentDisambiguates confirms R14a's cache
 // disambiguation: the same source unit consumed by an alpine image and
 // a debian image must produce two distinct cache entries so each
 // consumer builds with its own libc. Without this, whichever image
 // builds first wins the cache and the second reads back wrong-libc
 // binaries. Backed by the gated effective_distro line in UnitHash.
-func TestUnitHash_EffectiveDistroDisambiguates(t *testing.T) {
+func TestUnitHash_EnvironmentDisambiguates(t *testing.T) {
 	u := &yoestar.Unit{
 		Environment: yoestar.AnyEnvironment,
 		Name:        "openssl", Version: "3.4.1", Class: "unit",
@@ -306,11 +306,11 @@ func TestUnitHash_EffectiveDistroDisambiguates(t *testing.T) {
 	}
 }
 
-// TestComputeAllHashes_EffectiveDistroFlowsThrough confirms the same
+// TestComputeAllHashes_EnvironmentFlowsThrough confirms the same
 // disambiguation applies at the closure level — the executor's
 // ComputeAllHashes call propagates effective distro into every unit's
 // hash so a mixed-distro build can keep both variants in cache.
-func TestComputeAllHashes_EffectiveDistroFlowsThrough(t *testing.T) {
+func TestComputeAllHashes_EnvironmentFlowsThrough(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
 		"zlib": {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 	})

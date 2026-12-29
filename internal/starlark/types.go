@@ -377,7 +377,7 @@ func (p *Project) ResolveProvidesForDistro(virtual string, distro Environment) s
 	return name
 }
 
-// EffectiveDistro returns the project's effective distro without an
+// EffectiveEnvironment returns the project's effective distro without an
 // image scope: DefaultEnvironmentOverride -> DefaultEnvironment -> error.
 //
 // Used by callers that operate on a single unit rather than an image

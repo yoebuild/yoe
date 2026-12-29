@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestEffectiveDistroForImage_Cascade(t *testing.T) {
+func TestResolveTarget_ImageCascade(t *testing.T) {
 	cases := []struct {
 		name            string
 		imageDistro     string
@@ -65,7 +65,7 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 	}
 }
 
-func TestEffectiveDistroForImage_NotAnImage(t *testing.T) {
+func TestResolveTarget_ImageNotAnImage(t *testing.T) {
 	p := &Project{
 		Catalog: moduleCatalog(map[string]map[string]*Unit{"": {
 			"foo": {Environment: AnyEnvironment, Name: "foo", Class: "unit"},
@@ -76,20 +76,20 @@ func TestEffectiveDistroForImage_NotAnImage(t *testing.T) {
 	}
 }
 
-func TestEffectiveDistroForImage_Missing(t *testing.T) {
+func TestResolveTarget_ImageMissing(t *testing.T) {
 	p := &Project{Catalog: moduleCatalog(map[string]map[string]*Unit{"": {}})}
 	if _, err := targetEnvironment(p, "absent"); err == nil {
 		t.Fatal("expected error for missing image")
 	}
 }
 
-// TestEffectiveDistroForImage_PrefersProjectDistroVariant: when two
+// TestResolveTarget_ImagePrefersProjectDistroVariant: when two
 // modules ship same-named images, the variant matching the project's
 // effective distro wins over module priority. Without this, an alpine
 // project with module-debian also loaded would resolve `dev-image` to
 // debian.dev-image (higher module index) and `yoe build dev-image`
 // would silently build the wrong backend.
-func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
+func TestResolveTarget_ImagePrefersProjectDistroVariant(t *testing.T) {
 	p := &Project{
 		DefaultEnvironment: "alpine",
 		Catalog: moduleCatalog(map[string]map[string]*Unit{
@@ -121,12 +121,12 @@ func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 	}
 }
 
-// TestEffectiveDistroForImage_CrossDistroFallback: a project default
+// TestResolveTarget_ImageCrossDistroFallback: a project default
 // of "alpine" with no alpine variant of the named image (only debian
 // ships it) falls back to the highest-priority image of that name. The user named a
 // debian-only image deliberately; the cascade should land on its
 // distro instead of erroring.
-func TestEffectiveDistroForImage_CrossDistroFallback(t *testing.T) {
+func TestResolveTarget_ImageCrossDistroFallback(t *testing.T) {
 	p := &Project{
 		DefaultEnvironment: "alpine",
 		Catalog: moduleCatalog(map[string]map[string]*Unit{
