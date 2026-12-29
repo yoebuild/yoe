@@ -373,6 +373,10 @@ dependencies (recursively), (c) source inputs (commit sha / tarball digest), and
 `internal/resolve/hash.go`'s `UnitHash`, called per-image with the image's
 effective distro.
 
+An image's hash also covers the hashes of the packages it installs, so an image
+is rebuilt when any of them changes, even if the package was built earlier on
+its own.
+
 An image's effective distro is resolved through a three-level cascade: the
 image's own `distro = "..."` field wins if set; otherwise the project's
 `local.star` `default_distro_override` (per-developer, not committed) wins if

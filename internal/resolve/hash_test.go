@@ -338,3 +338,51 @@ func TestUnitHash_SrcInputsChangesHash(t *testing.T) {
 		t.Error("hash should differ between clean dev and dev-dirty for the same HEAD")
 	}
 }
+
+// TestComputeAllHashes_ImageFollowsPackages checks that an image's hash
+// changes with the packages it installs, including one reached through a
+// virtual name, and does not change with unrelated units.
+func TestComputeAllHashes_ImageFollowsPackages(t *testing.T) {
+	compute := func(changed string) map[string]string {
+		t.Helper()
+		units := map[string]*yoestar.Unit{
+			"lib":     {Name: "lib", Class: "unit"},
+			"app":     {Name: "app", Class: "unit", Deps: []string{"lib"}},
+			"linux-x": {Name: "linux-x", Class: "unit", Provides: []string{"linux"}},
+			"other":   {Name: "other", Class: "unit"},
+			"img":     {Name: "img", Class: "image", Artifacts: []string{"app", "linux"}},
+		}
+		for name, u := range units {
+			u.Version = "1"
+			if name == changed {
+				u.Version = "2"
+			}
+		}
+		proj := makeProject(units)
+		proj.Provides = map[string]string{"linux": "linux-x"}
+		dag, err := BuildDAG(proj, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes, err := ComputeAllHashes(dag, "x86_64", "qemu", nil, "alpine")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hashes
+	}
+
+	base := compute("")
+	for _, tc := range []struct {
+		changed string
+		want    bool
+	}{
+		{"app", true},
+		{"lib", true}, // reaches the image through app
+		{"linux-x", true},
+		{"other", false},
+	} {
+		if got := compute(tc.changed)["img"] != base["img"]; got != tc.want {
+			t.Errorf("changing %s: image hash changed = %v, want %v", tc.changed, got, tc.want)
+		}
+	}
+}

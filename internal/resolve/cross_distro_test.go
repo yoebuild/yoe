@@ -120,7 +120,7 @@ func TestComputeAllHashes_CrossDistroDeps(t *testing.T) {
 	u := crossProject().DistroViews["debian"]["linux"]
 	want := unitHash(u, "x86_64:qemu", map[string]string{"toolchain": toolchain}, "", "debian",
 		[]yoestar.CrossDep{{Distro: "alpine", Unit: "yoe-initramfs"}},
-		map[string]string{"alpine:yoe-initramfs": alp["yoe-initramfs"]}, nil)
+		map[string]string{"alpine:yoe-initramfs": alp["yoe-initramfs"]}, nil, nil)
 	if base["linux"] != want {
 		t.Errorf("debian linux hash does not use the Alpine build's hash of yoe-initramfs")
 	}
