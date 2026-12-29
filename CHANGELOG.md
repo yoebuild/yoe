@@ -36,6 +36,9 @@ and this project adheres to
   been in dev mode and switched back could stay on its old branch. Modules still
   in dev mode now show a warning when their branch differs from the project's
   `ref`.
+- **`ctrl-t` works in the serial console after other terminal programs.** A
+  program that left the terminal in an enhanced keyboard mode could stop
+  `ctrl-t q` from detaching and garble control keys sent to the board.
 
 ## [0.16.0] - 2026-12-26
 
