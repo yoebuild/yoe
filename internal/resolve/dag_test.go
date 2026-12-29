@@ -15,9 +15,9 @@ func makeProject(units map[string]*yoestar.Unit) *yoestar.Project {
 
 func TestBuildDAG(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"zlib":    {Name: "zlib", Deps: nil},
-		"openssl": {Name: "openssl", Deps: []string{"zlib"}},
-		"openssh": {Name: "openssh", Deps: []string{"zlib", "openssl"}},
+		"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Deps: nil},
+		"openssl": {Environment: yoestar.AnyEnvironment, Name: "openssl", Deps: []string{"zlib"}},
+		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"zlib", "openssl"}},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -43,8 +43,8 @@ func TestBuildDAG_ContainerIsImplicitDep(t *testing.T) {
 	// without an implicit edge the container is never scheduled and the
 	// docker run fails on a missing image.
 	proj := makeProject(map[string]*yoestar.Unit{
-		"toolchain-musl": {Name: "toolchain-musl", Class: "container"},
-		"musl":           {Name: "musl", Deps: nil, Container: "toolchain-musl"},
+		"toolchain-musl": {Environment: yoestar.AnyEnvironment, Name: "toolchain-musl", Class: "container"},
+		"musl":           {Environment: yoestar.AnyEnvironment, Name: "musl", Deps: nil, Container: "toolchain-musl"},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -79,7 +79,7 @@ func TestBuildDAG_ExternalContainerImageNotADep(t *testing.T) {
 	// must not become a dependency edge — and must not error as a missing
 	// dep.
 	proj := makeProject(map[string]*yoestar.Unit{
-		"hello": {Name: "hello", Deps: nil, Container: "golang:1.24"},
+		"hello": {Environment: yoestar.AnyEnvironment, Name: "hello", Deps: nil, Container: "golang:1.24"},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -100,8 +100,8 @@ func TestBuildDAG_ContainerDepDeduped(t *testing.T) {
 	// must not get a duplicate edge (TopologicalSort in-degree bookkeeping
 	// would otherwise corrupt).
 	proj := makeProject(map[string]*yoestar.Unit{
-		"toolchain-musl": {Name: "toolchain-musl", Class: "container"},
-		"gcc":            {Name: "gcc", Deps: []string{"toolchain-musl"}, Container: "toolchain-musl"},
+		"toolchain-musl": {Environment: yoestar.AnyEnvironment, Name: "toolchain-musl", Class: "container"},
+		"gcc":            {Environment: yoestar.AnyEnvironment, Name: "gcc", Deps: []string{"toolchain-musl"}, Container: "toolchain-musl"},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -124,7 +124,7 @@ func TestBuildDAG_ContainerUnitNoSelfDep(t *testing.T) {
 	// A container unit must not depend on itself even if something odd
 	// sets its container field to its own name.
 	proj := makeProject(map[string]*yoestar.Unit{
-		"toolchain-musl": {Name: "toolchain-musl", Class: "container", Container: "toolchain-musl"},
+		"toolchain-musl": {Environment: yoestar.AnyEnvironment, Name: "toolchain-musl", Class: "container", Container: "toolchain-musl"},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -141,7 +141,7 @@ func TestBuildDAG_ContainerUnitNoSelfDep(t *testing.T) {
 
 func TestBuildDAG_MissingDep(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"openssh": {Name: "openssh", Deps: []string{"nonexistent"}},
+		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"nonexistent"}},
 	})
 
 	_, err := BuildDAG(proj, "")
@@ -155,10 +155,10 @@ func TestBuildDAG_MissingDep(t *testing.T) {
 
 func TestTopologicalSort(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"zlib":    {Name: "zlib", Deps: nil},
-		"openssl": {Name: "openssl", Deps: []string{"zlib"}},
-		"openssh": {Name: "openssh", Deps: []string{"zlib", "openssl"}},
-		"myapp":   {Name: "myapp", Deps: []string{"openssh"}},
+		"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Deps: nil},
+		"openssl": {Environment: yoestar.AnyEnvironment, Name: "openssl", Deps: []string{"zlib"}},
+		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"zlib", "openssl"}},
+		"myapp":   {Environment: yoestar.AnyEnvironment, Name: "myapp", Deps: []string{"openssh"}},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -196,9 +196,9 @@ func TestTopologicalSort(t *testing.T) {
 
 func TestTopologicalSort_Cycle(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"a": {Name: "a", Deps: []string{"b"}},
-		"b": {Name: "b", Deps: []string{"c"}},
-		"c": {Name: "c", Deps: []string{"a"}},
+		"a": {Environment: yoestar.AnyEnvironment, Name: "a", Deps: []string{"b"}},
+		"b": {Environment: yoestar.AnyEnvironment, Name: "b", Deps: []string{"c"}},
+		"c": {Environment: yoestar.AnyEnvironment, Name: "c", Deps: []string{"a"}},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -217,9 +217,9 @@ func TestTopologicalSort_Cycle(t *testing.T) {
 
 func TestTopologicalSort_NoDeps(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"a": {Name: "a", Deps: nil},
-		"b": {Name: "b", Deps: nil},
-		"c": {Name: "c", Deps: nil},
+		"a": {Environment: yoestar.AnyEnvironment, Name: "a", Deps: nil},
+		"b": {Environment: yoestar.AnyEnvironment, Name: "b", Deps: nil},
+		"c": {Environment: yoestar.AnyEnvironment, Name: "c", Deps: nil},
 	})
 
 	dag, err := BuildDAG(proj, "")
@@ -239,9 +239,9 @@ func TestTopologicalSort_NoDeps(t *testing.T) {
 
 func TestDepsOf(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"zlib":    {Name: "zlib", Deps: nil},
-		"openssl": {Name: "openssl", Deps: []string{"zlib"}},
-		"openssh": {Name: "openssh", Deps: []string{"openssl"}},
+		"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Deps: nil},
+		"openssl": {Environment: yoestar.AnyEnvironment, Name: "openssl", Deps: []string{"zlib"}},
+		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"openssl"}},
 	})
 
 	dag, _ := BuildDAG(proj, "")
@@ -259,10 +259,10 @@ func TestDepsOf(t *testing.T) {
 
 func TestRdepsOf(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"zlib":    {Name: "zlib", Deps: nil},
-		"openssl": {Name: "openssl", Deps: []string{"zlib"}},
-		"openssh": {Name: "openssh", Deps: []string{"openssl"}},
-		"curl":    {Name: "curl", Deps: []string{"openssl"}},
+		"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Deps: nil},
+		"openssl": {Environment: yoestar.AnyEnvironment, Name: "openssl", Deps: []string{"zlib"}},
+		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Deps: []string{"openssl"}},
+		"curl":    {Environment: yoestar.AnyEnvironment, Name: "curl", Deps: []string{"openssl"}},
 	})
 
 	dag, _ := BuildDAG(proj, "")

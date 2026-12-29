@@ -38,11 +38,11 @@ func RepoDir(proj *yoestar.Project, projectDir string) string {
 //
 // An empty distro is a programmer error and panics — every emitter
 // and image-assembly consumer knows which backend it's targeting.
-func RepoDistroDir(proj *yoestar.Project, projectDir, distro string) string {
+func RepoDistroDir(proj *yoestar.Project, projectDir string, distro yoestar.Environment) string {
 	if distro == "" {
 		panic("RepoDistroDir: distro must not be empty (R14)")
 	}
-	return filepath.Join(RepoDir(proj, projectDir), distro)
+	return filepath.Join(RepoDir(proj, projectDir), string(distro))
 }
 
 // apkPublishMu serializes Publish across goroutines. Parallel unit builds

@@ -40,6 +40,7 @@ func TestAPKRoundTripWithUpstreamApk(t *testing.T) {
 
 	out := filepath.Join(tmp, "out")
 	unit := &yoestar.Unit{
+		Environment: yoestar.AnyEnvironment,
 		Name:        "hello",
 		Version:     "1.0.0",
 		License:     "MIT",
@@ -108,6 +109,7 @@ func TestAPKRepoInstallWithUpstreamApk(t *testing.T) {
 	}
 	out := filepath.Join(tmp, "out")
 	unit := &yoestar.Unit{
+		Environment: yoestar.AnyEnvironment,
 		Name:        "hello",
 		Version:     "1.0.0",
 		License:     "MIT",
@@ -186,6 +188,7 @@ func TestAPKSignedRepoInstallWithUpstreamApk(t *testing.T) {
 	}
 	out := filepath.Join(tmp, "out")
 	unit := &yoestar.Unit{
+		Environment: yoestar.AnyEnvironment,
 		Name:        "hello",
 		Version:     "1.0.0",
 		License:     "MIT",

@@ -8,16 +8,16 @@ import (
 
 func depProject() *yoestar.Project {
 	return &yoestar.Project{
-		// DefaultDistro must be set so the runtime-closure walker has
+		// DefaultEnvironment must be set so the runtime-closure walker has
 		// a distro to filter against (R21a). All test units are
 		// untagged, so the filter is a no-op here.
-		DefaultDistro: "alpine",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-			"toolchain-musl": {Name: "toolchain-musl", Class: "container"},
-			"zlib":           {Name: "zlib", Class: "unit", Deps: []string{"toolchain-musl"}},
-			"openssl":        {Name: "openssl", Class: "unit", Deps: []string{"zlib", "toolchain-musl"}, RuntimeDeps: []string{"zlib"}},
-			"apk-tools":      {Name: "apk-tools", Class: "unit", Deps: []string{"openssl", "zlib", "toolchain-musl"}, RuntimeDeps: []string{"openssl", "zlib"}},
-			"base-image":     {Name: "base-image", Class: "image", Artifacts: []string{"openssl", "apk-tools"}},
+			"toolchain-musl": {Environment: yoestar.AnyEnvironment, Name: "toolchain-musl", Class: "container"},
+			"zlib":           {Environment: yoestar.AnyEnvironment, Name: "zlib", Class: "unit", Deps: []string{"toolchain-musl"}},
+			"openssl":        {Environment: yoestar.AnyEnvironment, Name: "openssl", Class: "unit", Deps: []string{"zlib", "toolchain-musl"}, RuntimeDeps: []string{"zlib"}},
+			"apk-tools":      {Environment: yoestar.AnyEnvironment, Name: "apk-tools", Class: "unit", Deps: []string{"openssl", "zlib", "toolchain-musl"}, RuntimeDeps: []string{"openssl", "zlib"}},
+			"base-image":     {Environment: yoestar.AnyEnvironment, Name: "base-image", Class: "image", Artifacts: []string{"openssl", "apk-tools"}},
 		}},
 		Provides: map[string]string{},
 	}
@@ -46,8 +46,8 @@ func TestClosure_BuildDeps(t *testing.T) {
 
 func TestClosure_RuntimeDepsViaProvides(t *testing.T) {
 	proj := depProject()
-	proj.UnitsByModule[""]["libcrypto3"] = &yoestar.Unit{Name: "libcrypto3"}
-	proj.UnitsByModule[""]["consumer"] = &yoestar.Unit{Name: "consumer", RuntimeDeps: []string{"libcrypto3"}}
+	proj.UnitsByModule[""]["libcrypto3"] = &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "libcrypto3"}
+	proj.UnitsByModule[""]["consumer"] = &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "consumer", RuntimeDeps: []string{"libcrypto3"}}
 	proj.Provides["libcrypto3"] = "openssl"
 	got := BuildInClosure(proj, "consumer")
 	if !got["openssl"] {
@@ -70,8 +70,8 @@ func TestClosure_ImageArtifacts(t *testing.T) {
 
 func TestClosure_Cycle(t *testing.T) {
 	proj := &yoestar.Project{UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-		"a": {Name: "a", Deps: []string{"b"}},
-		"b": {Name: "b", Deps: []string{"a"}},
+		"a": {Environment: yoestar.AnyEnvironment, Name: "a", Deps: []string{"b"}},
+		"b": {Environment: yoestar.AnyEnvironment, Name: "b", Deps: []string{"a"}},
 	}}}
 	got := BuildInClosure(proj, "a")
 	if !got["a"] || !got["b"] || len(got) != 2 {
@@ -96,17 +96,17 @@ func TestClosure_MissingRoot(t *testing.T) {
 // closures.
 func TestClosure_VirtualResolutionIsDistroAware(t *testing.T) {
 	proj := &yoestar.Project{
-		DefaultDistro: "debian",
+		DefaultEnvironment: "debian",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{
 			"alpine.main": {
-				"toolchain-musl": {Name: "toolchain-musl", Class: "container", Distro: "alpine", Module: "alpine.main", ModuleIndex: -1, Provides: []string{"toolchain"}},
+				"toolchain-musl": {Name: "toolchain-musl", Class: "container", Environment: "alpine", Module: "alpine.main", ModuleIndex: -1, Provides: []string{"toolchain"}},
 			},
 			"debian.main": {
-				"toolchain-glibc": {Name: "toolchain-glibc", Class: "container", Distro: "debian", Module: "debian.main", ModuleIndex: -2, Provides: []string{"toolchain"}},
+				"toolchain-glibc": {Name: "toolchain-glibc", Class: "container", Environment: "debian", Module: "debian.main", ModuleIndex: -2, Provides: []string{"toolchain"}},
 			},
 			"module-core": {
-				"consumer":  {Name: "consumer", Class: "unit", Deps: []string{"toolchain"}, ModuleIndex: 5},
-				"dev-image": {Name: "dev-image", Class: "image", Distro: "debian", Artifacts: []string{"consumer"}, ModuleIndex: 5},
+				"consumer":  {Environment: yoestar.AnyEnvironment, Name: "consumer", Class: "unit", Deps: []string{"toolchain"}, ModuleIndex: 5},
+				"dev-image": {Name: "dev-image", Class: "image", Environment: "debian", Artifacts: []string{"consumer"}, ModuleIndex: 5},
 			},
 		},
 		// Mimic the loader: the global wins by registration order;
@@ -115,13 +115,13 @@ func TestClosure_VirtualResolutionIsDistroAware(t *testing.T) {
 		// pull toolchain-musl into the debian closure.
 		Provides: map[string]string{"toolchain": "toolchain-musl"},
 	}
-	proj.DistroViews = map[string]map[string]*yoestar.Unit{}
+	proj.DistroViews = map[yoestar.Environment]map[string]*yoestar.Unit{}
 	// Hand-build the per-distro views since we're not running the loader.
-	for _, distro := range []string{"alpine", "debian"} {
+	for _, distro := range []yoestar.Environment{"alpine", "debian"} {
 		view := map[string]*yoestar.Unit{}
 		for _, byName := range proj.UnitsByModule {
 			for n, u := range byName {
-				if u.Distro == "" || u.Distro == distro {
+				if u.Environment.Serves(distro) {
 					if cur, ok := view[n]; !ok || u.ModuleIndex > cur.ModuleIndex {
 						view[n] = u
 					}
@@ -153,18 +153,18 @@ func TestClosure_VirtualResolutionIsDistroAware(t *testing.T) {
 // miss. After the fix the closure expands python3's runtime deps and
 // LookupUnit self-heals from the catalog.
 func TestClosure_ImageArtifactRuntimeDeps_ViewMiss(t *testing.T) {
-	libexpat := &yoestar.Unit{Name: "libexpat", Class: "unit", Distro: "alpine", Module: "alpine.main"}
-	python3 := &yoestar.Unit{Name: "python3", Class: "unit", Distro: "alpine", Module: "alpine.main", RuntimeDeps: []string{"libexpat"}}
-	baseImage := &yoestar.Unit{Name: "base-image", Class: "image", Distro: "alpine", Module: "core",
+	libexpat := &yoestar.Unit{Name: "libexpat", Class: "unit", Environment: "alpine", Module: "alpine.main"}
+	python3 := &yoestar.Unit{Name: "python3", Class: "unit", Environment: "alpine", Module: "alpine.main", RuntimeDeps: []string{"libexpat"}}
+	baseImage := &yoestar.Unit{Name: "base-image", Class: "image", Environment: "alpine", Module: "core",
 		// python3 present, but its runtime closure was NOT flattened in.
 		Artifacts: []string{"python3"}}
 	proj := &yoestar.Project{
-		DefaultDistro: "alpine",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{
 			"alpine.main": {"python3": python3, "libexpat": libexpat},
 			"core":        {"base-image": baseImage},
 		},
-		DistroViews: map[string]map[string]*yoestar.Unit{
+		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
 			// Frozen view built before libexpat materialized.
 			"alpine": {"python3": python3, "base-image": baseImage},
 		},

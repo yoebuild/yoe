@@ -17,12 +17,12 @@ type LoadOption func(*loadConfig)
 
 type loadConfig struct {
 	moduleSync             func([]ModuleRef, io.Writer) error
-	machine                string // override default machine before evaluating units/images
-	distroOverride         string // override default_distro_override before evaluating units/images
-	projectFile            string // alternative project file (instead of PROJECT.star)
-	machinesOnly           bool   // stop after machines; skip modules, containers, units, images
-	showShadows            bool   // emit shadow / provides-override notices (default off)
-	allowDuplicateProvides bool   // accept multiple intra-module providers of the same virtual
+	machine                string      // override default machine before evaluating units/images
+	distroOverride         Environment // override default_distro_override before evaluating units/images
+	projectFile            string      // alternative project file (instead of PROJECT.star)
+	machinesOnly           bool        // stop after machines; skip modules, containers, units, images
+	showShadows            bool        // emit shadow / provides-override notices (default off)
+	allowDuplicateProvides bool        // accept multiple intra-module providers of the same virtual
 	extraBuiltins          []extraBuiltin
 }
 
@@ -76,7 +76,7 @@ func WithMachinesOnly() LoadOption {
 // effective-distro cascade (image.distro -> default_distro_override ->
 // default_distro). Setting it afterward leaves the closure baked against the
 // wrong distro. This sits at the local.star override level and wins over it.
-func WithDistroOverride(distro string) LoadOption {
+func WithDistroOverride(distro Environment) LoadOption {
 	return func(c *loadConfig) { c.distroOverride = distro }
 }
 
@@ -259,7 +259,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	}
 
 	// Layer local.star's per-developer overrides on top of the
-	// project's committed defaults. DefaultDistroOverride is applied
+	// project's committed defaults. DefaultEnvironmentOverride is applied
 	// here, before units and images evaluate; the image override is
 	// applied at the end of the load, once the catalog exists to
 	// validate the name against. The remaining fields (machine,
@@ -270,8 +270,8 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 		proj.Root = root
 		if ov, err := LoadLocalOverrides(root); err == nil {
 			localOv = ov
-			if ov.DefaultDistroOverride != "" {
-				proj.DefaultDistroOverride = ov.DefaultDistroOverride
+			if ov.DefaultEnvironmentOverride != "" {
+				proj.DefaultEnvironmentOverride = ov.DefaultEnvironmentOverride
 			}
 		}
 		// A per-invocation --distro flag wins over local.star's
@@ -279,7 +279,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 		// units/images are evaluated) so image() resolves its
 		// distro_artifacts branch against the requested distro.
 		if cfg.distroOverride != "" {
-			proj.DefaultDistroOverride = cfg.distroOverride
+			proj.DefaultEnvironmentOverride = cfg.distroOverride
 		}
 	}
 
@@ -406,13 +406,13 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	}
 
 	var (
-		defaultDistro         string
-		defaultDistroOverride string
+		defaultDistro         Environment
+		defaultDistroOverride Environment
 		updateSigningKey      string
 	)
 	if proj := eng.Project(); proj != nil {
-		defaultDistro = proj.DefaultDistro
-		defaultDistroOverride = proj.DefaultDistroOverride
+		defaultDistro = proj.DefaultEnvironment
+		defaultDistroOverride = proj.DefaultEnvironmentOverride
 		updateSigningKey = proj.UpdateSigningKey
 	}
 	ctxFields := starlark.StringDict{
@@ -525,7 +525,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 				// The single-keyed proj.Provides table picks one as the
 				// global default; the distro-aware lookup overrides it
 				// per-walk.
-				if existingUnit != nil && u.Distro != "" && existingUnit.Distro != "" && u.Distro != existingUnit.Distro {
+				if existingUnit != nil && u.Environment.Decided() && existingUnit.Environment.Decided() && u.Environment != existingUnit.Environment {
 					continue
 				}
 				if existingUnit == nil || u.ModuleIndex == existingUnit.ModuleIndex {
@@ -694,13 +694,13 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// (e.g. py3-setuptools vs python3-setuptools). Without this, the
 	// first walk wins eng.units[name] for one distro and the other
 	// distro's BuildDAG silently drops the dep as missing.
-	distroSet := map[string]struct{}{}
+	distroSet := map[Environment]struct{}{}
 	if proj := eng.Project(); proj != nil {
-		if proj.DefaultDistro != "" {
-			distroSet[proj.DefaultDistro] = struct{}{}
+		if proj.DefaultEnvironment != "" {
+			distroSet[proj.DefaultEnvironment] = struct{}{}
 		}
-		if proj.DefaultDistroOverride != "" {
-			distroSet[proj.DefaultDistroOverride] = struct{}{}
+		if proj.DefaultEnvironmentOverride != "" {
+			distroSet[proj.DefaultEnvironmentOverride] = struct{}{}
 		}
 	}
 	// Scan every image variant in the per-module catalog, not just the
@@ -726,11 +726,11 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// not walk another distro here.
 	for _, byName := range eng.UnitsByModule() {
 		for _, u := range byName {
-			if u.Class == "image" && u.Distro != "" {
-				distroSet[u.Distro] = struct{}{}
+			if u.Class == "image" && u.Environment.Decided() {
+				distroSet[u.Environment] = struct{}{}
 			}
 			for d := range u.OutputDeps {
-				distroSet[d] = struct{}{}
+				distroSet[Environment(d)] = struct{}{}
 			}
 		}
 	}
@@ -833,21 +833,21 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 //
 // A distro is included in the result if any unit in UnitsByModule is
 // either untagged or tagged for that distro. The project's
-// DefaultDistro and DefaultDistroOverride are also included so
+// DefaultEnvironment and DefaultEnvironmentOverride are also included so
 // callers can rely on those keys existing even if no unit references
 // the distro yet.
-func buildDistroViews(proj *Project) map[string]map[string]*Unit {
+func buildDistroViews(proj *Project) map[Environment]map[string]*Unit {
 	if proj == nil {
 		return nil
 	}
 	// Collect every distinct distro seen across registered units, plus
 	// the project-level fallbacks.
-	distros := map[string]struct{}{}
-	if proj.DefaultDistro != "" {
-		distros[proj.DefaultDistro] = struct{}{}
+	distros := map[Environment]struct{}{}
+	if proj.DefaultEnvironment != "" {
+		distros[proj.DefaultEnvironment] = struct{}{}
 	}
-	if proj.DefaultDistroOverride != "" {
-		distros[proj.DefaultDistroOverride] = struct{}{}
+	if proj.DefaultEnvironmentOverride != "" {
+		distros[proj.DefaultEnvironmentOverride] = struct{}{}
 	}
 	for d := range proj.PreferModules {
 		distros[d] = struct{}{}
@@ -856,13 +856,13 @@ func buildDistroViews(proj *Project) map[string]map[string]*Unit {
 	for _, byName := range proj.UnitsByModule {
 		for name, u := range byName {
 			allNames[name] = struct{}{}
-			if u.Distro != "" {
-				distros[u.Distro] = struct{}{}
+			if u.Environment.Decided() {
+				distros[u.Environment] = struct{}{}
 			}
 		}
 	}
 
-	views := make(map[string]map[string]*Unit, len(distros))
+	views := make(map[Environment]map[string]*Unit, len(distros))
 	for distro := range distros {
 		view := make(map[string]*Unit, len(allNames))
 		for name := range allNames {
@@ -889,20 +889,20 @@ func buildDistroViews(proj *Project) map[string]map[string]*Unit {
 // Only tagged units are indexed. An untagged unit's provides serve every
 // distro and already live in the global proj.Provides table, which the
 // lookup falls through to.
-func buildProvidesViews(proj *Project) map[string]map[string]string {
+func buildProvidesViews(proj *Project) map[Environment]map[string]string {
 	if proj == nil {
 		return nil
 	}
-	views := map[string]map[string]string{}
+	views := map[Environment]map[string]string{}
 	for _, byName := range proj.UnitsByModule {
 		for _, u := range byName {
-			if u.Distro == "" || len(u.Provides) == 0 {
+			if !u.Environment.Decided() || len(u.Provides) == 0 {
 				continue
 			}
-			view := views[u.Distro]
+			view := views[u.Environment]
 			if view == nil {
 				view = map[string]string{}
-				views[u.Distro] = view
+				views[u.Environment] = view
 			}
 			for _, v := range u.Provides {
 				if v == "" {
@@ -923,7 +923,7 @@ func buildProvidesViews(proj *Project) map[string]map[string]string {
 // UnitsByModule. Applies prefer_modules pins first, then falls back
 // to module priority (highest ModuleIndex wins) + R21a visibility.
 // Returns nil when no candidate exists.
-func resolveForDistro(proj *Project, distro, name string) *Unit {
+func resolveForDistro(proj *Project, distro Environment, name string) *Unit {
 	// Pin check.
 	if pins, ok := proj.PreferModules[distro]; ok {
 		if pinned, ok := pins[name]; ok && pinned != "" {
@@ -956,14 +956,11 @@ func resolveForDistro(proj *Project, distro, name string) *Unit {
 // can't import a private walker helper without rearranging).
 // Untagged units are visible to every distro; tagged units only
 // their own.
-func unitVisibleToDistro(u *Unit, distro string) bool {
+func unitVisibleToDistro(u *Unit, distro Environment) bool {
 	if u == nil {
 		return false
 	}
-	if distro == "" {
-		return true
-	}
-	return u.Distro == "" || u.Distro == distro
+	return u.Environment.Serves(distro)
 }
 
 // validatePreferModules walks proj.PreferModules and errors when a
@@ -996,7 +993,7 @@ func validatePreferModules(proj *Project) error {
 // the helpful fixit instead of a confusing "unresolved name" from
 // the closure walk). Walks the nested-per-distro shape and errors on
 // the first pin whose module name doesn't appear in the known set.
-func preflightPreferModules(prefer map[string]map[string]string, known map[string]struct{}) error {
+func preflightPreferModules(prefer map[Environment]map[string]string, known map[string]struct{}) error {
 	for distro, pins := range prefer {
 		for unit, modName := range pins {
 			if modName == "" {

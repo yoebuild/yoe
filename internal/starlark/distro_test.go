@@ -39,13 +39,13 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &Project{
-				DefaultDistro:         tc.projectDistro,
-				DefaultDistroOverride: tc.overrideDistro,
+				DefaultEnvironment:         Environment(tc.projectDistro),
+				DefaultEnvironmentOverride: Environment(tc.overrideDistro),
 				UnitsByModule: map[string]map[string]*Unit{"": {
-					"img": {Name: "img", Class: "image", Distro: tc.imageDistro},
+					"img": {Name: "img", Class: "image", Environment: TagEnvironment(tc.imageDistro)},
 				}},
 			}
-			got, err := p.EffectiveDistroForImage("img")
+			got, err := p.EffectiveEnvironmentForImage("img")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("expected error; got distro %q", got)
@@ -58,7 +58,7 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got != tc.wantDistro {
+			if string(got) != tc.wantDistro {
 				t.Errorf("got %q, want %q", got, tc.wantDistro)
 			}
 		})
@@ -68,17 +68,17 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 func TestEffectiveDistroForImage_NotAnImage(t *testing.T) {
 	p := &Project{
 		UnitsByModule: map[string]map[string]*Unit{"": {
-			"foo": {Name: "foo", Class: "unit"},
+			"foo": {Environment: AnyEnvironment, Name: "foo", Class: "unit"},
 		}},
 	}
-	if _, err := p.EffectiveDistroForImage("foo"); err == nil {
+	if _, err := p.EffectiveEnvironmentForImage("foo"); err == nil {
 		t.Fatal("expected error for non-image unit")
 	}
 }
 
 func TestEffectiveDistroForImage_Missing(t *testing.T) {
 	p := &Project{UnitsByModule: map[string]map[string]*Unit{"": {}}}
-	if _, err := p.EffectiveDistroForImage("absent"); err == nil {
+	if _, err := p.EffectiveEnvironmentForImage("absent"); err == nil {
 		t.Fatal("expected error for missing image")
 	}
 }
@@ -91,18 +91,18 @@ func TestEffectiveDistroForImage_Missing(t *testing.T) {
 // would silently build the wrong backend.
 func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 	p := &Project{
-		DefaultDistro: "alpine",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*Unit{
 			"alpine.main": {
-				"dev-image": {Name: "dev-image", Class: "image", Distro: "alpine", Module: "alpine.main", ModuleIndex: 1},
+				"dev-image": {Name: "dev-image", Class: "image", Environment: "alpine", Module: "alpine.main", ModuleIndex: 1},
 			},
 			"debian.main": {
-				"dev-image": {Name: "dev-image", Class: "image", Distro: "debian", Module: "debian.main", ModuleIndex: 2},
+				"dev-image": {Name: "dev-image", Class: "image", Environment: "debian", Module: "debian.main", ModuleIndex: 2},
 			},
 		},
 	}
 	p.DistroViews = buildDistroViews(p)
-	got, err := p.EffectiveDistroForImage("dev-image")
+	got, err := p.EffectiveEnvironmentForImage("dev-image")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -112,8 +112,8 @@ func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 
 	// Override flips it: debian project with same modules now picks
 	// debian.dev-image even though module-alpine still ships its own.
-	p.DefaultDistroOverride = "debian"
-	got, err = p.EffectiveDistroForImage("dev-image")
+	p.DefaultEnvironmentOverride = "debian"
+	got, err = p.EffectiveEnvironmentForImage("dev-image")
 	if err != nil {
 		t.Fatalf("unexpected error after override: %v", err)
 	}
@@ -129,15 +129,15 @@ func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 // distro instead of erroring.
 func TestEffectiveDistroForImage_CrossDistroFallback(t *testing.T) {
 	p := &Project{
-		DefaultDistro: "alpine",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*Unit{
 			"debian.main": {
-				"debian-only-image": {Name: "debian-only-image", Class: "image", Distro: "debian", Module: "debian.main", ModuleIndex: 2},
+				"debian-only-image": {Name: "debian-only-image", Class: "image", Environment: "debian", Module: "debian.main", ModuleIndex: 2},
 			},
 		},
 	}
 	p.DistroViews = buildDistroViews(p)
-	got, err := p.EffectiveDistroForImage("debian-only-image")
+	got, err := p.EffectiveEnvironmentForImage("debian-only-image")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

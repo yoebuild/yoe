@@ -155,10 +155,11 @@ func TestSkippedImagesDoNotPerturbResolution(t *testing.T) {
 // the moment it landed and force a full rebuild.
 func TestUnbuildableMarkerIsCacheNeutral(t *testing.T) {
 	base := &yoestar.Unit{
-		Name:    "some-image",
-		Version: "1.0",
-		Class:   "image",
-		Tasks:   []yoestar.Task{{Name: "rootfs", Steps: []yoestar.Step{{Command: "true"}}}},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "some-image",
+		Version:     "1.0",
+		Class:       "image",
+		Tasks:       []yoestar.Task{{Name: "rootfs", Steps: []yoestar.Step{{Command: "true"}}}},
 	}
 	before := UnitHash(base, "arm64", nil, "", "alpine", nil)
 
@@ -181,7 +182,7 @@ func TestDescribe_UnbuildableImage(t *testing.T) {
 		Name: "compat",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
 			"bun-image": {
-				Name: "bun-image", Version: "1.0", Class: "image", Distro: "alpine",
+				Name: "bun-image", Version: "1.0", Class: "image", Environment: "alpine",
 				UnbuildableMachine:   "arduino-uno-q",
 				MachineKernelDistros: []string{"debian"},
 			},
@@ -189,7 +190,7 @@ func TestDescribe_UnbuildableImage(t *testing.T) {
 	}
 
 	var buf strings.Builder
-	if err := Describe(&buf, proj, "bun-image", DescribeOptions{Arch: "arm64", Distro: "alpine"}); err != nil {
+	if err := Describe(&buf, proj, "bun-image", DescribeOptions{Arch: "arm64", Environment: "alpine"}); err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
 	out := buf.String()

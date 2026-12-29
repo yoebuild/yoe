@@ -156,7 +156,7 @@ func RunQEMU(proj *yoestar.Project, unitName, machineName, projectDir string, op
 	}
 
 	// Find the built image
-	distro, err := proj.EffectiveDistroForImage(unitName)
+	distro, err := proj.EffectiveEnvironmentForImage(unitName)
 	if err != nil {
 		return fmt.Errorf("resolving distro for %q: %w", unitName, err)
 	}

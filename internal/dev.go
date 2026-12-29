@@ -157,7 +157,7 @@ func DevStatus(projectDir string, w io.Writer) error {
 	// whichever has more.
 	type entry struct {
 		count  string
-		distro string
+		distro yoestar.Environment
 	}
 	byUnit := map[string]entry{}
 	for _, gitPath := range matches {
@@ -178,7 +178,7 @@ func DevStatus(projectDir string, w io.Writer) error {
 			continue
 		}
 		if prev, ok := byUnit[name]; !ok || count > prev.count {
-			byUnit[name] = entry{count: count, distro: distroDir}
+			byUnit[name] = entry{count: count, distro: yoestar.Environment(distroDir)}
 		}
 	}
 
@@ -220,7 +220,7 @@ func findUnitSrcDir(projectDir, unitName string) (string, error) {
 // distro is a programmer error and panics — every dev-mode entry point
 // resolves the consuming image's effective distro before it gets here,
 // and a build dir without one would silently point somewhere else.
-func devSrcDir(projectDir, scopeDir, unitName, distro string) string {
+func devSrcDir(projectDir, scopeDir, unitName string, distro yoestar.Environment) string {
 	if distro == "" {
 		panic("devSrcDir: distro must not be empty")
 	}
@@ -264,7 +264,7 @@ type DevUpstreamOpts struct {
 //
 // Branch-only (Branch set, Tag empty) is malformed: tag is the pin, branch
 // only tracks dev. Returns an error before touching git.
-func DevToUpstream(projectDir, scopeDir, distro string, unit *yoestar.Unit, opts DevUpstreamOpts) error {
+func DevToUpstream(projectDir, scopeDir string, distro yoestar.Environment, unit *yoestar.Unit, opts DevUpstreamOpts) error {
 	srcDir := devSrcDir(projectDir, scopeDir, unit.Name, distro)
 	if _, err := os.Stat(filepath.Join(srcDir, ".git")); err != nil {
 		return fmt.Errorf("DevToUpstream: %s is not a git repo — build the unit first", srcDir)
@@ -386,7 +386,7 @@ func devPinnedRef(unit *yoestar.Unit) string {
 // beyond `upstream` or uncommitted edits in the work tree — the caller
 // (TUI or CLI) is responsible for surfacing a confirmation to the user
 // when local work is at stake.
-func DevToPin(projectDir, scopeDir, distro string, unit *yoestar.Unit, force bool) error {
+func DevToPin(projectDir, scopeDir string, distro yoestar.Environment, unit *yoestar.Unit, force bool) error {
 	srcDir := devSrcDir(projectDir, scopeDir, unit.Name, distro)
 	// Refuse to touch anything if srcDir isn't a self-contained git
 	// repo. Without this guard, git commands run with cmd.Dir=srcDir
@@ -447,7 +447,7 @@ func DevToPin(projectDir, scopeDir, distro string, unit *yoestar.Unit, force boo
 // unit. Returns StateEmpty when the meta file is missing or
 // unreadable — the caller passes that to DetectState, which falls
 // back to the origin-remote heuristic.
-func readUnitSourceState(projectDir, scopeDir, unitName, distro string) source.State {
+func readUnitSourceState(projectDir, scopeDir, unitName string, distro yoestar.Environment) source.State {
 	meta := build.ReadMeta(build.UnitBuildDir(projectDir, scopeDir, unitName, distro))
 	if meta == nil {
 		return source.StateEmpty
@@ -459,7 +459,7 @@ func readUnitSourceState(projectDir, scopeDir, unitName, distro string) source.S
 // build dir, leaving every other meta field intact. Used by DevTo*
 // to mark a unit as dev or clear it back to pin without re-running
 // the executor's full meta finalize.
-func writeUnitSourceState(projectDir, scopeDir, unitName, distro string, state source.State) error {
+func writeUnitSourceState(projectDir, scopeDir, unitName string, distro yoestar.Environment, state source.State) error {
 	buildDir := build.UnitBuildDir(projectDir, scopeDir, unitName, distro)
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		return err
@@ -495,7 +495,7 @@ func writeUnitSourceState(projectDir, scopeDir, unitName, distro string, state s
 // and the source-state column now agree on the new pin. The working
 // tree commit is unchanged; the user can toggle `u` to go back to dev
 // mode if they want to keep iterating from this point.
-func DevPromoteToPin(projectDir, scopeDir, distro string, unit *yoestar.Unit) error {
+func DevPromoteToPin(projectDir, scopeDir string, distro yoestar.Environment, unit *yoestar.Unit) error {
 	srcDir := devSrcDir(projectDir, scopeDir, unit.Name, distro)
 	state, _ := source.DetectState(srcDir, readUnitSourceState(projectDir, scopeDir, unit.Name, distro))
 	switch state {

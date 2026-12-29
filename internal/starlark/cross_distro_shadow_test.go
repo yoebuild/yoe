@@ -32,9 +32,9 @@ func TestRegisterUnit_CrossDistroSameNameCoexists(t *testing.T) {
 			t.Errorf("%s's dev-image is missing from the per-module catalog", mod)
 			continue
 		}
-		want := map[string]string{"module-debian": "debian", "module-ubuntu": "ubuntu"}[mod]
-		if u.Distro != want {
-			t.Errorf("%s's dev-image has distro %q, want %q", mod, u.Distro, want)
+		want := map[string]Environment{"module-debian": "debian", "module-ubuntu": "ubuntu"}[mod]
+		if u.Environment != want {
+			t.Errorf("%s's dev-image has distro %q, want %q", mod, u.Environment, want)
 		}
 	}
 

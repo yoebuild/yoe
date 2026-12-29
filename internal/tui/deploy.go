@@ -86,17 +86,17 @@ func (m model) startDeployCmd() tea.Cmd {
 		defer cancel()
 		// Build the runtime closure, not just the leaf unit, so the device's
 		// apk add can resolve every dep against the feed.
-		distro, err := proj.EffectiveDistro()
+		distro, err := proj.EffectiveEnvironment()
 		if err != nil {
 			return deployDoneMsg{err: fmt.Errorf("deploy: %w", err)}
 		}
 		closure := resolve.RuntimeClosure(proj, []string{unitName}, distro)
 		if err := build.BuildUnits(proj, closure, build.Options{
-			Ctx:             ctx,
-			ProjectDir:      projectDir,
-			Arch:            arch,
-			Machine:         machine,
-			EffectiveDistro: distro,
+			Ctx:         ctx,
+			ProjectDir:  projectDir,
+			Arch:        arch,
+			Machine:     machine,
+			Environment: distro,
 		}, buildOut); err != nil {
 			return deployDoneMsg{err: fmt.Errorf("build %s: %w", unitName, err)}
 		}
@@ -116,25 +116,34 @@ func (m model) startDeployCmd() tea.Cmd {
 			return deployDoneMsg{err: err}
 		}
 
-		installVerb := "apk del + apk add"
+		format, err := distro.PackageFormat()
+		if err != nil {
+			return deployDoneMsg{err: fmt.Errorf("deploy: %w", err)}
+		}
+		installVerb := ""
 		codename := ""
-		if yoestar.IsAptFamily(distro) {
+		switch format {
+		case yoestar.PackageAPK:
+			installVerb = "apk del + apk add"
+		case yoestar.PackageDeb:
 			installVerb = "apt-get install --reinstall"
 			// The codename stamps the apt sources.list line; read it from
-			// the project's apt_feed for this distro. Only for apt-family
+			// the project's apt_feed for this distro. Only for deb
 			// distros — an alpine project has no apt_feed and ignores it.
 			if codename, err = proj.CodenameForDistro(distro); err != nil {
 				return deployDoneMsg{err: err}
 			}
+		default:
+			return deployDoneMsg{err: fmt.Errorf("deploy: distro %q has no packages to install (package format %q)", distro, format)}
 		}
 		emit(fmt.Sprintf("→ ssh %s — %s %s", target.Host, installVerb, unitName))
 		err = device.Deploy(ctx, device.DeployInput{
-			Target:   target,
-			Unit:     unitName,
-			Distro:   distro,
-			Codename: codename,
-			FeedURL:  feedURL,
-			Out:      lineWriter{emit: emit},
+			Target:      target,
+			Unit:        unitName,
+			Environment: distro,
+			Codename:    codename,
+			FeedURL:     feedURL,
+			Out:         lineWriter{emit: emit},
 		})
 		return deployDoneMsg{err: err}
 	}

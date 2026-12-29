@@ -22,6 +22,7 @@ func TestGenerateIndex(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "output")
 
 	unit := &yoestar.Unit{
+		Environment: yoestar.AnyEnvironment,
 		Name:        "hello",
 		Version:     "1.0.0",
 		Description: "Hello world",

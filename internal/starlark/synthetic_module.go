@@ -60,7 +60,7 @@ type SyntheticModule struct {
 	// Distro tag stamped on the feed's materialized units;
 	// CodenameForDistro uses it to pick this feed's codename for a
 	// given distro's build.
-	Distro string
+	Environment Environment
 
 	// Release is the upstream release identifier when the feed declares
 	// one as something other than an apt codename — alpine_feed's

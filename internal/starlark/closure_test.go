@@ -18,11 +18,11 @@ func makeTestEngine() *Engine {
 	register := func(u *Unit) {
 		e.units[u.Name] = u
 	}
-	register(&Unit{Name: "musl", Class: "unit"})
-	register(&Unit{Name: "zlib", Class: "unit", RuntimeDeps: []string{"musl"}})
-	register(&Unit{Name: "openssl", Class: "unit", RuntimeDeps: []string{"musl", "zlib"}})
-	register(&Unit{Name: "openssh", Class: "unit", RuntimeDeps: []string{"openssl", "musl"}})
-	register(&Unit{Name: "linux-generic", Class: "unit"})
+	register(&Unit{Environment: AnyEnvironment, Name: "musl", Class: "unit"})
+	register(&Unit{Environment: AnyEnvironment, Name: "zlib", Class: "unit", RuntimeDeps: []string{"musl"}})
+	register(&Unit{Environment: AnyEnvironment, Name: "openssl", Class: "unit", RuntimeDeps: []string{"musl", "zlib"}})
+	register(&Unit{Environment: AnyEnvironment, Name: "openssh", Class: "unit", RuntimeDeps: []string{"openssl", "musl"}})
+	register(&Unit{Environment: AnyEnvironment, Name: "linux-generic", Class: "unit"})
 	return e
 }
 
@@ -74,8 +74,8 @@ func TestClosure_MaterializesSynthetic(t *testing.T) {
 	// A synthetic module that provides "openssh-server" (NOT in
 	// e.units) and "musl-extra" with a dep on the existing "musl".
 	cache := map[string]*Unit{
-		"openssh-server": {Name: "openssh-server", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
-		"musl-extra":     {Name: "musl-extra", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
+		"openssh-server": {Environment: AnyEnvironment, Name: "openssh-server", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
+		"musl-extra":     {Environment: AnyEnvironment, Name: "musl-extra", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
 	}
 	sm := &SyntheticModule{
 		Name:   "alpine.main",
@@ -107,7 +107,7 @@ func TestClosure_MaterializesSynthetic(t *testing.T) {
 func TestClosure_PointerStability(t *testing.T) {
 	e := makeTestEngine()
 	cache := map[string]*Unit{
-		"feed-pkg": {Name: "feed-pkg", Class: "unit", Module: "alpine.main"},
+		"feed-pkg": {Environment: AnyEnvironment, Name: "feed-pkg", Class: "unit", Module: "alpine.main"},
 	}
 	var lookupCount int
 	sm := &SyntheticModule{
@@ -155,8 +155,8 @@ func TestClosure_Cycle(t *testing.T) {
 	// behavior of "append remaining" at the tail).
 	e := NewEngine()
 	e.project = &Project{Provides: map[string]string{}}
-	e.units["a"] = &Unit{Name: "a", RuntimeDeps: []string{"b"}}
-	e.units["b"] = &Unit{Name: "b", RuntimeDeps: []string{"a"}}
+	e.units["a"] = &Unit{Environment: AnyEnvironment, Name: "a", RuntimeDeps: []string{"b"}}
+	e.units["b"] = &Unit{Environment: AnyEnvironment, Name: "b", RuntimeDeps: []string{"a"}}
 
 	got, err := e.closure([]string{"a"}, "alpine")
 	if err != nil {

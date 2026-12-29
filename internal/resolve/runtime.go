@@ -30,8 +30,8 @@ import (
 // single-unit deploy must drag in everything `apk add` will need on the
 // device, since image() does the same expansion in Starlark for image
 // builds but the deploy path bypasses image().
-func RuntimeClosure(proj *yoestar.Project, roots []string, effectiveDistro string) []string {
-	if effectiveDistro == "" {
+func RuntimeClosure(proj *yoestar.Project, roots []string, effectiveDistro yoestar.Environment) []string {
+	if !effectiveDistro.Decided() {
 		panic("resolve: RuntimeClosure called with empty effectiveDistro (programmer error — R21a requires per-image scope)")
 	}
 	seen := make(map[string]bool, len(roots))
@@ -45,7 +45,7 @@ func RuntimeClosure(proj *yoestar.Project, roots []string, effectiveDistro strin
 		if u == nil {
 			return
 		}
-		if u.Distro != "" && u.Distro != effectiveDistro {
+		if !u.Environment.Serves(effectiveDistro) {
 			return
 		}
 		if seen[name] {

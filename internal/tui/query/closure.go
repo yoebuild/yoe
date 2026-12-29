@@ -24,7 +24,7 @@ func BuildInClosure(proj *yoestar.Project, root string) map[string]bool {
 	// project's effective distro. If neither default_distro nor an
 	// override is set, fall back to scanning any module for the root
 	// — search-as-you-type UX is best-effort.
-	distro, _ := proj.EffectiveDistro()
+	distro, _ := proj.EffectiveEnvironment()
 	rootUnit := proj.LookupUnit(distro, root)
 	if rootUnit == nil {
 		rootUnit = proj.AnyUnit(root)

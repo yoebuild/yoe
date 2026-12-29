@@ -24,7 +24,7 @@ type DescribeOptions struct {
 	// Distro is the effective distro whose view the DAG is built against.
 	// A distro-less DAG resolves each unit's deps by its own tag rather
 	// than the consuming image's, which yields different hashes.
-	Distro string
+	Environment yoestar.Environment
 
 	// SrcInputs reports a unit's current source state (dev-mode HEAD sha,
 	// working-tree diff sha). Supplied by the build package, which owns
@@ -44,12 +44,12 @@ func Describe(w io.Writer, proj *yoestar.Project, name string, opts DescribeOpti
 	}
 	arch := opts.Arch
 
-	dag, err := BuildDAG(proj, opts.Distro)
+	dag, err := BuildDAG(proj, opts.Environment)
 	if err != nil {
 		return err
 	}
 
-	hashes, err := ComputeAllHashes(dag, arch, opts.Machine, opts.SrcInputs, opts.Distro)
+	hashes, err := ComputeAllHashes(dag, arch, opts.Machine, opts.SrcInputs, opts.Environment)
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,7 @@ func Describe(w io.Writer, proj *yoestar.Project, name string, opts DescribeOpti
 	}
 	if node, ok := dag.Nodes[name]; ok {
 		for _, c := range node.Cross {
-			fmt.Fprintf(w, "Cross-distro: %s (built for %s)\n", c.Unit, c.Distro)
+			fmt.Fprintf(w, "Cross-distro: %s (built for %s)\n", c.Unit, c.Environment)
 		}
 	}
 

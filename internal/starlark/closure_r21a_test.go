@@ -11,7 +11,7 @@ import (
 func TestClosure_R21a_TaggedVisibleToOwnDistro(t *testing.T) {
 	e := NewEngine()
 	e.project = &Project{Provides: map[string]string{}}
-	e.units["apk-tools"] = &Unit{Name: "apk-tools", Class: "unit", Distro: "alpine"}
+	e.units["apk-tools"] = &Unit{Name: "apk-tools", Class: "unit", Environment: "alpine"}
 
 	got, err := e.closure([]string{"apk-tools"}, "alpine")
 	if err != nil {
@@ -27,7 +27,7 @@ func TestClosure_R21a_TaggedVisibleToOwnDistro(t *testing.T) {
 func TestClosure_R21a_TaggedInvisibleToWrongDistro(t *testing.T) {
 	e := NewEngine()
 	e.project = &Project{Provides: map[string]string{}}
-	e.units["apk-tools"] = &Unit{Name: "apk-tools", Class: "unit", Distro: "alpine"}
+	e.units["apk-tools"] = &Unit{Name: "apk-tools", Class: "unit", Environment: "alpine"}
 
 	_, err := e.closure([]string{"apk-tools"}, "debian")
 	if err == nil {
@@ -44,9 +44,9 @@ func TestClosure_R21a_TaggedInvisibleToWrongDistro(t *testing.T) {
 func TestClosure_R21a_UntaggedVisibleToBoth(t *testing.T) {
 	e := NewEngine()
 	e.project = &Project{Provides: map[string]string{}}
-	e.units["openssl"] = &Unit{Name: "openssl", Class: "unit"} // empty Distro
+	e.units["openssl"] = &Unit{Name: "openssl", Class: "unit", Environment: AnyEnvironment}
 
-	for _, d := range []string{"alpine", "debian"} {
+	for _, d := range []Environment{"alpine", "debian"} {
 		got, err := e.closure([]string{"openssl"}, d)
 		if err != nil {
 			t.Errorf("closure(distro=%s): %v", d, err)
@@ -66,7 +66,7 @@ func TestClosure_R21a_FeedDistroInheritance(t *testing.T) {
 	e.project = &Project{Provides: map[string]string{}}
 
 	cache := map[string]*Unit{
-		"busybox": {Name: "busybox", Class: "unit", Distro: "alpine", Module: "alpine.main"},
+		"busybox": {Name: "busybox", Class: "unit", Environment: "alpine", Module: "alpine.main"},
 	}
 	sm := &SyntheticModule{
 		Name:   "alpine.main",
@@ -97,10 +97,10 @@ func TestClosure_R21a_TaggedCollisionByDistro(t *testing.T) {
 	e.project = &Project{Provides: map[string]string{}}
 	// Real unit registered with one distro; synthetic module provides
 	// the other distro under the same name.
-	e.units["package-mgr"] = &Unit{Name: "package-mgr", Class: "unit", Distro: "alpine"}
+	e.units["package-mgr"] = &Unit{Name: "package-mgr", Class: "unit", Environment: "alpine"}
 
 	cache := map[string]*Unit{
-		"package-mgr": {Name: "package-mgr", Class: "unit", Distro: "debian"},
+		"package-mgr": {Name: "package-mgr", Class: "unit", Environment: "debian"},
 	}
 	sm := &SyntheticModule{
 		Name:   "debian.main",
@@ -127,8 +127,8 @@ func TestClosure_R6b_CrossDistroSyntheticCollision(t *testing.T) {
 	e := NewEngine()
 	e.project = &Project{Provides: map[string]string{}}
 
-	alpineLibssl := &Unit{Name: "libssl3", Class: "unit", Distro: "alpine", Module: "alpine.main"}
-	debianLibssl := &Unit{Name: "libssl3", Class: "unit", Distro: "debian", Module: "debian.main"}
+	alpineLibssl := &Unit{Name: "libssl3", Class: "unit", Environment: "alpine", Module: "alpine.main"}
+	debianLibssl := &Unit{Name: "libssl3", Class: "unit", Environment: "debian", Module: "debian.main"}
 
 	alpineSM := &SyntheticModule{
 		Name: "alpine.main",
@@ -158,7 +158,7 @@ func TestClosure_R6b_CrossDistroSyntheticCollision(t *testing.T) {
 		t.Fatalf("alpine closure: %v", err)
 	}
 	// e.units now holds the alpine variant.
-	if u := e.units["libssl3"]; u == nil || u.Distro != "alpine" {
+	if u := e.units["libssl3"]; u == nil || u.Environment != "alpine" {
 		t.Fatalf("after alpine walk, e.units[libssl3] should be alpine variant; got %+v", u)
 	}
 
@@ -168,10 +168,10 @@ func TestClosure_R6b_CrossDistroSyntheticCollision(t *testing.T) {
 		t.Fatalf("debian closure: %v", err)
 	}
 	// Both variants live in the per-module catalog now.
-	if u, ok := e.unitsByModule["alpine.main"]["libssl3"]; !ok || u.Distro != "alpine" {
+	if u, ok := e.unitsByModule["alpine.main"]["libssl3"]; !ok || u.Environment != "alpine" {
 		t.Errorf("alpine.main libssl3 missing from unitsByModule: %+v", u)
 	}
-	if u, ok := e.unitsByModule["debian.main"]["libssl3"]; !ok || u.Distro != "debian" {
+	if u, ok := e.unitsByModule["debian.main"]["libssl3"]; !ok || u.Environment != "debian" {
 		t.Errorf("debian.main libssl3 missing from unitsByModule: %+v", u)
 	}
 }

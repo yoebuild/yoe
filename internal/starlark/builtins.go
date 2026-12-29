@@ -39,6 +39,7 @@ func (e *Engine) builtins() starlark.StringDict {
 		"install_file":      starlark.NewBuiltin("install_file", fnInstallFile),
 		"install_template":  starlark.NewBuiltin("install_template", fnInstallTemplate),
 		"resolve_closure":   starlark.NewBuiltin("resolve_closure", e.fnResolveClosure),
+		"package_format":    starlark.NewBuiltin("package_format", fnPackageFormat),
 		"True":              starlark.True,
 		"False":             starlark.False,
 	}
@@ -301,7 +302,7 @@ var unitFields = []struct {
 	{"scope", func(u *Unit, kw []starlark.Tuple) { u.Scope = kwString(kw, "scope") }},
 	{"description", func(u *Unit, kw []starlark.Tuple) { u.Description = kwString(kw, "description") }},
 	{"license", func(u *Unit, kw []starlark.Tuple) { u.License = kwString(kw, "license") }},
-	{"distro", func(u *Unit, kw []starlark.Tuple) { u.Distro = kwString(kw, "distro") }},
+	{"distro", func(u *Unit, kw []starlark.Tuple) { u.Environment = TagEnvironment(kwString(kw, "distro")) }},
 	{"source", func(u *Unit, kw []starlark.Tuple) { u.Source = kwString(kw, "source") }},
 	{"mirrors", func(u *Unit, kw []starlark.Tuple) { u.Mirrors = kwStringList(kw, "mirrors") }},
 	{"sha256", func(u *Unit, kw []starlark.Tuple) { u.SHA256 = kwString(kw, "sha256") }},
@@ -324,7 +325,7 @@ var unitFields = []struct {
 	{"replaces", func(u *Unit, kw []starlark.Tuple) { u.Replaces = kwStringList(kw, "replaces") }},
 	{"services", func(u *Unit, kw []starlark.Tuple) { u.Services = kwStringList(kw, "services") }},
 	{"conffiles", func(u *Unit, kw []starlark.Tuple) { u.Conffiles = kwStringList(kw, "conffiles") }},
-	{"environment", func(u *Unit, kw []starlark.Tuple) { u.Environment = kwStringMap(kw, "environment") }},
+	{"environment", func(u *Unit, kw []starlark.Tuple) { u.EnvVars = kwStringMap(kw, "environment") }},
 	{"cache_dirs", func(u *Unit, kw []starlark.Tuple) { u.CacheDirs = kwStringMap(kw, "cache_dirs") }},
 	{"artifacts", func(u *Unit, kw []starlark.Tuple) { u.Artifacts = kwStringList(kw, "artifacts") }},
 	{"artifacts_explicit", func(u *Unit, kw []starlark.Tuple) { u.ArtifactsExplicit = kwStringList(kw, "artifacts_explicit") }},
@@ -666,9 +667,9 @@ func (e *Engine) fnProject(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 		Cache: CacheConfig{
 			Path: structString(cacheS, "path"),
 		},
-		SigningKey:       kwString(kwargs, "signing_key"),
-		UpdateSigningKey: kwString(kwargs, "update_signing_key"),
-		DefaultDistro:    structString(defs, "distro"),
+		SigningKey:         kwString(kwargs, "signing_key"),
+		UpdateSigningKey:   kwString(kwargs, "update_signing_key"),
+		DefaultEnvironment: Environment(structString(defs, "distro")),
 	}
 
 	// Parse modules list
@@ -708,7 +709,7 @@ func (e *Engine) fnProject(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 		if !ok {
 			return nil, fmt.Errorf("project: prefer_modules must be a dict")
 		}
-		p.PreferModules = make(map[string]map[string]string, d.Len())
+		p.PreferModules = make(map[Environment]map[string]string, d.Len())
 		for _, pair := range d.Items() {
 			distroKey, dok := pair.Index(0).(starlark.String)
 			inner, iok := pair.Index(1).(*starlark.Dict)
@@ -725,7 +726,7 @@ func (e *Engine) fnProject(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 				}
 				pins[string(k)] = string(v)
 			}
-			p.PreferModules[distroName] = pins
+			p.PreferModules[Environment(distroName)] = pins
 		}
 	}
 
@@ -931,7 +932,7 @@ func (e *Engine) registerUnit(class string, kwargs []starlark.Tuple) (*Unit, err
 	// and its distro's image became unresolvable.
 	crossDistro := false
 	if existing, ok := e.units[name]; ok {
-		crossDistro = r.Distro != "" && existing.Distro != "" && r.Distro != existing.Distro
+		crossDistro = r.Environment.Decided() && existing.Environment.Decided() && r.Environment != existing.Environment
 	}
 	if existing, ok := e.units[name]; ok && !crossDistro {
 		// Same priority (same module, or both project root) → hard error.
@@ -1089,4 +1090,20 @@ func (e *Engine) fnCommand(thread *starlark.Thread, _ *starlark.Builtin, _ starl
 	e.commands[name] = cmd
 
 	return starlark.None, nil
+}
+
+// fnPackageFormat is package_format(distro): the package format the
+// distro declares ("apk", "deb", or "none"). Classes use it to choose how
+// to assemble and package, so Starlark and Go read one table. A distro
+// with no declaration is an error.
+func fnPackageFormat(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var distro string
+	if err := starlark.UnpackPositionalArgs(b.Name(), args, kwargs, 1, &distro); err != nil {
+		return nil, err
+	}
+	format, err := Environment(distro).PackageFormat()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", b.Name(), err)
+	}
+	return starlark.String(format), nil
 }

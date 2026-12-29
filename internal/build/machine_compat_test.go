@@ -18,20 +18,20 @@ import (
 // project has whenever a single-distro machine is selected.
 func compatProject() *yoestar.Project {
 	proj := &yoestar.Project{
-		Name:          "compat",
-		DefaultDistro: "alpine",
+		Name:               "compat",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
 			"busybox": {
-				Name: "busybox", Version: "1.0", Class: "unit", Distro: "alpine",
+				Name: "busybox", Version: "1.0", Class: "unit", Environment: "alpine",
 				Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "true"}}}},
 			},
 			"alp-image": {
-				Name: "alp-image", Version: "1.0", Class: "image", Distro: "alpine",
+				Name: "alp-image", Version: "1.0", Class: "image", Environment: "alpine",
 				Artifacts: []string{"busybox"},
 				Tasks:     []yoestar.Task{{Name: "rootfs", Steps: []yoestar.Step{{Command: "true"}}}},
 			},
 			"bun-image": {
-				Name: "bun-image", Version: "1.0", Class: "image", Distro: "alpine",
+				Name: "bun-image", Version: "1.0", Class: "image", Environment: "alpine",
 				UnbuildableMachine:   "arduino-uno-q",
 				MachineKernelDistros: []string{"debian"},
 			},
@@ -130,7 +130,7 @@ func loadE2EWithMachine(t *testing.T, machine, distro string) *yoestar.Project {
 		yoestar.WithMachine(machine),
 	}
 	if distro != "" {
-		opts = append(opts, yoestar.WithDistroOverride(distro))
+		opts = append(opts, yoestar.WithDistroOverride(yoestar.Environment(distro)))
 	}
 	proj, err := yoestar.LoadProject(projectDir, opts...)
 	if err != nil {
@@ -157,7 +157,7 @@ func TestE2E_SingleDistroMachineEvaluates(t *testing.T) {
 	// registered and marked rather than fatal.
 	markedAlpine := 0
 	for _, u := range proj.AllUnits() {
-		if u.Distro == "alpine" && u.NotBuildable() {
+		if u.Environment == "alpine" && u.NotBuildable() {
 			markedAlpine++
 			if u.UnbuildableMachine != "arduino-uno-q" {
 				t.Errorf("%s: UnbuildableMachine = %q, want arduino-uno-q", u.Name, u.UnbuildableMachine)
@@ -176,9 +176,9 @@ func TestE2E_SingleDistroMachineEvaluates(t *testing.T) {
 	// boot, so its default image is marked — and naming it is where it
 	// gets loud. This is the same footgun a user hits by omitting
 	// --distro debian on this machine.
-	effective := proj.DefaultDistroOverride
+	effective := proj.DefaultEnvironmentOverride
 	if effective == "" {
-		effective = proj.DefaultDistro
+		effective = proj.DefaultEnvironment
 	}
 	if effective == "debian" {
 		t.Skip("local.star selects debian, the one distro this machine boots")
@@ -194,7 +194,7 @@ func TestE2E_SingleDistroMachineEvaluates(t *testing.T) {
 	var buf bytes.Buffer
 	err := BuildUnits(proj, []string{"base-image"}, Options{
 		DryRun: true, ProjectDir: t.TempDir(), Arch: "arm64", Machine: "arduino-uno-q",
-		EffectiveDistro: effective,
+		Environment: effective,
 	}, &buf)
 	if err == nil {
 		t.Fatal("naming a marked image should refuse, not build")

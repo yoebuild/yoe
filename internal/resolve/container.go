@@ -45,7 +45,7 @@ type ContainerRef struct {
 // A reference that resolves to nothing is returned as-is with a nil
 // Unit: `container = "toolchain-musl"` written literally still works,
 // and dep validation is left to decide whether the name exists.
-func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref, effectiveDistro string) ContainerRef {
+func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref string, effectiveDistro yoestar.Environment) ContainerRef {
 	if ref == "" {
 		return ContainerRef{}
 	}
@@ -57,7 +57,7 @@ func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref, effect
 
 	distro := effectiveDistro
 	if distro == "" && consumer != nil {
-		distro = consumer.Distro
+		distro = consumer.Environment.BuildFor()
 	}
 
 	name := ref
@@ -81,7 +81,7 @@ func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref, effect
 // A reference that resolves back to the consuming unit is included —
 // whether that is a self-edge to drop or a real image name to run is the
 // caller's call, and the two callers answer it differently.
-func ContainerRefsOf(proj *yoestar.Project, unit *yoestar.Unit, effectiveDistro string) []ContainerRef {
+func ContainerRefsOf(proj *yoestar.Project, unit *yoestar.Unit, effectiveDistro yoestar.Environment) []ContainerRef {
 	var out []ContainerRef
 	add := func(ref string) {
 		if r := ResolveContainer(proj, unit, ref, effectiveDistro); r.Name != "" {

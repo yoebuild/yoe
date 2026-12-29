@@ -46,7 +46,7 @@ func cmdDeploy(args []string) {
 	// AnyUnit suffices to read the unit's class — we only need to
 	// know whether it's an image (flash, not deploy) before driving
 	// the build/ship/install pipeline. The build path itself uses
-	// per-distro views via opts.EffectiveDistro.
+	// per-distro views via opts.Environment.
 	unit := proj.AnyUnit(unitName)
 	if unit == nil {
 		fail("Error: unit %q not found", unitName)
@@ -71,27 +71,31 @@ func cmdDeploy(args []string) {
 	if err != nil {
 		fail("Error: %v", err)
 	}
-	deployDistro, err := proj.EffectiveDistro()
+	deployDistro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		fail("Error: resolve effective distro: %v", err)
 	}
-	// The codename is only meaningful for apt-family targets (it stamps
-	// the apt sources.list line); alpine deploys ignore it. Read it from
-	// the project's apt_feed only when deploying an apt distro, so an
+	// The codename is only meaningful for deb targets (it stamps the apt
+	// sources.list line); alpine deploys ignore it. Read it from the
+	// project's apt_feed only when deploying a deb distro, so an
 	// alpine-only project — which has no apt_feed — doesn't error.
+	format, err := deployDistro.PackageFormat()
+	if err != nil {
+		fail("Error: %v", err)
+	}
 	codename := ""
-	if yoestar.IsAptFamily(deployDistro) {
+	if format == yoestar.PackageDeb {
 		if codename, err = proj.CodenameForDistro(deployDistro); err != nil {
 			fail("Error: %v", err)
 		}
 	}
 	err = device.Deploy(context.Background(), device.DeployInput{
-		Target:   target,
-		Unit:     unitName,
-		Distro:   deployDistro,
-		Codename: codename,
-		FeedURL:  feedURL,
-		Out:      os.Stdout,
+		Target:      target,
+		Unit:        unitName,
+		Environment: deployDistro,
+		Codename:    codename,
+		FeedURL:     feedURL,
+		Out:         os.Stdout,
 	})
 	if err != nil {
 		fail("Error: %v", err)
@@ -116,16 +120,16 @@ func buildUnitForDeploy(proj *yoestar.Project, unit, machineName string) error {
 	if resolvedMachine == "" {
 		resolvedMachine = proj.Defaults.Machine
 	}
-	distro, err := proj.EffectiveDistro()
+	distro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		return fmt.Errorf("deploy: %w", err)
 	}
 	opts := build.Options{
-		Ctx:             ctx,
-		ProjectDir:      projectDir(),
-		Arch:            targetArch,
-		Machine:         resolvedMachine,
-		EffectiveDistro: distro,
+		Ctx:         ctx,
+		ProjectDir:  projectDir(),
+		Arch:        targetArch,
+		Machine:     resolvedMachine,
+		Environment: distro,
 	}
 	closure := resolve.RuntimeClosure(proj, []string{unit}, distro)
 	return build.BuildUnits(proj, closure, opts, os.Stdout)

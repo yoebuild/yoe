@@ -24,7 +24,7 @@ func TestTaskAppliesToDistro(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			task := Task{Name: "service", Distros: c.distros}
-			if got := task.AppliesToDistro(c.distro); got != c.want {
+			if got := task.AppliesToDistro(Environment(c.distro)); got != c.want {
 				t.Errorf("Task{Distros:%v}.AppliesToDistro(%q) = %v, want %v",
 					c.distros, c.distro, got, c.want)
 			}

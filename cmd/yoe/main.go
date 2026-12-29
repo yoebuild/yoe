@@ -378,8 +378,8 @@ func cmdBuild(args []string) {
 		if u := proj.AnyUnit(n); u == nil || u.Class != "image" {
 			continue
 		}
-		if d, err := proj.EffectiveDistroForImage(n); err == nil {
-			opts.EffectiveDistro = d
+		if d, err := proj.EffectiveEnvironmentForImage(n); err == nil {
+			opts.Environment = d
 			break
 		}
 	}
@@ -708,7 +708,7 @@ func loadProjectWithMachineDistro(machineName, distroOverride string) *yoestar.P
 		opts = append(opts, yoestar.WithMachine(machineName))
 	}
 	if distroOverride != "" {
-		opts = append(opts, yoestar.WithDistroOverride(distroOverride))
+		opts = append(opts, yoestar.WithDistroOverride(yoestar.Environment(distroOverride)))
 	}
 	proj, err := yoestar.LoadProject(dir, opts...)
 	if err != nil {
@@ -789,8 +789,8 @@ func unitBuildDirForCWD(dir, unitName string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("loading project to resolve distro: %w", err)
 	}
-	if ov.DefaultDistroOverride != "" {
-		proj.DefaultDistroOverride = ov.DefaultDistroOverride
+	if ov.DefaultEnvironmentOverride != "" {
+		proj.DefaultEnvironmentOverride = ov.DefaultEnvironmentOverride
 	}
 	if machine == "" {
 		machine = proj.Defaults.Machine
@@ -801,9 +801,9 @@ func unitBuildDirForCWD(dir, unitName string) (string, error) {
 	}
 	// An image may pin its own distro; fall back to the project-level
 	// effective distro for non-image units.
-	distro, err := proj.EffectiveDistroForImage(unitName)
+	distro, err := proj.EffectiveEnvironmentForImage(unitName)
 	if err != nil {
-		if distro, err = proj.EffectiveDistro(); err != nil {
+		if distro, err = proj.EffectiveEnvironment(); err != nil {
 			return "", err
 		}
 	}
@@ -831,17 +831,17 @@ func cmdDesc(args []string) {
 	}
 	proj := loadProject()
 	arch := defaultArch(proj)
-	distro, err := proj.EffectiveDistro()
+	distro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		fail("Error: resolving effective distro: %v", err)
 	}
 	dir := projectDir()
 	machine := proj.Defaults.Machine
 	if err := resolve.Describe(os.Stdout, proj, args[0], resolve.DescribeOptions{
-		Arch:      arch,
-		Machine:   machine,
-		Distro:    distro,
-		SrcInputs: build.SrcInputsFn(dir, arch, machine),
+		Arch:        arch,
+		Machine:     machine,
+		Environment: distro,
+		SrcInputs:   build.SrcInputsFn(dir, arch, machine),
 	}); err != nil {
 		fail("Error: %v", err)
 	}
@@ -1262,7 +1262,7 @@ func cmdRepo(args []string) {
 	// subtree at repo/<project>/<distro>/. Use the project's
 	// effective distro; cross-distro queries would walk each distro
 	// subtree separately.
-	distro, err := proj.EffectiveDistro()
+	distro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		fail("Error: %v", err)
 	}
@@ -1315,7 +1315,7 @@ func cmdRepo(args []string) {
 		}
 		for _, d := range distroDirs {
 			fmt.Printf("== %s\n", d)
-			if err := repo.Clean(keep, repo.RepoDistroDir(proj, projectDir(), d), signer, os.Stdout); err != nil {
+			if err := repo.Clean(keep, repo.RepoDistroDir(proj, projectDir(), yoestar.Environment(d)), signer, os.Stdout); err != nil {
 				fail("Error: %v", err)
 			}
 		}

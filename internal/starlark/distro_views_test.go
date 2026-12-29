@@ -8,21 +8,21 @@ import "testing"
 // variant without collision.
 func TestBuildDistroViews_CrossDistroCoexistence(t *testing.T) {
 	proj := &Project{
-		DefaultDistro: "alpine",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*Unit{
 			"alpine.main": {
-				"libssl3": {Name: "libssl3", Distro: "alpine", Module: "alpine.main", ModuleIndex: -1},
+				"libssl3": {Name: "libssl3", Environment: "alpine", Module: "alpine.main", ModuleIndex: -1},
 			},
 			"debian.main": {
-				"libssl3": {Name: "libssl3", Distro: "debian", Module: "debian.main", ModuleIndex: -2},
+				"libssl3": {Name: "libssl3", Environment: "debian", Module: "debian.main", ModuleIndex: -2},
 			},
 		},
 	}
 	views := buildDistroViews(proj)
-	if got := views["alpine"]["libssl3"]; got == nil || got.Distro != "alpine" {
+	if got := views["alpine"]["libssl3"]; got == nil || got.Environment != "alpine" {
 		t.Errorf("alpine view should hold alpine variant; got %+v", got)
 	}
-	if got := views["debian"]["libssl3"]; got == nil || got.Distro != "debian" {
+	if got := views["debian"]["libssl3"]; got == nil || got.Environment != "debian" {
 		t.Errorf("debian view should hold debian variant; got %+v", got)
 	}
 }
@@ -31,17 +31,17 @@ func TestBuildDistroViews_CrossDistroCoexistence(t *testing.T) {
 // unit reaches both alpine and debian views.
 func TestBuildDistroViews_UntaggedSatisfiesBoth(t *testing.T) {
 	proj := &Project{
-		DefaultDistro: "alpine",
-		PreferModules: map[string]map[string]string{"debian": {}},
+		DefaultEnvironment: "alpine",
+		PreferModules:      map[Environment]map[string]string{"debian": {}},
 		UnitsByModule: map[string]map[string]*Unit{
 			"module-core": {
-				"openssl": {Name: "openssl", Module: "module-core", ModuleIndex: 5},
+				"openssl": {Environment: AnyEnvironment, Name: "openssl", Module: "module-core", ModuleIndex: 5},
 			},
 		},
 	}
 	views := buildDistroViews(proj)
-	for _, d := range []string{"alpine", "debian"} {
-		if got := views[d]["openssl"]; got == nil || got.Distro != "" {
+	for _, d := range []Environment{"alpine", "debian"} {
+		if got := views[d]["openssl"]; got == nil || got.Environment != AnyEnvironment {
 			t.Errorf("%s view should hold untagged openssl; got %+v", d, got)
 		}
 	}
@@ -51,16 +51,16 @@ func TestBuildDistroViews_UntaggedSatisfiesBoth(t *testing.T) {
 // the default highest-priority resolution for its distro only.
 func TestBuildDistroViews_PreferModulesPin(t *testing.T) {
 	proj := &Project{
-		DefaultDistro: "alpine",
-		PreferModules: map[string]map[string]string{
+		DefaultEnvironment: "alpine",
+		PreferModules: map[Environment]map[string]string{
 			"alpine": {"xz": "alpine.main"},
 		},
 		UnitsByModule: map[string]map[string]*Unit{
 			"module-core": {
-				"xz": {Name: "xz", Module: "module-core", ModuleIndex: 5},
+				"xz": {Environment: AnyEnvironment, Name: "xz", Module: "module-core", ModuleIndex: 5},
 			},
 			"alpine.main": {
-				"xz": {Name: "xz", Distro: "alpine", Module: "alpine.main", ModuleIndex: -1},
+				"xz": {Name: "xz", Environment: "alpine", Module: "alpine.main", ModuleIndex: -1},
 			},
 		},
 	}
@@ -76,10 +76,10 @@ func TestBuildDistroViews_PreferModulesPin(t *testing.T) {
 // the resolved unit for a (distro, name) pair.
 func TestBuildDistroViews_LookupUnit(t *testing.T) {
 	proj := &Project{
-		DefaultDistro: "alpine",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*Unit{
 			"module-core": {
-				"openssl": {Name: "openssl", Module: "module-core"},
+				"openssl": {Environment: AnyEnvironment, Name: "openssl", Module: "module-core"},
 			},
 		},
 	}
@@ -101,11 +101,11 @@ func TestProject_AllUnits(t *testing.T) {
 	proj := &Project{
 		UnitsByModule: map[string]map[string]*Unit{
 			"module-core": {
-				"openssl": {Name: "openssl"},
-				"zlib":    {Name: "zlib"},
+				"openssl": {Environment: AnyEnvironment, Name: "openssl"},
+				"zlib":    {Environment: AnyEnvironment, Name: "zlib"},
 			},
 			"alpine.main": {
-				"libssl3": {Name: "libssl3", Distro: "alpine"},
+				"libssl3": {Name: "libssl3", Environment: "alpine"},
 			},
 		},
 	}

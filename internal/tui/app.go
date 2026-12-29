@@ -436,7 +436,7 @@ type model struct {
 	// distro is the project's effective distro at TUI startup. Drives
 	// every UnitBuildDir / IsBuildCached lookup so the TUI inspects
 	// the right per-distro subtree under build/<distro>/.
-	distro            string
+	distro            yoestar.Environment
 	warning           string // persistent warning banner (e.g., binfmt missing)
 	notification      string // transient global notification (e.g., container rebuild)
 	dag               *resolve.DAG
@@ -625,7 +625,7 @@ func newModel(proj *yoestar.Project, projectDir string, cfg Config) (model, erro
 	if m, ok := proj.Machines[proj.Defaults.Machine]; ok {
 		arch = m.Arch
 	}
-	distro, err := proj.EffectiveDistro()
+	distro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		return model{}, fmt.Errorf("resolving effective distro: %w", err)
 	}
@@ -2244,9 +2244,9 @@ func (m model) updateSetup(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.setupField = "distro"
 			m.distroCursor = 0
 			choices := m.distroChoices()
-			active := m.proj.DefaultDistroOverride
+			active := m.proj.DefaultEnvironmentOverride
 			for i, name := range choices {
-				if (name == "(none)" && active == "") || name == active {
+				if (name == "(none)" && active == "") || name == string(active) {
 					m.distroCursor = i
 					break
 				}
@@ -2662,15 +2662,15 @@ func (m model) updateSetupMachine(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // row. Shows the override when set, otherwise the project default,
 // otherwise "<none>".
 func (m model) distroSummary() string {
-	if m.proj.DefaultDistroOverride != "" {
-		if m.proj.DefaultDistro != "" && m.proj.DefaultDistroOverride != m.proj.DefaultDistro {
+	if m.proj.DefaultEnvironmentOverride != "" {
+		if m.proj.DefaultEnvironment != "" && m.proj.DefaultEnvironmentOverride != m.proj.DefaultEnvironment {
 			return fmt.Sprintf("%s (overrides PROJECT.star: %s)",
-				m.proj.DefaultDistroOverride, m.proj.DefaultDistro)
+				m.proj.DefaultEnvironmentOverride, m.proj.DefaultEnvironment)
 		}
-		return m.proj.DefaultDistroOverride
+		return string(m.proj.DefaultEnvironmentOverride)
 	}
-	if m.proj.DefaultDistro != "" {
-		return m.proj.DefaultDistro
+	if m.proj.DefaultEnvironment != "" {
+		return string(m.proj.DefaultEnvironment)
 	}
 	return "<none>"
 }
@@ -2732,18 +2732,18 @@ func (m model) updateSetupDistro(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		picked := choices[m.distroCursor]
-		override := picked
+		override := yoestar.Environment(picked)
 		if picked == "(none)" {
 			override = ""
 		}
-		m.proj.DefaultDistroOverride = override
+		m.proj.DefaultEnvironmentOverride = override
 		saveWarn := m.mutateOverrides(func(ov *yoestar.LocalOverrides) {
-			ov.DefaultDistroOverride = override
+			ov.DefaultEnvironmentOverride = override
 		})
 		// Effective distro changes ripple into the build/<distro>/
 		// and repo/<project>/<distro>/ subtrees the TUI inspects,
 		// so refresh the cached distro and re-walk statuses.
-		if d, derr := m.proj.EffectiveDistro(); derr == nil {
+		if d, derr := m.proj.EffectiveEnvironment(); derr == nil {
 			m.distro = d
 		}
 		if saveWarn != "" {
@@ -3065,7 +3065,7 @@ func (m model) renderHomeHeader() string {
 		helpKeyStyle.Render("tab"),
 		helpStyle.Render(": switch"))
 	fmt.Fprintf(&b, "  %s%s  %s%s  %s%s\n",
-		fieldLabelStyle.Render("Distro: "), fieldValueStyle.Render(distro),
+		fieldLabelStyle.Render("Distro: "), fieldValueStyle.Render(string(distro)),
 		fieldLabelStyle.Render("Machine: "), fieldValueStyle.Render(machine),
 		fieldLabelStyle.Render("Image: "), fieldValueStyle.Render(image))
 
@@ -4155,13 +4155,13 @@ func (m model) viewSetup() string {
 		b.WriteString(headerStyle.Render("  Select Default Distro"))
 		b.WriteString("\n\n")
 		b.WriteString(helpStyle.Render(fmt.Sprintf("  PROJECT.star default: %s",
-			defaultIfEmpty(m.proj.DefaultDistro, "<none>"))))
+			defaultIfEmpty(string(m.proj.DefaultEnvironment), "<none>"))))
 		b.WriteString("\n\n")
 		choices := m.distroChoices()
 		if len(choices) <= 1 {
 			b.WriteString(dimStyle.Render("  no synthetic-feed modules loaded (no distros to pick from)\n"))
 		}
-		active := m.proj.DefaultDistroOverride
+		active := m.proj.DefaultEnvironmentOverride
 		for i, name := range choices {
 			cursor := "  "
 			style := dimStyle
@@ -4170,7 +4170,7 @@ func (m model) viewSetup() string {
 				style = selectedStyle
 			}
 			current := ""
-			if (name == "(none)" && active == "") || name == active {
+			if (name == "(none)" && active == "") || name == string(active) {
 				current = cachedStyle.Render(" (current)")
 			}
 			b.WriteString(fmt.Sprintf("%s%s%s\n", cursor, style.Render(name), current))
@@ -5165,12 +5165,12 @@ func (m *model) startBuild(name string) tea.Cmd {
 		// derivation so TUI and CLI agree on which dev-image is
 		// "the" dev-image when both alpine.dev-image and
 		// debian.dev-image are registered.
-		var distro string
+		var distro yoestar.Environment
 		var derr error
 		if u := freshProj.AnyUnit(unitName); u != nil && u.Class == "image" {
-			distro, derr = freshProj.EffectiveDistroForImage(unitName)
+			distro, derr = freshProj.EffectiveEnvironmentForImage(unitName)
 		} else {
-			distro, derr = freshProj.EffectiveDistro()
+			distro, derr = freshProj.EffectiveEnvironment()
 		}
 		if derr != nil {
 			return buildDoneMsg{unit: unitName, err: fmt.Errorf("resolve effective distro: %w", derr)}
@@ -5183,12 +5183,12 @@ func (m *model) startBuild(name string) tea.Cmd {
 		// the units list from OnEvent, so it is discarded here rather
 		// than teed into some unit's log.
 		err = build.BuildUnits(freshProj, []string{unitName}, build.Options{
-			Ctx:             ctx,
-			Force:           true,
-			ProjectDir:      projectDir,
-			Arch:            arch,
-			Machine:         machine,
-			EffectiveDistro: distro,
+			Ctx:         ctx,
+			Force:       true,
+			ProjectDir:  projectDir,
+			Arch:        arch,
+			Machine:     machine,
+			Environment: distro,
 			OnEvent: func(ev build.BuildEvent) {
 				// The units list shows one distro. A unit this build
 				// needs from another distro's build (an Alpine-built
@@ -5196,7 +5196,7 @@ func (m *model) startBuild(name string) tea.Cmd {
 				// distro, and can share a name with a unit listed here
 				// (both builds have a "toolchain"), so only this
 				// distro's events update the list.
-				if ev.Distro != distro {
+				if ev.Environment != distro {
 					return
 				}
 				if tuiProgram != nil {
@@ -5705,16 +5705,16 @@ func (m *model) recomputeMetrics() {
 		// For image units use the image's own effective distro; for
 		// non-image units (single deploy contexts) fall back to the
 		// project default.
-		var distro string
+		var distro yoestar.Environment
 		if u.Class == "image" {
-			d, err := m.proj.EffectiveDistroForImage(name)
+			d, err := m.proj.EffectiveEnvironmentForImage(name)
 			if err != nil {
 				deps[name] = 0
 				continue
 			}
 			distro = d
 		} else {
-			d, err := m.proj.EffectiveDistro()
+			d, err := m.proj.EffectiveEnvironment()
 			if err != nil {
 				deps[name] = 0
 				continue
@@ -6337,7 +6337,7 @@ func readFileAll(path string) []string {
 // marker can outlive the package it stands for. Reporting "cached" for a
 // unit the next build rebuilds is the kind of disagreement that sends
 // people looking for a caching bug that isn't there.
-func scanStatuses(proj *yoestar.Project, projectDir, arch, machine, distro string, units []string, hashes map[string]string) map[string]unitStatus {
+func scanStatuses(proj *yoestar.Project, projectDir, arch, machine string, distro yoestar.Environment, units []string, hashes map[string]string) map[string]unitStatus {
 	statuses := make(map[string]unitStatus, len(units))
 	for _, name := range units {
 		hash := hashes[name]
@@ -6629,11 +6629,11 @@ func findImageForFlash(proj *yoestar.Project, unitName, projectDir string) (stri
 	if !ok {
 		return "", 0, fmt.Errorf("default machine %q not found", proj.Defaults.Machine)
 	}
-	distro, err := proj.EffectiveDistroForImage(unitName)
+	distro, err := proj.EffectiveEnvironmentForImage(unitName)
 	if err != nil {
 		return "", 0, fmt.Errorf("resolving distro for %q: %w", unitName, err)
 	}
-	imgPath := filepath.Join(projectDir, "build", distro, unitName+"."+machine.Name, "destdir", unitName+".img")
+	imgPath := filepath.Join(projectDir, "build", string(distro), unitName+"."+machine.Name, "destdir", unitName+".img")
 	info, err := os.Stat(imgPath)
 	if err != nil {
 		return "", 0, fmt.Errorf("no built image found — run yoe build %s first", unitName)

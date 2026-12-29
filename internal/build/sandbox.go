@@ -12,6 +12,7 @@ import (
 	"github.com/yoebuild/yoe/internal/arch"
 	"github.com/yoebuild/yoe/internal/container"
 	"github.com/yoebuild/yoe/internal/resolve"
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
 
 // SandboxConfig defines the build sandbox for a unit build.
@@ -243,7 +244,7 @@ func StageSysroot(destDir, buildDir string) error {
 //
 // Each dep is looked up in its own scope directory: a machine-scoped dep
 // (an initramfs, say) lives under the machine name, not the arch.
-func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDir string, arch, machine, distro string) error {
+func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDir string, arch, machine string, distro yoestar.Environment) error {
 	os.RemoveAll(sysrootDir)
 	if err := os.MkdirAll(sysrootDir, 0755); err != nil {
 		return err
@@ -274,21 +275,21 @@ func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDi
 	// the consumer asked for its output.
 	if node, ok := dag.Nodes[unit]; ok {
 		for _, c := range node.Cross {
-			cdag, err := dag.CrossDAG(c.Distro)
+			cdag, err := dag.CrossDAG(c.Environment)
 			if err != nil {
-				return fmt.Errorf("resolving %s from %s: %w", c.Unit, c.Distro, err)
+				return fmt.Errorf("resolving %s from %s: %w", c.Unit, c.Environment, err)
 			}
 			cnode, ok := cdag.Nodes[c.Unit]
 			if !ok {
-				return fmt.Errorf("%s needs %s from %s, which has no unit of that name", unit, c.Unit, c.Distro)
+				return fmt.Errorf("%s needs %s from %s, which has no unit of that name", unit, c.Unit, c.Environment)
 			}
-			stageDir := filepath.Join(UnitBuildDir(projectDir, ScopeDir(cnode.Unit, arch, machine), c.Unit, c.Distro), "sysroot-stage")
+			stageDir := filepath.Join(UnitBuildDir(projectDir, ScopeDir(cnode.Unit, arch, machine), c.Unit, c.Environment), "sysroot-stage")
 			if _, err := os.Stat(stageDir); err != nil {
-				return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", unit, c.Unit, c.Distro, err)
+				return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", unit, c.Unit, c.Environment, err)
 			}
 			if err := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
 				if err := exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
-					return fmt.Errorf("merging sysroot from %s (%s): %w", c.Unit, c.Distro, err)
+					return fmt.Errorf("merging sysroot from %s (%s): %w", c.Unit, c.Environment, err)
 				}
 			}
 		}
@@ -328,12 +329,12 @@ func Arch() string { return arch.Host() }
 //
 // An empty distro is a programmer error and panics. Every caller in
 // the build path knows the consuming distro — either from
-// opts.EffectiveDistro, proj.EffectiveDistro(), or
-// proj.EffectiveDistroForImage(name) — and must thread it through
+// opts.Environment, proj.EffectiveEnvironment(), or
+// proj.EffectiveEnvironmentForImage(name) — and must thread it through
 // rather than silently writing to a legacy distro-less directory.
-func UnitBuildDir(projectDir, scopeDir, unitName, distro string) string {
+func UnitBuildDir(projectDir, scopeDir, unitName string, distro yoestar.Environment) string {
 	if distro == "" {
 		panic("UnitBuildDir: distro must not be empty (R14a)")
 	}
-	return filepath.Join(projectDir, "build", distro, unitName+"."+scopeDir)
+	return filepath.Join(projectDir, "build", string(distro), unitName+"."+scopeDir)
 }

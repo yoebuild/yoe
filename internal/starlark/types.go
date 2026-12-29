@@ -40,26 +40,26 @@ type Project struct {
 	// construction; LookupUnit consults this for O(1) per-distro lookup.
 	// A distro key is present whenever any unit is registered for it (either
 	// tagged or materialized), even if the view is sparse.
-	DistroViews map[string]map[string]*Unit
+	DistroViews map[Environment]map[string]*Unit
 
 	// ProvidesViews maps a distro to the virtual names units tagged for
 	// that distro declare: [distro][virtual]unitName. Built alongside
 	// DistroViews and read by ResolveProvidesForDistro, which otherwise
 	// scans every unit in every module per lookup.
-	ProvidesViews map[string]map[string]string
+	ProvidesViews map[Environment]map[string]string
 
-	// DefaultDistro is the project-wide effective-distro fallback used by
+	// DefaultEnvironment is the project-wide effective-distro fallback used by
 	// image units that don't set their own `distro` field. The cascade
 	// resolves an image's effective distro as:
-	//     image.distro -> DefaultDistroOverride -> DefaultDistro -> error
-	// See EffectiveDistroForImage.
-	DefaultDistro string
+	//     image.distro -> DefaultEnvironmentOverride -> DefaultEnvironment -> error
+	// See EffectiveEnvironmentForImage.
+	DefaultEnvironment Environment
 
-	// DefaultDistroOverride is the per-developer default-distro override
-	// from local.star (not committed). Wins over DefaultDistro but loses
+	// DefaultEnvironmentOverride is the per-developer default-distro override
+	// from local.star (not committed). Wins over DefaultEnvironment but loses
 	// to an explicit image-level `distro`. Empty means "no override".
 	// Surfaced via the TUI Default Distro picker.
-	DefaultDistroOverride string
+	DefaultEnvironmentOverride Environment
 
 	// PreferModules pins a unit name to a specific module per distro,
 	// overriding the default module-priority resolution at closure-walk
@@ -79,7 +79,7 @@ type Project struct {
 	// even when a higher-priority real module would otherwise satisfy
 	// the name. Empty value (or missing key) leaves resolution to the
 	// default module-priority order.
-	PreferModules map[string]map[string]string
+	PreferModules map[Environment]map[string]string
 
 	// SourceMirrors rewrites source URLs into alternate hosts serving the
 	// same bytes. Each rule replaces a matching URL prefix; every rule that
@@ -277,10 +277,10 @@ type QEMUConfig struct {
 	Ports    []string // host:guest port mappings for user-mode networking
 }
 
-// EffectiveDistroForImage returns the effective distro for the named
+// EffectiveEnvironmentForImage returns the effective distro for the named
 // image after applying the cascade:
 //
-//	image.distro -> DefaultDistroOverride -> DefaultDistro -> error
+//	image.distro -> DefaultEnvironmentOverride -> DefaultEnvironment -> error
 //
 // When multiple modules ship same-named images (alpine.dev-image AND
 // debian.dev-image), variant selection consults the project's
@@ -294,17 +294,17 @@ type QEMUConfig struct {
 //
 // Error: the named image isn't an image-class unit, isn't in the
 // project, or has no resolvable distro after the cascade.
-func (p *Project) EffectiveDistroForImage(imageName string) (string, error) {
+func (p *Project) EffectiveEnvironmentForImage(imageName string) (Environment, error) {
 	if p == nil {
-		return "", fmt.Errorf("EffectiveDistroForImage: nil project")
+		return "", fmt.Errorf("EffectiveEnvironmentForImage: nil project")
 	}
 	// Prefer the variant visible in the project's effective-distro
 	// view so an alpine project picks alpine.dev-image even when
 	// module-debian sits at higher module priority and also ships a
 	// dev-image.
-	projDistro := p.DefaultDistroOverride
+	projDistro := p.DefaultEnvironmentOverride
 	if projDistro == "" {
-		projDistro = p.DefaultDistro
+		projDistro = p.DefaultEnvironment
 	}
 	var u *Unit
 	if projDistro != "" {
@@ -314,19 +314,19 @@ func (p *Project) EffectiveDistroForImage(imageName string) (string, error) {
 		u = p.AnyUnit(imageName)
 	}
 	if u == nil {
-		return "", fmt.Errorf("EffectiveDistroForImage: unit %q not found", imageName)
+		return "", fmt.Errorf("EffectiveEnvironmentForImage: unit %q not found", imageName)
 	}
 	if u.Class != "image" {
-		return "", fmt.Errorf("EffectiveDistroForImage: unit %q is not an image (class=%q)", imageName, u.Class)
+		return "", fmt.Errorf("EffectiveEnvironmentForImage: unit %q is not an image (class=%q)", imageName, u.Class)
 	}
-	if u.Distro != "" {
-		return u.Distro, nil
+	if u.Environment.Decided() {
+		return u.Environment, nil
 	}
-	if p.DefaultDistroOverride != "" {
-		return p.DefaultDistroOverride, nil
+	if p.DefaultEnvironmentOverride != "" {
+		return p.DefaultEnvironmentOverride, nil
 	}
-	if p.DefaultDistro != "" {
-		return p.DefaultDistro, nil
+	if p.DefaultEnvironment != "" {
+		return p.DefaultEnvironment, nil
 	}
 	return "", fmt.Errorf("image %q has no distro and project has no defaults.distro (set distro on the image or defaults.distro on project)", imageName)
 }
@@ -343,6 +343,14 @@ func (p *Project) SetFlatUnits(units map[string]*Unit) {
 	if p.UnitsByModule == nil {
 		p.UnitsByModule = make(map[string]map[string]*Unit, 1)
 	}
+	// A unit literal that names no distro is one that serves every
+	// distro, which is what the `distro` kwarg records for a unit
+	// declared in Starlark.
+	for _, u := range units {
+		if u != nil && u.Environment == "" {
+			u.Environment = AnyEnvironment
+		}
+	}
 	p.UnitsByModule[""] = units
 }
 
@@ -352,7 +360,7 @@ func (p *Project) SetFlatUnits(units map[string]*Unit) {
 // rescan, no synthetic walk. For callers without a distro context
 // (TUI list-all, single-unit CLI helpers), pass the project's
 // effective distro; for image-scoped consumers, pass
-// EffectiveDistroForImage(imageName).
+// EffectiveEnvironmentForImage(imageName).
 //
 // When DistroViews is entirely empty — hand-constructed test
 // fixtures skip the buildDistroViews pass that the loader runs —
@@ -372,7 +380,7 @@ func (p *Project) SetFlatUnits(units map[string]*Unit) {
 // buildDistroViews uses, so the fallthrough yields exactly what the
 // view would have held — self-healing without matching a wrong-distro
 // variant.
-func (p *Project) LookupUnit(distro, name string) *Unit {
+func (p *Project) LookupUnit(distro Environment, name string) *Unit {
 	if p == nil {
 		return nil
 	}
@@ -391,7 +399,7 @@ func (p *Project) LookupUnit(distro, name string) *Unit {
 // AnyUnit returns the unit registered under `name` from the highest-
 // priority module that has one, or nil if no module has one. Used by
 // callers that need to inspect a unit before knowing its consuming
-// distro — most notably EffectiveDistroForImage, which reads the
+// distro — most notably EffectiveEnvironmentForImage, which reads the
 // image's own Distro field to compute the very distro a LookupUnit
 // call would need. Module priority (highest ModuleIndex wins;
 // project root is strictly above any declared module) mirrors the
@@ -449,7 +457,7 @@ func (p *Project) AllUnits() iter.Seq2[string, *Unit] {
 //
 // Returns "" when no provider exists for the effective distro. Empty
 // effectiveDistro mirrors the global table (no distro filtering).
-func (p *Project) ResolveProvidesForDistro(virtual, effectiveDistro string) string {
+func (p *Project) ResolveProvidesForDistro(virtual string, effectiveDistro Environment) string {
 	if p == nil || virtual == "" {
 		return ""
 	}
@@ -457,8 +465,8 @@ func (p *Project) ResolveProvidesForDistro(virtual, effectiveDistro string) stri
 	// wins (R21a tagged-wins on direct name lookup). Untagged units
 	// satisfy every distro; tagged units only their own.
 	if effectiveDistro != "" {
-		if u := p.LookupUnit(effectiveDistro, virtual); u != nil && (u.Distro == effectiveDistro || u.Distro == "") {
-			if u.Distro == effectiveDistro {
+		if u := p.LookupUnit(effectiveDistro, virtual); u != nil && u.Environment.Serves(effectiveDistro) {
+			if u.Environment == effectiveDistro {
 				return u.Name
 			}
 		}
@@ -475,7 +483,7 @@ func (p *Project) ResolveProvidesForDistro(virtual, effectiveDistro string) stri
 		} else if p.ProvidesViews == nil {
 			for _, byName := range p.UnitsByModule {
 				for _, u := range byName {
-					if u.Distro != effectiveDistro {
+					if u.Environment != effectiveDistro {
 						continue
 					}
 					for _, v := range u.Provides {
@@ -494,39 +502,24 @@ func (p *Project) ResolveProvidesForDistro(virtual, effectiveDistro string) stri
 }
 
 // EffectiveDistro returns the project's effective distro without an
-// image scope: DefaultDistroOverride -> DefaultDistro -> error.
+// image scope: DefaultEnvironmentOverride -> DefaultEnvironment -> error.
 //
 // Used by callers that operate on a single unit rather than an image
 // (`yoe deploy <unit>`, TUI single-unit deploy) — they still need a
 // distro to filter the runtime closure walk per R21a, but the unit
 // itself doesn't carry a distro driver. The project's default is the
 // best the caller can do.
-func (p *Project) EffectiveDistro() (string, error) {
+func (p *Project) EffectiveEnvironment() (Environment, error) {
 	if p == nil {
-		return "", fmt.Errorf("EffectiveDistro: nil project")
+		return "", fmt.Errorf("EffectiveEnvironment: nil project")
 	}
-	if p.DefaultDistroOverride != "" {
-		return p.DefaultDistroOverride, nil
+	if p.DefaultEnvironmentOverride != "" {
+		return p.DefaultEnvironmentOverride, nil
 	}
-	if p.DefaultDistro != "" {
-		return p.DefaultDistro, nil
+	if p.DefaultEnvironment != "" {
+		return p.DefaultEnvironment, nil
 	}
 	return "", fmt.Errorf("project has no defaults.distro (set defaults.distro on project)")
-}
-
-// AptFamilyDistros is the set of distros that use the apt/dpkg/glibc
-// backend (mmdebstrap rootfs assembly, .deb packaging, apt sources on
-// device). Ubuntu rides Debian's machinery, so both share this family;
-// only the feed identity, suite, and mirror differ. Anything not in this
-// set (e.g. "alpine") takes the apk path.
-var AptFamilyDistros = map[string]bool{
-	"debian": true,
-	"ubuntu": true,
-}
-
-// IsAptFamily reports whether distro uses the apt/dpkg backend.
-func IsAptFamily(distro string) bool {
-	return AptFamilyDistros[distro]
 }
 
 // CodenameForDistro returns the upstream release codename a given
@@ -549,13 +542,13 @@ func IsAptFamily(distro string) bool {
 //
 // Errors when no feed for distro declares a codename: an apt-family image
 // build needs one to bootstrap against.
-func (p *Project) CodenameForDistro(distro string) (string, error) {
+func (p *Project) CodenameForDistro(distro Environment) (string, error) {
 	if p == nil {
 		return "", fmt.Errorf("CodenameForDistro: nil project")
 	}
 	codename, from := "", ""
 	for _, sm := range p.SyntheticModules {
-		if sm == nil || sm.Codename == "" || sm.Distro != distro {
+		if sm == nil || sm.Codename == "" || sm.Environment != distro {
 			continue // not an apt feed for this distro
 		}
 		if codename == "" {
@@ -579,7 +572,7 @@ func (p *Project) CodenameForDistro(distro string) (string, error) {
 // CodenameForDistro this spans every backend and never errors: it returns
 // "" when no feed for the distro declares a version, so callers
 // (os-release stamping) can degrade gracefully rather than fail the build.
-func (p *Project) BaseVersionForDistro(distro string) string {
+func (p *Project) BaseVersionForDistro(distro Environment) string {
 	if p == nil {
 		return ""
 	}
@@ -591,7 +584,7 @@ func (p *Project) BaseVersionForDistro(distro string) string {
 		return codename
 	}
 	for _, sm := range p.SyntheticModules {
-		if sm == nil || sm.Distro != distro {
+		if sm == nil || sm.Environment != distro {
 			continue
 		}
 		if sm.Release != "" {
@@ -605,7 +598,7 @@ func (p *Project) BaseVersionForDistro(distro string) string {
 // project and machine rather than from the unit. The executor renders
 // templates with them and the unit hash covers the ones a template uses, so
 // both read them from here.
-func (p *Project) TemplateVars(machine, distro string) map[string]string {
+func (p *Project) TemplateVars(machine string, distro Environment) map[string]string {
 	if p == nil {
 		return nil
 	}
@@ -654,17 +647,18 @@ type Unit struct {
 	Description string
 	License     string
 
-	// Distro carries two semantics by class:
+	// Environment is the unit's `distro` tag. It carries two semantics by
+	// class:
 	//   - On a class=="image" unit it drives toolchain selection,
 	//     packaging format, repo subtree, and build-dir prefix.
 	//   - On any other class it is a compatibility tag: the closure
-	//     walker filters out units whose Distro is set and !=
-	//     consuming-image effective distro. An empty Distro means
-	//     "visible to every distro" (the common case).
+	//     walker filters out units tagged for a distro other than the
+	//     consuming image's. AnyEnvironment means "serves every distro"
+	//     (the common case). The zero value is never valid here.
 	// The hash key includes the image's effective distro (driven by the
 	// image), NOT the unit's compatibility tag — adding a tag to an
 	// existing unit must stay cache-neutral.
-	Distro string
+	Environment Environment
 
 	// Source
 	Source string // URL or git repo
@@ -750,10 +744,10 @@ type Unit struct {
 	DefinedIn   string   // directory containing the .star file that defined this unit
 
 	// Artifact metadata
-	Services    []string
-	Conffiles   []string
-	Environment map[string]string
-	CacheDirs   map[string]string // container_path:host_subdir cache mounts
+	Services  []string
+	Conffiles []string
+	EnvVars   map[string]string
+	CacheDirs map[string]string // container_path:host_subdir cache mounts
 
 	// Image-specific (class == "image")
 	Artifacts         []string // artifacts to install in rootfs (full runtime closure, resolved by image())
@@ -854,12 +848,12 @@ type Task struct {
 // AppliesToDistro reports whether the task runs for the given effective
 // distro. An untagged task applies everywhere; a tagged one only to the
 // distros it names.
-func (t Task) AppliesToDistro(distro string) bool {
+func (t Task) AppliesToDistro(distro Environment) bool {
 	if len(t.Distros) == 0 {
 		return true
 	}
 	for _, d := range t.Distros {
-		if d == distro {
+		if d == string(distro) {
 			return true
 		}
 	}
@@ -932,7 +926,7 @@ func (u *Unit) UnbuildableReason() string {
 		return ""
 	}
 	return fmt.Sprintf("image %q (distro %q) is not buildable on %s",
-		u.Name, u.Distro, u.UnbuildableMachineClause())
+		u.Name, u.Environment.Tag(), u.UnbuildableMachineClause())
 }
 
 // DepsForDistro returns the build-time deps that apply to a closure
@@ -942,7 +936,7 @@ func (u *Unit) UnbuildableReason() string {
 // callers (TUI list-all) — they get plain Deps and may miss
 // per-distro additions, which is fine for a search-as-you-type
 // surface.
-func (u *Unit) DepsForDistro(distro string) []string {
+func (u *Unit) DepsForDistro(distro Environment) []string {
 	if u == nil {
 		return nil
 	}
@@ -951,7 +945,7 @@ func (u *Unit) DepsForDistro(distro string) []string {
 	}
 	// A output_deps entry for the distro being built is an
 	// ordinary build dep: the unit it names is part of this build.
-	extra, same := u.DistroDeps[distro], u.OutputDeps[distro]
+	extra, same := u.DistroDeps[string(distro)], u.OutputDeps[string(distro)]
 	if len(extra) == 0 && len(same) == 0 {
 		return u.Deps
 	}
@@ -964,8 +958,8 @@ func (u *Unit) DepsForDistro(distro string) []string {
 
 // CrossDep names a unit built for another distro than its consumer.
 type CrossDep struct {
-	Distro string
-	Unit   string
+	Environment Environment
+	Unit        string
 }
 
 // CrossDepsFor returns the unit's output_deps entries that name a
@@ -973,13 +967,13 @@ type CrossDep struct {
 // declaration order. Entries for the distro being built are ordinary
 // deps and come back from DepsForDistro instead. A distro-less caller
 // gets none: without a consuming distro there is no "other" build.
-func (u *Unit) CrossDepsFor(distro string) []CrossDep {
+func (u *Unit) CrossDepsFor(distro Environment) []CrossDep {
 	if u == nil || distro == "" || len(u.OutputDeps) == 0 {
 		return nil
 	}
 	distros := make([]string, 0, len(u.OutputDeps))
 	for d := range u.OutputDeps {
-		if d != distro {
+		if d != string(distro) {
 			distros = append(distros, d)
 		}
 	}
@@ -987,7 +981,7 @@ func (u *Unit) CrossDepsFor(distro string) []CrossDep {
 	var out []CrossDep
 	for _, d := range distros {
 		for _, name := range u.OutputDeps[d] {
-			out = append(out, CrossDep{Distro: d, Unit: name})
+			out = append(out, CrossDep{Environment: Environment(d), Unit: name})
 		}
 	}
 	return out
@@ -995,14 +989,14 @@ func (u *Unit) CrossDepsFor(distro string) []CrossDep {
 
 // RuntimeDepsForDistro is the runtime-deps sibling of
 // DepsForDistro. Same merge rule: RuntimeDeps + DistroRuntimeDeps[distro].
-func (u *Unit) RuntimeDepsForDistro(distro string) []string {
+func (u *Unit) RuntimeDepsForDistro(distro Environment) []string {
 	if u == nil {
 		return nil
 	}
 	if distro == "" || len(u.DistroRuntimeDeps) == 0 {
 		return u.RuntimeDeps
 	}
-	extra, ok := u.DistroRuntimeDeps[distro]
+	extra, ok := u.DistroRuntimeDeps[string(distro)]
 	if !ok || len(extra) == 0 {
 		return u.RuntimeDeps
 	}

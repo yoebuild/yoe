@@ -48,7 +48,7 @@ func hashStringMap(h io.Writer, label string, m map[string]string) {
 //
 // This ensures any change to a unit, its source, or any of its dependencies
 // produces a new hash and triggers a rebuild.
-func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string, tmplVars map[string]string) string {
+func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs string, effectiveDistro yoestar.Environment, tmplVars map[string]string) string {
 	// Without the other distro's graph there are no hashes for
 	// cross-distro dependencies; they are still recorded by name.
 	return unitHash(unit, arch, depHashes, srcInputs, effectiveDistro, unit.CrossDepsFor(effectiveDistro), nil, tmplVars, unit.Artifacts)
@@ -56,13 +56,13 @@ func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 
 // crossKey identifies a cross-distro dependency in the hash map
 // unitHash reads them from.
-func crossKey(c yoestar.CrossDep) string { return c.Distro + ":" + c.Unit }
+func crossKey(c yoestar.CrossDep) string { return string(c.Environment) + ":" + c.Unit }
 
 // unitHash is UnitHash plus the hashes of the unit's cross-distro
 // dependencies, keyed by crossKey. cross is the resolved list for the
 // distro being built (Node.Cross). imageDeps is what an image is assembled
 // from, by resolved unit name (Node.Deps); other units ignore it.
-func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string, cross []yoestar.CrossDep, crossHashes, tmplVars map[string]string, imageDeps []string) string {
+func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs string, effectiveDistro yoestar.Environment, cross []yoestar.CrossDep, crossHashes, tmplVars map[string]string, imageDeps []string) string {
 	h := sha256.New()
 
 	// Unit identity
@@ -170,16 +170,16 @@ func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 	// distro_deps for alpine but not debian doesn't invalidate its
 	// debian-side cache by adding an alpine entry later).
 	if effectiveDistro != "" {
-		if extra := unit.DistroDeps[effectiveDistro]; len(extra) > 0 {
+		if extra := unit.DistroDeps[string(effectiveDistro)]; len(extra) > 0 {
 			fmt.Fprintf(h, "distro_deps:%s:%s\n", effectiveDistro, strings.Join(extra, ","))
 		}
-		if extra := unit.DistroRuntimeDeps[effectiveDistro]; len(extra) > 0 {
+		if extra := unit.DistroRuntimeDeps[string(effectiveDistro)]; len(extra) > 0 {
 			fmt.Fprintf(h, "distro_runtime_deps:%s:%s\n", effectiveDistro, strings.Join(extra, ","))
 		}
 	}
 	fmt.Fprintf(h, "services:%s\n", strings.Join(unit.Services, ","))
 	fmt.Fprintf(h, "conffiles:%s\n", strings.Join(unit.Conffiles, ","))
-	hashStringMap(h, "environment", unit.Environment)
+	hashStringMap(h, "environment", unit.EnvVars)
 
 	// Extra kwargs — JSON-encoded with sorted keys for stability.
 	// Go's encoding/json sorts map keys when marshaling map[string]any,
@@ -221,7 +221,7 @@ func unitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 			if !ok {
 				ch = "missing"
 			}
-			fmt.Fprintf(h, "cross_dep:%s:%s:%s\n", c.Distro, c.Unit, ch)
+			fmt.Fprintf(h, "cross_dep:%s:%s:%s\n", c.Environment, c.Unit, ch)
 		}
 	}
 
@@ -294,7 +294,7 @@ func hashTemplateVars(h io.Writer, tmpl []byte, vars map[string]string) {
 // the hash line is gated on non-empty, so passing "" leaves every
 // unit cache-neutral. Production callers walking from an image
 // supply the image's effective distro per R20a/R21.
-func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs SrcInputs, effectiveDistro string) (map[string]string, error) {
+func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs SrcInputs, effectiveDistro yoestar.Environment) (map[string]string, error) {
 	order, err := dag.TopologicalSort()
 	if err != nil {
 		return nil, err
@@ -310,11 +310,11 @@ func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs SrcInputs, effec
 // the given distro. The distro matters because dev-mode state lives in
 // the unit's build directory, which is per distro, and one hashing pass
 // can cover two distros when a unit has cross-distro dependencies.
-type SrcInputs func(u *yoestar.Unit, distro string) string
+type SrcInputs func(u *yoestar.Unit, distro yoestar.Environment) string
 
 // hashOrder hashes the units in order, which must list dependencies
 // before dependents.
-func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInputs, distro string, cross map[string]string) map[string]string {
+func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInputs, distro yoestar.Environment, cross map[string]string) map[string]string {
 	tmplVars := dag.proj.TemplateVars(machine, distro)
 	hashes := make(map[string]string, len(order))
 	for _, name := range order {
@@ -343,10 +343,10 @@ func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInpu
 // unitHash writes "missing" for it and DAG.CheckCross explains why when
 // the consumer is built.
 func crossHashes(dag *DAG, order []string, arch, machine string, srcInputs SrcInputs) (map[string]string, error) {
-	targets := map[string][]string{}
+	targets := map[yoestar.Environment][]string{}
 	for _, name := range order {
 		for _, c := range dag.Nodes[name].Cross {
-			targets[c.Distro] = append(targets[c.Distro], c.Unit)
+			targets[c.Environment] = append(targets[c.Environment], c.Unit)
 		}
 	}
 	if len(targets) == 0 {
@@ -381,7 +381,7 @@ func crossHashes(dag *DAG, order []string, arch, machine string, srcInputs SrcIn
 		hashes := hashOrder(cdag, sub, arch, machine, srcInputs, distro, nil)
 		for _, n := range names {
 			if h, ok := hashes[n]; ok {
-				out[crossKey(yoestar.CrossDep{Distro: distro, Unit: n})] = h
+				out[crossKey(yoestar.CrossDep{Environment: distro, Unit: n})] = h
 			}
 		}
 	}

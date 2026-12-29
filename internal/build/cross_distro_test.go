@@ -15,26 +15,27 @@ import (
 // that only Alpine builds.
 func crossProject() *yoestar.Project {
 	task := []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "true"}}}}
-	toolchain := &yoestar.Unit{Name: "toolchain", Version: "1", Class: "unit", Tasks: task}
-	busybox := &yoestar.Unit{Name: "busybox", Version: "1.37", Class: "unit", Distro: "alpine", Tasks: task}
+	toolchain := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "toolchain", Version: "1", Class: "unit", Tasks: task}
+	busybox := &yoestar.Unit{Name: "busybox", Version: "1.37", Class: "unit", Environment: "alpine", Tasks: task}
 	initramfs := &yoestar.Unit{
-		Name: "yoe-initramfs", Version: "1.0.0", Class: "unit", Distro: "alpine",
+		Name: "yoe-initramfs", Version: "1.0.0", Class: "unit", Environment: "alpine",
 		Scope: "machine", Deps: []string{"toolchain", "busybox"}, Tasks: task,
 	}
 	linux := &yoestar.Unit{
-		Name: "linux", Version: "7.3", Class: "unit", Scope: "machine", Tasks: task,
+		Environment: yoestar.AnyEnvironment,
+		Name:        "linux", Version: "7.3", Class: "unit", Scope: "machine", Tasks: task,
 		Deps:       []string{"toolchain"},
 		OutputDeps: map[string][]string{"alpine": {"yoe-initramfs"}},
 	}
-	zlib := &yoestar.Unit{Name: "zlib", Version: "1.3", Class: "unit", Deps: []string{"toolchain"}, Tasks: task}
+	zlib := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Deps: []string{"toolchain"}, Tasks: task}
 	return &yoestar.Project{
-		Name:          "test",
-		DefaultDistro: "debian",
+		Name:               "test",
+		DefaultEnvironment: "debian",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
 			"toolchain": toolchain, "busybox": busybox, "yoe-initramfs": initramfs,
 			"linux": linux, "zlib": zlib,
 		}},
-		DistroViews: map[string]map[string]*yoestar.Unit{
+		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
 			"alpine": {"toolchain": toolchain, "busybox": busybox, "yoe-initramfs": initramfs, "linux": linux, "zlib": zlib},
 			"debian": {"toolchain": toolchain, "linux": linux, "zlib": zlib},
 		},
@@ -124,7 +125,7 @@ func TestSplitCrossTargets(t *testing.T) {
 func TestForceScope_NestedUnits(t *testing.T) {
 	proj := crossProject()
 	plan := func(force forceScope) map[string]unitPlan {
-		opts := Options{Force: true, ProjectDir: t.TempDir(), Arch: "x86_64", Machine: "qemu", EffectiveDistro: "alpine"}
+		opts := Options{Force: true, ProjectDir: t.TempDir(), Arch: "x86_64", Machine: "qemu", Environment: "alpine"}
 		return planUnits(proj, []string{"toolchain", "busybox", "yoe-initramfs"}, map[string]string{}, opts, force)
 	}
 	named := func(names ...string) forceScope {
@@ -162,7 +163,7 @@ func TestBuildUnits_CrossDistroErrors(t *testing.T) {
 func TestAssembleSysroot_CrossDistroStagesOnlyTarget(t *testing.T) {
 	proj := crossProject()
 	dir := t.TempDir()
-	stage := func(distro, scope, unit, file string) {
+	stage := func(distro yoestar.Environment, scope, unit, file string) {
 		p := filepath.Join(UnitBuildDir(dir, scope, unit, distro), "sysroot-stage", file)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)

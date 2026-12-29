@@ -18,7 +18,7 @@ func TestUnitHash_PatchContents(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(patch), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			unit := &yoestar.Unit{Name: "app", Version: "1", Class: "unit", DefinedIn: root,
+			unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "app", Version: "1", Class: "unit", DefinedIn: root,
 				Patches: []string{dir + "/fix.patch"}}
 			hash := func(content string) string {
 				t.Helper()

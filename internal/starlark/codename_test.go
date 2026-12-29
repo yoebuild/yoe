@@ -15,8 +15,8 @@ import (
 func TestCodenameForDistro_AgreeingFeeds(t *testing.T) {
 	proj := &Project{
 		SyntheticModules: []*SyntheticModule{
-			{Name: "debian.main", Distro: "debian", Suite: "trixie", Codename: "trixie"},
-			{Name: "debian.contrib", Distro: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "debian.main", Environment: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "debian.contrib", Environment: "debian", Suite: "trixie", Codename: "trixie"},
 		},
 	}
 	got, err := proj.CodenameForDistro("debian")
@@ -35,8 +35,8 @@ func TestCodenameForDistro_OverlayFeedWithOwnSuite(t *testing.T) {
 	// that motivated splitting codename from suite.
 	proj := &Project{
 		SyntheticModules: []*SyntheticModule{
-			{Name: "debian.main", Distro: "debian", Suite: "trixie", Codename: "trixie"},
-			{Name: "qcom.arduino", Distro: "debian", Suite: "stable", Codename: "trixie"},
+			{Name: "debian.main", Environment: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "qcom.arduino", Environment: "debian", Suite: "stable", Codename: "trixie"},
 		},
 	}
 	got, err := proj.CodenameForDistro("debian")
@@ -52,8 +52,8 @@ func TestCodenameForDistro_SecurityPocketSuite(t *testing.T) {
 	// A -security pocket is a different suite of the same release.
 	proj := &Project{
 		SyntheticModules: []*SyntheticModule{
-			{Name: "debian.main", Distro: "debian", Suite: "trixie", Codename: "trixie"},
-			{Name: "debian.main-security", Distro: "debian", Suite: "trixie-security", Codename: "trixie"},
+			{Name: "debian.main", Environment: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "debian.main-security", Environment: "debian", Suite: "trixie-security", Codename: "trixie"},
 		},
 	}
 	if _, err := proj.CodenameForDistro("debian"); err != nil {
@@ -66,8 +66,8 @@ func TestCodenameForDistro_MixedReleasesRejected(t *testing.T) {
 	// means two incompatible libc builds in one rootfs.
 	proj := &Project{
 		SyntheticModules: []*SyntheticModule{
-			{Name: "debian.main", Distro: "debian", Suite: "trixie", Codename: "trixie"},
-			{Name: "debian.old", Distro: "debian", Suite: "bookworm", Codename: "bookworm"},
+			{Name: "debian.main", Environment: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "debian.old", Environment: "debian", Suite: "bookworm", Codename: "bookworm"},
 		},
 	}
 	_, err := proj.CodenameForDistro("debian")
@@ -88,8 +88,8 @@ func TestCodenameForDistro_PerDistroIsolation(t *testing.T) {
 	// distro's own release; they are not compared against each other.
 	proj := &Project{
 		SyntheticModules: []*SyntheticModule{
-			{Name: "debian.main", Distro: "debian", Suite: "trixie", Codename: "trixie"},
-			{Name: "ubuntu.main", Distro: "ubuntu", Suite: "resolute", Codename: "resolute"},
+			{Name: "debian.main", Environment: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "ubuntu.main", Environment: "ubuntu", Suite: "resolute", Codename: "resolute"},
 		},
 	}
 	deb, err := proj.CodenameForDistro("debian")
@@ -107,7 +107,7 @@ func TestCodenameForDistro_PerDistroIsolation(t *testing.T) {
 
 func TestCodenameForDistro_NoFeed(t *testing.T) {
 	proj := &Project{SyntheticModules: []*SyntheticModule{
-		{Name: "alpine.main", Distro: "alpine", Release: "v3.21"},
+		{Name: "alpine.main", Environment: "alpine", Release: "v3.21"},
 	}}
 	if _, err := proj.CodenameForDistro("debian"); err == nil {
 		t.Fatal("want error when no apt feed declares a codename, got nil")
@@ -120,8 +120,8 @@ func TestBaseVersionForDistro_IgnoresOverlaySuite(t *testing.T) {
 	// precisely to catch a first-match-wins implementation.
 	proj := &Project{
 		SyntheticModules: []*SyntheticModule{
-			{Name: "qcom.arduino", Distro: "debian", Suite: "stable", Codename: "trixie"},
-			{Name: "debian.main", Distro: "debian", Suite: "trixie", Codename: "trixie"},
+			{Name: "qcom.arduino", Environment: "debian", Suite: "stable", Codename: "trixie"},
+			{Name: "debian.main", Environment: "debian", Suite: "trixie", Codename: "trixie"},
 		},
 	}
 	if got := proj.BaseVersionForDistro("debian"); got != "trixie" {
@@ -131,7 +131,7 @@ func TestBaseVersionForDistro_IgnoresOverlaySuite(t *testing.T) {
 
 func TestBaseVersionForDistro_AlpineBranch(t *testing.T) {
 	proj := &Project{SyntheticModules: []*SyntheticModule{
-		{Name: "alpine.main", Distro: "alpine", Release: "v3.21"},
+		{Name: "alpine.main", Environment: "alpine", Release: "v3.21"},
 	}}
 	if got := proj.BaseVersionForDistro("alpine"); got != "v3.21" {
 		t.Errorf("BaseVersionForDistro = %q, want %q", got, "v3.21")

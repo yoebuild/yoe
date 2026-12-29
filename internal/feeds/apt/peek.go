@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"github.com/yoebuild/yoe/internal/feeds/feedcore"
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 	"go.starlark.net/starlark"
 	"go.starlark.net/syntax"
 )
@@ -14,16 +15,16 @@ import (
 // Carries the kwargs the live builtin parses plus the absolute paths
 // the maintainer playbook needs to fetch and write feed contents.
 type FeedDecl struct {
-	Name      string            // feed name (becomes <parent>.<name>)
-	Distro    string            // apt-family distro tag, e.g. debian / ubuntu
-	URL       string            // mirror root URL, e.g. https://deb.debian.org/debian
-	ArchURLs  map[string]string // optional per-arch mirror overrides (yoe arch → base URL); for Ubuntu's split archive/ports mirrors
-	Suite     string            // dists/<suite> path segment, e.g. trixie / stable / trixie-security
-	Codename  string            // upstream release the packages target, e.g. trixie / resolute
-	Component string            // archive component, e.g. main / contrib / universe
-	Arches    []string          // arch tokens present in the index
-	Index     string            // in-module directory holding <arch>/Packages
-	Keyring   string            // GPG keyring file for signature verification (relative to MODULE.star)
+	Name        string              // feed name (becomes <parent>.<name>)
+	Environment yoestar.Environment // apt-family distro tag, e.g. debian / ubuntu
+	URL         string              // mirror root URL, e.g. https://deb.debian.org/debian
+	ArchURLs    map[string]string   // optional per-arch mirror overrides (yoe arch → base URL); for Ubuntu's split archive/ports mirrors
+	Suite       string              // dists/<suite> path segment, e.g. trixie / stable / trixie-security
+	Codename    string              // upstream release the packages target, e.g. trixie / resolute
+	Component   string              // archive component, e.g. main / contrib / universe
+	Arches      []string            // arch tokens present in the index
+	Index       string              // in-module directory holding <arch>/Packages
+	Keyring     string              // GPG keyring file for signature verification (relative to MODULE.star)
 }
 
 // baseURLFor returns the mirror base URL for a yoe-canonical arch: a
@@ -70,7 +71,7 @@ func PeekFeedDecls(modulePath string) ([]FeedDecl, error) {
 					}
 				case "distro":
 					if v, ok := kv[1].(starlark.String); ok {
-						d.Distro = string(v)
+						d.Environment = yoestar.Environment(v)
 					}
 				case "url":
 					if v, ok := kv[1].(starlark.String); ok {

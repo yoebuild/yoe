@@ -14,11 +14,11 @@ import (
 
 func TestDryRun(t *testing.T) {
 	proj := &yoestar.Project{
-		Name:          "test",
-		DefaultDistro: "alpine",
+		Name:               "test",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-			"zlib":    {Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
-			"openssh": {Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+			"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+			"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 		}},
 	}
 
@@ -51,7 +51,7 @@ func TestIsBuildCached(t *testing.T) {
 	hash := "abc123def456"
 
 	arch := "x86_64"
-	distro := "alpine"
+	distro := yoestar.Environment("alpine")
 	buildDir := UnitBuildDir(dir, arch, name, distro)
 
 	if IsBuildCached(dir, arch, name, hash, distro) {
@@ -88,10 +88,10 @@ func TestIsBuildCached(t *testing.T) {
 func TestFilterBuildOrder(t *testing.T) {
 	proj := &yoestar.Project{
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-			"a": {Name: "a"},
-			"b": {Name: "b", Deps: []string{"a"}},
-			"c": {Name: "c", Deps: []string{"b"}},
-			"d": {Name: "d"},
+			"a": {Environment: yoestar.AnyEnvironment, Name: "a"},
+			"b": {Environment: yoestar.AnyEnvironment, Name: "b", Deps: []string{"a"}},
+			"c": {Environment: yoestar.AnyEnvironment, Name: "c", Deps: []string{"b"}},
+			"d": {Environment: yoestar.AnyEnvironment, Name: "d"},
 		}},
 	}
 
@@ -142,10 +142,11 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 	projectDir := t.TempDir()
 
 	proj := &yoestar.Project{
-		Name:          "test",
-		DefaultDistro: "alpine",
+		Name:               "test",
+		DefaultEnvironment: "alpine",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
 			"hello": {
+				Environment:   yoestar.AnyEnvironment,
 				Name:          "hello",
 				Version:       "1.0",
 				Class:         "package",
@@ -240,6 +241,7 @@ func TestBuildUnits_ParallelRespectsDAG(t *testing.T) {
 	units := map[string]*yoestar.Unit{}
 	for _, n := range names {
 		units[n] = &yoestar.Unit{
+			Environment:   yoestar.AnyEnvironment,
 			Name:          n,
 			Version:       "1.0",
 			Class:         "package",
@@ -258,7 +260,7 @@ func TestBuildUnits_ParallelRespectsDAG(t *testing.T) {
 		run(t, srcDir, "git", "commit", "-m", "upstream")
 		run(t, srcDir, "git", "tag", "yoe/pin")
 	}
-	proj := &yoestar.Project{Name: "test", DefaultDistro: "alpine"}
+	proj := &yoestar.Project{Name: "test", DefaultEnvironment: "alpine"}
 	proj.SetFlatUnits(units)
 
 	var buf bytes.Buffer

@@ -234,7 +234,7 @@ func TestDevToUpstream_PinToDev(t *testing.T) {
 	dir := t.TempDir()
 	srcDir, upstreamURL := setupPinnedSrc(t, dir, "openssh")
 
-	unit := &yoestar.Unit{Name: "openssh", Source: upstreamURL}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "openssh", Source: upstreamURL}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestDevToUpstream_NonGitSource(t *testing.T) {
 	dir := t.TempDir()
 	setupPinnedSrc(t, dir, "openssh")
 
-	unit := &yoestar.Unit{Name: "openssh", Source: "https://example.com/openssh.tar.gz"}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "openssh", Source: "https://example.com/openssh.tar.gz"}
 	err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{})
 	if err == nil {
 		t.Fatal("expected DevToUpstream to refuse a non-git source")
@@ -272,7 +272,7 @@ func TestDevToUpstream_Idempotent(t *testing.T) {
 	// Pre-existing origin pointing somewhere else.
 	run(t, srcDir, "git", "remote", "add", "origin", "https://stale.example.com/x.git")
 
-	unit := &yoestar.Unit{Name: "openssh", Source: upstreamURL}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "openssh", Source: upstreamURL}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
 	}
@@ -285,7 +285,7 @@ func TestDevToUpstream_Idempotent(t *testing.T) {
 func TestDevToPin_CleanDev(t *testing.T) {
 	dir := t.TempDir()
 	srcDir, upstreamURL := setupPinnedSrc(t, dir, "openssh")
-	unit := &yoestar.Unit{Name: "openssh", Source: upstreamURL, Tag: "yoe/pin"}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "openssh", Source: upstreamURL, Tag: "yoe/pin"}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
 	}
@@ -308,7 +308,7 @@ func TestDevToPin_CleanDev(t *testing.T) {
 func TestDevToPin_RefusesDevModWithoutForce(t *testing.T) {
 	dir := t.TempDir()
 	srcDir, upstreamURL := setupPinnedSrc(t, dir, "openssh")
-	unit := &yoestar.Unit{Name: "openssh", Source: upstreamURL}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "openssh", Source: upstreamURL}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
 	}
@@ -331,7 +331,7 @@ func TestDevToPin_RefusesDevModWithoutForce(t *testing.T) {
 func TestDevToPin_ForceDiscardsDevMod(t *testing.T) {
 	dir := t.TempDir()
 	srcDir, upstreamURL := setupPinnedSrc(t, dir, "openssh")
-	unit := &yoestar.Unit{Name: "openssh", Source: upstreamURL, Tag: "yoe/pin"}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "openssh", Source: upstreamURL, Tag: "yoe/pin"}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
 	}
@@ -394,7 +394,7 @@ func setupDevModUnit(t *testing.T, dir, unitName, starBody string) (srcDir, star
 		t.Fatal(err)
 	}
 
-	unit = &yoestar.Unit{Name: unitName, Source: upstreamURL, DefinedIn: defDir}
+	unit = &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: unitName, Source: upstreamURL, DefinedIn: defDir}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
 	}
@@ -513,7 +513,7 @@ func TestDevPromoteToPin_RefusesNonDev(t *testing.T) {
 	defDir := filepath.Join(dir, "_units")
 	os.MkdirAll(defDir, 0o755)
 	os.WriteFile(filepath.Join(defDir, "foo.star"), []byte(`unit(name = "foo", tag = "v1", source = "https://example.com/foo.git")`), 0o644)
-	unit := &yoestar.Unit{Name: "foo", Source: upstreamURL, DefinedIn: defDir}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "foo", Source: upstreamURL, DefinedIn: defDir}
 	// Stay in pin state — DevToUpstream not called.
 
 	err := DevPromoteToPin(dir, "x86_64", "alpine", unit)
@@ -633,10 +633,11 @@ func TestDevToUpstream_BranchDeclared_ChecksOutBranchHead(t *testing.T) {
 	pinCommit = strings.TrimSpace(pinCommit)
 
 	unit := &yoestar.Unit{
-		Name:   "openssh",
-		Source: upstreamURL,
-		Tag:    "yoe/pin", // the local yoe-pin marker stands in for the pin tag
-		Branch: "main",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssh",
+		Source:      upstreamURL,
+		Tag:         "yoe/pin", // the local yoe-pin marker stands in for the pin tag
+		Branch:      "main",
 	}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
@@ -690,10 +691,11 @@ func TestDevToUpstream_PreservesExistingLocalBranch(t *testing.T) {
 	run(t, srcDir, "git", "checkout", "-q", "--detach", "HEAD")
 
 	unit := &yoestar.Unit{
-		Name:   "openssh",
-		Source: upstreamURL,
-		Tag:    "yoe/pin",
-		Branch: "main",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssh",
+		Source:      upstreamURL,
+		Tag:         "yoe/pin",
+		Branch:      "main",
 	}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
 		t.Fatalf("DevToUpstream: %v", err)
@@ -719,9 +721,10 @@ func TestDevToUpstream_TagOnly_LeavesWorkingTreeAtPin(t *testing.T) {
 	pinHead := strings.TrimSpace(runOut(t, srcDir, "git", "rev-parse", "HEAD"))
 
 	unit := &yoestar.Unit{
-		Name:   "openssh",
-		Source: upstreamURL,
-		Tag:    "upstream",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssh",
+		Source:      upstreamURL,
+		Tag:         "upstream",
 		// No Branch — today's behavior preserved.
 	}
 	if err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{}); err != nil {
@@ -739,9 +742,10 @@ func TestDevToUpstream_BranchWithoutTag_Rejects(t *testing.T) {
 	_, upstreamURL := setupPinnedSrc(t, dir, "openssh")
 
 	unit := &yoestar.Unit{
-		Name:   "openssh",
-		Source: upstreamURL,
-		Branch: "main",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssh",
+		Source:      upstreamURL,
+		Branch:      "main",
 		// No Tag — malformed.
 	}
 	err := DevToUpstream(dir, "x86_64", "alpine", unit, DevUpstreamOpts{})

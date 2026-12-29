@@ -11,26 +11,27 @@ import (
 // initramfs that only Alpine builds: on Debian the kernel needs it from
 // the Alpine build, on Alpine it is an ordinary dependency.
 func crossProject() *yoestar.Project {
-	toolchain := &yoestar.Unit{Name: "toolchain", Version: "1", Class: "unit"}
-	busybox := &yoestar.Unit{Name: "busybox", Version: "1.37", Class: "unit", Distro: "alpine"}
+	toolchain := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "toolchain", Version: "1", Class: "unit"}
+	busybox := &yoestar.Unit{Name: "busybox", Version: "1.37", Class: "unit", Environment: "alpine"}
 	initramfs := &yoestar.Unit{
-		Name: "yoe-initramfs", Version: "1.0.0", Class: "unit", Distro: "alpine",
+		Name: "yoe-initramfs", Version: "1.0.0", Class: "unit", Environment: "alpine",
 		Scope: "machine", Deps: []string{"toolchain", "busybox"},
 	}
 	linux := &yoestar.Unit{
-		Name: "linux", Version: "7.3", Class: "unit", Scope: "machine",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "linux", Version: "7.3", Class: "unit", Scope: "machine",
 		Deps:       []string{"toolchain"},
 		OutputDeps: map[string][]string{"alpine": {"yoe-initramfs"}},
 	}
-	zlib := &yoestar.Unit{Name: "zlib", Version: "1.3", Class: "unit", Deps: []string{"toolchain"}}
+	zlib := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Deps: []string{"toolchain"}}
 	return &yoestar.Project{
-		Name:          "test",
-		DefaultDistro: "debian",
+		Name:               "test",
+		DefaultEnvironment: "debian",
 		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
 			"toolchain": toolchain, "busybox": busybox, "yoe-initramfs": initramfs,
 			"linux": linux, "zlib": zlib,
 		}},
-		DistroViews: map[string]map[string]*yoestar.Unit{
+		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
 			"alpine": {"toolchain": toolchain, "busybox": busybox, "yoe-initramfs": initramfs, "linux": linux, "zlib": zlib},
 			"debian": {"toolchain": toolchain, "linux": linux, "zlib": zlib},
 		},
@@ -45,7 +46,7 @@ func TestBuildDAG_OutputDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := deb.Nodes["linux"]
-	if len(n.Cross) != 1 || n.Cross[0] != (yoestar.CrossDep{Distro: "alpine", Unit: "yoe-initramfs"}) {
+	if len(n.Cross) != 1 || n.Cross[0] != (yoestar.CrossDep{Environment: "alpine", Unit: "yoe-initramfs"}) {
 		t.Errorf("debian linux Cross = %v, want [alpine yoe-initramfs]", n.Cross)
 	}
 	for _, d := range n.Deps {
@@ -75,7 +76,7 @@ func TestBuildDAG_OutputDeps(t *testing.T) {
 }
 
 func TestComputeAllHashes_OutputDeps(t *testing.T) {
-	hash := func(proj *yoestar.Project, distro string) map[string]string {
+	hash := func(proj *yoestar.Project, distro yoestar.Environment) map[string]string {
 		t.Helper()
 		dag, err := BuildDAG(proj, distro)
 		if err != nil {
@@ -119,7 +120,7 @@ func TestComputeAllHashes_OutputDeps(t *testing.T) {
 	alp := hash(crossProject(), "alpine")
 	u := crossProject().DistroViews["debian"]["linux"]
 	want := unitHash(u, "x86_64:qemu", map[string]string{"toolchain": toolchain}, "", "debian",
-		[]yoestar.CrossDep{{Distro: "alpine", Unit: "yoe-initramfs"}},
+		[]yoestar.CrossDep{{Environment: "alpine", Unit: "yoe-initramfs"}},
 		map[string]string{"alpine:yoe-initramfs": alp["yoe-initramfs"]}, nil, nil)
 	if base["linux"] != want {
 		t.Errorf("debian linux hash does not use the Alpine build's hash of yoe-initramfs")
@@ -132,8 +133,8 @@ func TestComputeAllHashes_CrossSrcInputsDistro(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := map[string]string{}
-	src := func(u *yoestar.Unit, distro string) string {
-		seen[u.Name+"@"+distro] = distro
+	src := func(u *yoestar.Unit, distro yoestar.Environment) string {
+		seen[u.Name+"@"+string(distro)] = string(distro)
 		return ""
 	}
 	if _, err := ComputeAllHashes(dag, "x86_64", "qemu", src, "debian"); err != nil {

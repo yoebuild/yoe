@@ -37,7 +37,7 @@ func Flash(proj *yoestar.Project, unitName, devicePath, projectDir string, dryRu
 		return fmt.Errorf("default machine %q not found", proj.Defaults.Machine)
 	}
 
-	distro, err := proj.EffectiveDistroForImage(unitName)
+	distro, err := proj.EffectiveEnvironmentForImage(unitName)
 	if err != nil {
 		return fmt.Errorf("resolving distro for %q: %w", unitName, err)
 	}
@@ -155,8 +155,8 @@ func newCLIProgress(w io.Writer) func(written, total int64) {
 	}
 }
 
-func findImage(projectDir, scopeDir, unitName, distro string) string {
-	dir := filepath.Join(projectDir, "build", distro, unitName+"."+scopeDir, "destdir")
+func findImage(projectDir, scopeDir, unitName string, distro yoestar.Environment) string {
+	dir := filepath.Join(projectDir, "build", string(distro), unitName+"."+scopeDir, "destdir")
 	imgPath := filepath.Join(dir, unitName+".img")
 	if _, err := os.Stat(imgPath); err == nil {
 		return imgPath

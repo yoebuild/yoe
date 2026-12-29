@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,8 +28,8 @@ type DAG struct {
 	// graph of another distro can be built on first need (CrossDAG).
 	// proj also supplies the project-level hash inputs.
 	proj   *yoestar.Project
-	distro string
-	cross  map[string]*crossDAG
+	distro yoestar.Environment
+	cross  map[yoestar.Environment]*crossDAG
 }
 
 type crossDAG struct {
@@ -55,7 +56,7 @@ type Node struct {
 // applied AFTER iteration — same-name cross-distro collisions land
 // in the catalog at most once, and the DAG passes them through; the
 // build executor's per-name filter restricts what actually builds.
-func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
+func BuildDAG(proj *yoestar.Project, effectiveDistro yoestar.Environment) (*DAG, error) {
 	dag := &DAG{Nodes: make(map[string]*Node), proj: proj, distro: effectiveDistro}
 
 	// Pick the unit source. Per-distro view when distro is known —
@@ -111,7 +112,7 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
 		// own tag for untagged-source-unit standalone builds.
 		resolveDistro := effectiveDistro
 		if resolveDistro == "" {
-			resolveDistro = unit.Distro
+			resolveDistro = unit.Environment.BuildFor()
 		}
 		// DepsForDistro merges unit.Deps with any distro-specific
 		// additions (distro_deps[resolveDistro]) so a unit that says
@@ -143,7 +144,7 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
 		// Only a build with a known consuming distro has "another"
 		// distro to depend on.
 		for _, c := range unit.CrossDepsFor(effectiveDistro) {
-			if r := proj.ResolveProvidesForDistro(c.Unit, c.Distro); r != "" {
+			if r := proj.ResolveProvidesForDistro(c.Unit, c.Environment); r != "" {
 				c.Unit = r
 			}
 			node.Cross = append(node.Cross, c)
@@ -186,7 +187,7 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
 // — when distro is set, ResolveProvidesForDistro picks the candidate
 // whose Distro matches. When distro is "", falls back to the global
 // proj.Provides table.
-func resolveDeps(deps []string, proj *yoestar.Project, distro string) []string {
+func resolveDeps(deps []string, proj *yoestar.Project, distro yoestar.Environment) []string {
 	out := make([]string, 0, len(deps))
 	seen := make(map[string]bool, len(deps))
 	for _, d := range deps {
@@ -224,7 +225,7 @@ func resolveDeps(deps []string, proj *yoestar.Project, distro string) []string {
 // which variant the union catalog happened to pick, while the per-
 // distro views — where the split packages do resolve — still pull
 // them in.
-func appendRuntimeClosureOfDeps(deps []string, units map[string]*yoestar.Unit, self, distro string) []string {
+func appendRuntimeClosureOfDeps(deps []string, units map[string]*yoestar.Unit, self string, distro yoestar.Environment) []string {
 	seen := make(map[string]bool, len(deps))
 	for _, d := range deps {
 		seen[d] = true
@@ -258,7 +259,7 @@ func appendRuntimeClosureOfDeps(deps []string, units map[string]*yoestar.Unit, s
 // External images and names that resolve to nothing this project defines
 // are skipped: neither is something yoe builds, and adding an edge to a
 // name with no unit would only create a dangling dep.
-func appendContainerDeps(deps []string, proj *yoestar.Project, units map[string]*yoestar.Unit, unit *yoestar.Unit, distro string) []string {
+func appendContainerDeps(deps []string, proj *yoestar.Project, units map[string]*yoestar.Unit, unit *yoestar.Unit, distro yoestar.Environment) []string {
 	seen := make(map[string]bool, len(deps))
 	for _, d := range deps {
 		seen[d] = true
@@ -423,12 +424,12 @@ func (d *DAG) RdepsOf(name string) ([]string, error) {
 // resolving this graph's cross-distro dependencies. It is built on first
 // need and reused; like TopologicalSort it is not safe for concurrent
 // first use, so callers resolve it before starting workers.
-func (d *DAG) CrossDAG(distro string) (*DAG, error) {
+func (d *DAG) CrossDAG(distro yoestar.Environment) (*DAG, error) {
 	if c, ok := d.cross[distro]; ok {
 		return c.dag, c.err
 	}
 	if d.cross == nil {
-		d.cross = map[string]*crossDAG{}
+		d.cross = map[yoestar.Environment]*crossDAG{}
 	}
 	c := &crossDAG{}
 	if d.proj == nil {
@@ -442,11 +443,11 @@ func (d *DAG) CrossDAG(distro string) (*DAG, error) {
 
 // CrossDistros returns the sorted set of other distros that units in
 // names depend on. An empty names means every unit in the graph.
-func (d *DAG) CrossDistros(names []string) []string {
-	seen := map[string]bool{}
+func (d *DAG) CrossDistros(names []string) []yoestar.Environment {
+	seen := map[yoestar.Environment]bool{}
 	add := func(n *Node) {
 		for _, c := range n.Cross {
-			seen[c.Distro] = true
+			seen[c.Environment] = true
 		}
 	}
 	if len(names) == 0 {
@@ -460,11 +461,11 @@ func (d *DAG) CrossDistros(names []string) []string {
 			}
 		}
 	}
-	out := make([]string, 0, len(seen))
+	out := make([]yoestar.Environment, 0, len(seen))
 	for dist := range seen {
 		out = append(out, dist)
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -484,9 +485,9 @@ func (d *DAG) CheckCross(name string) error {
 		return nil
 	}
 	for _, c := range node.Cross {
-		what := fmt.Sprintf("%s needs %s from %s", name, c.Unit, c.Distro)
-		hint := fmt.Sprintf("add module-%s to the project", c.Distro)
-		cdag, err := d.CrossDAG(c.Distro)
+		what := fmt.Sprintf("%s needs %s from %s", name, c.Unit, c.Environment)
+		hint := fmt.Sprintf("add module-%s to the project", c.Environment)
+		cdag, err := d.CrossDAG(c.Environment)
 		if err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
@@ -497,12 +498,12 @@ func (d *DAG) CheckCross(name string) error {
 			n := cdag.Nodes[dep]
 			if len(n.Cross) > 0 {
 				return fmt.Errorf("%s, but %s there needs %s from %s in turn; cross-distro dependencies go one level deep",
-					what, dep, n.Cross[0].Unit, n.Cross[0].Distro)
+					what, dep, n.Cross[0].Unit, n.Cross[0].Environment)
 			}
-			for _, want := range resolveDeps(n.Unit.DepsForDistro(c.Distro), d.proj, c.Distro) {
+			for _, want := range resolveDeps(n.Unit.DepsForDistro(c.Environment), d.proj, c.Environment) {
 				if _, ok := cdag.Nodes[want]; !ok {
 					return fmt.Errorf("%s, but %s there depends on %q, which %s does not provide; %s",
-						what, dep, want, c.Distro, hint)
+						what, dep, want, c.Environment, hint)
 				}
 			}
 		}

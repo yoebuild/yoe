@@ -231,4 +231,5 @@ These return a struct for use as an argument to one of the declarations above.
 | `install_host_file(src, dest, mode)`     | Copy a host file, named by absolute path, into the destdir; callable only inside a task function.         |
 | `splash_logo(src, dest)`                 | Convert a PNG file to yoe-init's splash logo format; callable only inside a task function.                |
 | `update_public_key(signing_key, dest)`   | Write the public half of the update signing key for yoe-init; callable only inside a task function.       |
+| `package_format(distro)`                 | The package format a distro declares: `"apk"`, `"deb"`, or `"none"`. An undeclared distro is an error.    |
 | `resolve_closure(artifacts, distro=...)` | Walk the runtime-dependency graph and return the topologically ordered closure; used by image classes.    |

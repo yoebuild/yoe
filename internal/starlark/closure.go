@@ -33,7 +33,7 @@ func (e *Engine) fnResolveClosure(_ *starlark.Thread, _ *starlark.Builtin, args 
 		}
 		roots = append(roots, string(s))
 	}
-	effectiveDistro := kwString(kwargs, "distro")
+	effectiveDistro := Environment(kwString(kwargs, "distro"))
 	if effectiveDistro == "" {
 		return nil, fmt.Errorf("resolve_closure: distro kwarg required (the consuming image's effective distro from the R20a/R21 cascade)")
 	}
@@ -75,9 +75,9 @@ func (e *Engine) fnResolveClosure(_ *starlark.Thread, _ *starlark.Builtin, args 
 // resolve via the R20a/R21 cascade before the walker runs. The only
 // caller without an image scope is `yoe init`-style bootstrap, which
 // never walks a closure.
-func (e *Engine) closure(roots []string, effectiveDistro string) ([]string, error) {
-	if effectiveDistro == "" {
-		panic("starlark: closure walker called with empty effectiveDistro (programmer error — R21a requires per-image scope)")
+func (e *Engine) closure(roots []string, effectiveDistro Environment) ([]string, error) {
+	if !effectiveDistro.Decided() {
+		panic("starlark: closure walker called with no distro decided (programmer error — a closure belongs to one image's distro)")
 	}
 	// First pass: BFS, materializing every reachable unit and recording
 	// its resolved dependency names as it goes. Resolving deps here
@@ -206,7 +206,7 @@ func topoOrder(deps map[string][]string) []string {
 //
 // Returns "" for every other unresolved name, so the common case reads
 // exactly as before.
-func (e *Engine) flatKernelHint(name, effectiveDistro string) string {
+func (e *Engine) flatKernelHint(name string, effectiveDistro Environment) string {
 	if e.project == nil {
 		return ""
 	}
@@ -242,7 +242,10 @@ func (e *Engine) flatKernelHint(name, effectiveDistro string) string {
 //
 // Returns (nil, nil) when no provider has the name; the caller decides
 // whether that's an error or a search miss.
-func (e *Engine) lookupOrMaterialize(rawName, effectiveDistro string) (*Unit, error) {
+func (e *Engine) lookupOrMaterialize(rawName string, effectiveDistro Environment) (*Unit, error) {
+	if !effectiveDistro.Decided() {
+		return nil, fmt.Errorf("looking up %q: no distro was decided for the lookup", rawName)
+	}
 	name := e.resolveProvidesForDistro(rawName, effectiveDistro)
 
 	// prefer_modules per-distro pin: when the consuming closure's
@@ -253,7 +256,7 @@ func (e *Engine) lookupOrMaterialize(rawName, effectiveDistro string) (*Unit, er
 	// the pin overrides the default catalog lookup so the pinned
 	// module wins even when a higher-priority real module would
 	// otherwise satisfy the name.
-	if effectiveDistro != "" && e.project != nil {
+	if e.project != nil {
 		if pins, ok := e.project.PreferModules[effectiveDistro]; ok {
 			if pinned, ok := pins[name]; ok && pinned != "" {
 				u, err := e.lookupInModule(name, pinned, effectiveDistro)
@@ -327,7 +330,7 @@ func (e *Engine) lookupOrMaterialize(rawName, effectiveDistro string) (*Unit, er
 // `name` that's visible to effectiveDistro. Returns the highest-
 // priority (highest ModuleIndex; later-declared modules win, and
 // real modules always outrank synthetics) match, or nil.
-func (e *Engine) findVisibleByName(name, effectiveDistro string) *Unit {
+func (e *Engine) findVisibleByName(name string, effectiveDistro Environment) *Unit {
 	var best *Unit
 	for _, byName := range e.unitsByModule {
 		u, ok := byName[name]
@@ -349,7 +352,7 @@ func (e *Engine) findVisibleByName(name, effectiveDistro string) *Unit {
 // u.Module == moduleName), or a synthetic feed module (materialize
 // via sm.Lookup). Returns (nil, nil) when the named module doesn't
 // satisfy the request — the caller falls through to default lookup.
-func (e *Engine) lookupInModule(name, moduleName, effectiveDistro string) (*Unit, error) {
+func (e *Engine) lookupInModule(name, moduleName string, effectiveDistro Environment) (*Unit, error) {
 	// Synthetic module path first — feed modules satisfy most pins.
 	for _, sm := range e.syntheticModules {
 		if sm.Name != moduleName {
@@ -398,17 +401,13 @@ func (e *Engine) findInModuleByName(name, moduleName string) *Unit {
 // untagged units like openssh-server source builds); a tagged unit is
 // visible only to its matching distro.
 //
-// effectiveDistro == "" means "no filter" — used by build-time
-// dep materialization at load time (loader.go), which has no image
-// scope. The R21a filter applies only to runtime closure walks.
-func visibleToDistro(u *Unit, effectiveDistro string) bool {
+// effectiveDistro is always a decided distro: every caller walks on behalf
+// of one image or one distro's build.
+func visibleToDistro(u *Unit, effectiveDistro Environment) bool {
 	if u == nil {
 		return false
 	}
-	if effectiveDistro == "" {
-		return true
-	}
-	return u.Distro == "" || u.Distro == effectiveDistro
+	return u.Environment.Serves(effectiveDistro)
 }
 
 // resolveProvides walks the engine's provides map once: if `name` is
@@ -435,7 +434,7 @@ func (e *Engine) resolveProvides(name string) string {
 // distro=alpine and toolchain-glibc with distro=debian), picks the
 // candidate whose Distro matches effectiveDistro. Falls back to
 // proj.Provides when no distro-specific match exists.
-func (e *Engine) resolveProvidesForDistro(name, effectiveDistro string) string {
+func (e *Engine) resolveProvidesForDistro(name string, effectiveDistro Environment) string {
 	if e.project == nil {
 		return name
 	}

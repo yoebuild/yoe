@@ -50,12 +50,12 @@ type LocalOverrides struct {
 	// ParallelBuilds caps how many units `yoe build` builds concurrently.
 	// Zero means "not set" — the build picks its own default.
 	ParallelBuilds int
-	// DefaultDistroOverride is the per-developer effective-distro
+	// DefaultEnvironmentOverride is the per-developer effective-distro
 	// override. Wins over PROJECT.star's default_distro but loses to
 	// an explicit image-level distro. Empty means "no override; honor
 	// PROJECT.star". Populated by the TUI Setup → Default Distro
 	// picker.
-	DefaultDistroOverride string
+	DefaultEnvironmentOverride Environment
 	// SerialPorts maps a machine name to the host serial adapter that
 	// carries its console: a /dev/serial/by-id/ link (stable across
 	// replugs) or, for adapters with no by-id entry, a /dev/tty* path.
@@ -154,7 +154,7 @@ func LoadLocalOverrides(projectDir string) (LocalOverrides, error) {
 			case "query":
 				captured.Query = string(v)
 			case "default_distro_override":
-				captured.DefaultDistroOverride = string(v)
+				captured.DefaultEnvironmentOverride = Environment(v)
 			case "qemu_memory":
 				captured.QEMUMemory = string(v)
 			case "serial_listen":
@@ -205,8 +205,8 @@ func WriteLocalOverrides(projectDir string, ov LocalOverrides) error {
 	if ov.Query != "" {
 		fmt.Fprintf(&b, "    query = %q,\n", ov.Query)
 	}
-	if ov.DefaultDistroOverride != "" {
-		fmt.Fprintf(&b, "    default_distro_override = %q,\n", ov.DefaultDistroOverride)
+	if ov.DefaultEnvironmentOverride != "" {
+		fmt.Fprintf(&b, "    default_distro_override = %q,\n", string(ov.DefaultEnvironmentOverride))
 	}
 	if ov.QEMUMemory != "" {
 		fmt.Fprintf(&b, "    qemu_memory = %q,\n", ov.QEMUMemory)

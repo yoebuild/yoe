@@ -128,6 +128,13 @@ func (e *Engine) storeByModule(u *Unit) {
 	if u == nil {
 		return
 	}
+	// Every definition carries a tag: a distro, or AnyEnvironment for one
+	// that serves all of them. The zero value would make the unit
+	// invisible to every lookup, so it is rejected where units enter the
+	// catalog.
+	if u.Environment == "" {
+		panic(fmt.Sprintf("starlark: unit %q (module %q) registered with no environment tag", u.Name, u.Module))
+	}
 	mod := u.Module
 	if e.unitsByModule[mod] == nil {
 		e.unitsByModule[mod] = make(map[string]*Unit)

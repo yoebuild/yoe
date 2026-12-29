@@ -200,9 +200,9 @@ func TestUnitFromFeed(t *testing.T) {
 	m := model{
 		proj: &yoestar.Project{
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"musl":     {Name: "musl", Module: "alpine.main"},
-				"hello":    {Name: "hello", Module: "module-core", DefinedIn: "/tmp/module-core"},
-				"rootunit": {Name: "rootunit"},
+				"musl":     {Environment: yoestar.AnyEnvironment, Name: "musl", Module: "alpine.main"},
+				"hello":    {Environment: yoestar.AnyEnvironment, Name: "hello", Module: "module-core", DefinedIn: "/tmp/module-core"},
+				"rootunit": {Environment: yoestar.AnyEnvironment, Name: "rootunit"},
 			}},
 			SyntheticModules: []*yoestar.SyntheticModule{
 				{Name: "alpine.main", Parent: "alpine"},
@@ -231,8 +231,8 @@ func TestViewUnitsTab_HelpBarOmitsEditForFeedUnits(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"musl":  {Name: "musl", Class: "unit", Module: "alpine.main"},
-				"hello": {Name: "hello", Class: "unit", Module: "module-core", DefinedIn: "/tmp/module-core"},
+				"musl":  {Environment: yoestar.AnyEnvironment, Name: "musl", Class: "unit", Module: "alpine.main"},
+				"hello": {Environment: yoestar.AnyEnvironment, Name: "hello", Class: "unit", Module: "module-core", DefinedIn: "/tmp/module-core"},
 			}},
 			SyntheticModules: []*yoestar.SyntheticModule{
 				{Name: "alpine.main", Parent: "alpine"},
@@ -297,7 +297,7 @@ func TestRefreshUnitSize_PicksUpFreshlyWrittenMeta(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
 			}},
 		},
 	}
@@ -378,7 +378,7 @@ func TestUnitSourceState_ReadsBuildMeta(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -400,7 +400,7 @@ func TestUnitSourceState_NoBuildMeta_ReturnsEmpty(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -421,7 +421,7 @@ func TestRenderSrcCell_DevMod_RendersYellow(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -447,7 +447,7 @@ func TestRenderSrcCell_Image_RendersBlank(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"my-img": {Name: "my-img", Class: "image"},
+				"my-img": {Environment: yoestar.AnyEnvironment, Name: "my-img", Class: "image"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -493,7 +493,7 @@ func TestDetailSourceLine_ImageReturnsEmpty(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"my-img": {Name: "my-img", Class: "image"},
+				"my-img": {Environment: yoestar.AnyEnvironment, Name: "my-img", Class: "image"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -515,7 +515,7 @@ func TestDetailSourceLine_DevModSurfacesDescribe(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit", Source: "https://example.com/foo.git"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit", Source: "https://example.com/foo.git"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -574,7 +574,7 @@ func TestDetailSourceLine_BranchTrackingHint(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1", Branch: "main"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1", Branch: "main"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -600,7 +600,7 @@ func TestDetailSourceLine_PinShowsTag(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1"},
 			}},
 		},
 		unitSrcStates: map[string]source.State{},
@@ -641,7 +641,7 @@ func newModelWithUnit(t *testing.T, projDir, unitName string, state source.State
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				unitName: {Name: unitName, Class: "unit", Source: "https://example.com/" + unitName + ".git"},
+				unitName: {Environment: yoestar.AnyEnvironment, Name: unitName, Class: "unit", Source: "https://example.com/" + unitName + ".git"},
 			}},
 		},
 		unitSrcStates:   map[string]source.State{unitName: state},
@@ -690,7 +690,7 @@ func TestOpenSourcePromptForUnit_Image_NoOpsWithMessage(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"my-img": {Name: "my-img", Class: "image"},
+				"my-img": {Environment: yoestar.AnyEnvironment, Name: "my-img", Class: "image"},
 			}},
 		},
 		unitSrcStates:   map[string]source.State{},
@@ -1045,7 +1045,7 @@ func TestRefreshDetailFiles_WalksDestdir(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
 			}},
 		},
 	}
@@ -1115,7 +1115,7 @@ func TestRefreshDetailFiles_ImageWalksRootfs(t *testing.T) {
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
 			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"img": {Name: "img", Class: "image"},
+				"img": {Environment: yoestar.AnyEnvironment, Name: "img", Class: "image"},
 			}},
 		},
 	}

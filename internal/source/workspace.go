@@ -38,11 +38,11 @@ import (
 // untouched and logs a warning so .star edits surface explicitly. The
 // "commits beyond upstream" fallback covers manually-committed src dirs
 // from before the dev-mode toggle existed.
-func Prepare(projectDir, scopeDir, distro string, unit *yoestar.Unit, cachedSourceState string, mirrors []yoestar.MirrorRule, w io.Writer) (string, error) {
+func Prepare(projectDir, scopeDir string, distro yoestar.Environment, unit *yoestar.Unit, cachedSourceState string, mirrors []yoestar.MirrorRule, w io.Writer) (string, error) {
 	if distro == "" {
 		return "", fmt.Errorf("source.Prepare: distro must not be empty (unit %q)", unit.Name)
 	}
-	srcDir := filepath.Join(projectDir, "build", distro, unit.Name+"."+scopeDir, "src")
+	srcDir := filepath.Join(projectDir, "build", string(distro), unit.Name+"."+scopeDir, "src")
 
 	// If the cached state says dev* and the src dir still exists, the
 	// user is actively editing it — never overwrite.

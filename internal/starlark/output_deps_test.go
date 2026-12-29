@@ -39,7 +39,7 @@ func TestUnit_OutputDepsKwarg(t *testing.T) {
 	if got, want := u.DepsForDistro("debian"), []string{"toolchain"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("DepsForDistro(debian) = %v, want %v", got, want)
 	}
-	if got, want := u.CrossDepsFor("debian"), []CrossDep{{Distro: "alpine", Unit: "yoe-initramfs"}}; !reflect.DeepEqual(got, want) {
+	if got, want := u.CrossDepsFor("debian"), []CrossDep{{Environment: "alpine", Unit: "yoe-initramfs"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("CrossDepsFor(debian) = %v, want %v", got, want)
 	}
 

@@ -276,7 +276,7 @@ An image's hash covers the hashes of the packages it installs. This landed ahead
 of the rest on 2026-12-29 and changed the hash of every image once. The payload
 of a container needs the same treatment when that class is added.
 
-#### Step 3: Typed `Environment` with declared properties
+#### Step 3: Typed `Environment` with declared properties (done)
 
 Name the type and everything derived from it for the axis: `Environment`,
 `AnyEnvironment`, `EffectiveEnvironment`, `DefaultEnvironment`, and the
