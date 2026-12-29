@@ -149,8 +149,8 @@ Per the project convention, describe the finished behavior first:
 **Tests**
 
 - Loading: Alpine packages load in a project whose only images are Debian. A
-  Debian project without `module-alpine` and without a yoe-init machine loads
-  as before.
+  Debian project without `module-alpine` and without a yoe-init machine loads as
+  before.
 - Hashes: units without the field are unchanged; a change to the initramfs
   changes the kernel's hash on Debian.
 - Sysroot: only the named unit's output is staged.
@@ -212,8 +212,8 @@ yet. A failure on the Pi would be hard to attribute.
   yoe-init.
 - Boot Debian, then Ubuntu.
 - Note in the changelog, in the same change, that existing Debian and Ubuntu
-  units need to be reflashed once. They mount the root filesystem directly
-  today and cannot install a bundle.
+  units need to be reflashed once. They mount the root filesystem directly today
+  and cannot install a bundle.
 
 ### Step 7: Close out
 
@@ -245,15 +245,15 @@ Compare the number of units as well as their hashes.
 
 ## Risks
 
-| Risk | Response |
-| --- | --- |
-| Merging the disk functions changes existing images | Before-and-after comparison in step 4 |
-| systemd does not unmount `/data` cleanly | Test early in step 5. If needed, evaluate a systemd shutdown hook |
-| Debian and Ubuntu projects must load `module-alpine` | Clear error message, and documented in `docs/updates.md` |
-| Debian and Ubuntu builds also build the Alpine toolchain and initramfs | Check build time and cache keys in the build workflow in step 5 |
-| Larger root filesystems (Ubuntu's `dev-image` is about 1.2 GB) | Fits the 2 GB partition today. The size cannot change in the field, so review it before step 6 |
-| Machine ID and host keys change on each update | Documented in step 1. #313 and #312 add persistence without a reflash |
-| The distro-as-unit-identity refactor changes the same code | Keep the new field's logic in few places. Whichever lands second adapts |
+| Risk                                                                   | Response                                                                                       |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Merging the disk functions changes existing images                     | Before-and-after comparison in step 4                                                          |
+| systemd does not unmount `/data` cleanly                               | Test early in step 5. If needed, evaluate a systemd shutdown hook                              |
+| Debian and Ubuntu projects must load `module-alpine`                   | Clear error message, and documented in `docs/updates.md`                                       |
+| Debian and Ubuntu builds also build the Alpine toolchain and initramfs | Check build time and cache keys in the build workflow in step 5                                |
+| Larger root filesystems (Ubuntu's `dev-image` is about 1.2 GB)         | Fits the 2 GB partition today. The size cannot change in the field, so review it before step 6 |
+| Machine ID and host keys change on each update                         | Documented in step 1. #313 and #312 add persistence without a reflash                          |
+| The distro-as-unit-identity refactor changes the same code             | Keep the new field's logic in few places. Whichever lands second adapts                        |
 
 ## Order and dependencies
 

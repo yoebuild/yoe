@@ -28,6 +28,10 @@ and this project adheres to
   units whose output comes from a specific distro's build, such as an
   Alpine-built initramfs embedded in a Debian kernel. See
   [Cross-distro build dependencies](docs/distro.md#cross-distro-build-dependencies).
+- **Closing a serial console no longer hangs.** `yoe` could stop responding when
+  the console was closed just as the adapter was connecting.
+- **A serial listen address that is in use reports an error.** `yoe` previously
+  stopped responding instead of saying that the address was taken.
 - **Whole-image updates with yoe-init.** A machine can boot through
   [yoe-init](docs/updates.md), and every image built for it then comes with an
   update bundle that installs from a USB drive or from `/data/update/`. The new

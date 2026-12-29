@@ -3,6 +3,7 @@ package serial
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -317,4 +318,78 @@ func TestSession_StaleSocketIsReplaced(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(stale)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestSession_CloseWhileOpening closes a session while its adapter is still
+// being opened. Close must return, and the adapter must not stay open.
+func TestSession_CloseWhileOpening(t *testing.T) {
+	a := newFakeAdapter(true)
+	cfg := testConfig(t, a)
+	opening := make(chan struct{})
+	release := make(chan struct{})
+	cfg.open = func(path string, baud int) (Transport, error) {
+		close(opening)
+		<-release
+		return a.open(path, baud)
+	}
+	s, err := Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-opening
+
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	waitFor(t, "session to be marked closed", func() bool { return s.State().Kind == StateClosed })
+	close(release)
+
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Close did not return")
+	}
+	if k := s.State().Kind; k != StateClosed {
+		t.Errorf("state after Close = %v, want closed", k)
+	}
+	board := <-a.boardCh
+	_ = board.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := board.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("adapter left open: read = %v, want EOF", err)
+	}
+}
+
+// TestSession_ListenAddressInUse checks that Open reports a TCP address it
+// cannot listen on, and leaves nothing behind that blocks the next Open.
+func TestSession_ListenAddressInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := testConfig(t, newFakeAdapter(false))
+	cfg.Listen = ln.Addr().String()
+
+	opened := make(chan error, 1)
+	go func() {
+		_, err := Open(context.Background(), cfg)
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		if err == nil || !strings.Contains(err.Error(), cfg.Listen) {
+			t.Fatalf("Open error = %v, want one naming %s", err, cfg.Listen)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Open did not return")
+	}
+
+	cfg.Listen = ""
+	s, err := Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Open after a failed listen: %v", err)
+	}
+	s.Close()
 }
