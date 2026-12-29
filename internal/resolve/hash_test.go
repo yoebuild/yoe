@@ -163,7 +163,7 @@ func TestComputeAllHashes(t *testing.T) {
 		t.Fatalf("BuildDAG: %v", err)
 	}
 
-	hashes, err := ComputeAllHashes(dag, "arm64", "", nil, "")
+	hashes, err := hashesByName(dag, "arm64", "", nil, "")
 	if err != nil {
 		t.Fatalf("ComputeAllHashes: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestComputeAllHashes(t *testing.T) {
 	// Changing zlib should cascade
 	proj.AnyUnit("zlib").Version = "1.4"
 	dag2, _ := BuildDAG(proj, "")
-	hashes2, _ := ComputeAllHashes(dag2, "arm64", "", nil, "")
+	hashes2, _ := hashesByName(dag2, "arm64", "", nil, "")
 
 	if hashes["zlib"] == hashes2["zlib"] {
 		t.Error("zlib hash should change after version bump")
@@ -318,8 +318,8 @@ func TestComputeAllHashes_EffectiveDistroFlowsThrough(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	alpineHashes, _ := ComputeAllHashes(dag, "arm64", "", nil, "alpine")
-	debianHashes, _ := ComputeAllHashes(dag, "arm64", "", nil, "debian")
+	alpineHashes, _ := hashesByName(dag, "arm64", "", nil, "alpine")
+	debianHashes, _ := hashesByName(dag, "arm64", "", nil, "debian")
 	if alpineHashes["zlib"] == debianHashes["zlib"] {
 		t.Error("ComputeAllHashes must produce distinct hashes per effective distro for the same source unit")
 	}
@@ -374,7 +374,7 @@ func TestComputeAllHashes_ImageFollowsPackages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		hashes, err := ComputeAllHashes(dag, "x86_64", "qemu", nil, "alpine")
+		hashes, err := hashesByName(dag, "x86_64", "qemu", nil, "alpine")
 		if err != nil {
 			t.Fatal(err)
 		}

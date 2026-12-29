@@ -18,9 +18,9 @@ import (
 // free. Not safe for concurrent first use; every caller sorts before
 // starting workers.
 type DAG struct {
-	Nodes map[string]*Node
+	Nodes map[yoestar.UnitKey]*Node
 
-	order    []string
+	order    []yoestar.UnitKey
 	orderErr error
 	sorted   bool
 
@@ -39,9 +39,10 @@ type crossDAG struct {
 
 // Node represents a unit in the dependency graph.
 type Node struct {
+	Key   yoestar.UnitKey
 	Unit  *yoestar.Unit
-	Deps  []string // build-time dependency names
-	Rdeps []string // reverse dependencies (computed)
+	Deps  []yoestar.UnitKey // build-time dependencies
+	Rdeps []yoestar.UnitKey // reverse dependencies (computed)
 	// Cross lists the units this one needs from another distro's build
 	// (output_deps). They are not nodes of this graph: each lives
 	// in the graph CrossDAG returns for its distro.
@@ -57,7 +58,7 @@ type Node struct {
 // in the catalog at most once, and the DAG passes them through; the
 // build executor's per-name filter restricts what actually builds.
 func BuildDAG(proj *yoestar.Project, effectiveDistro yoestar.Environment) (*DAG, error) {
-	dag := &DAG{Nodes: make(map[string]*Node), proj: proj, distro: effectiveDistro}
+	dag := &DAG{Nodes: make(map[yoestar.UnitKey]*Node), proj: proj, distro: effectiveDistro}
 
 	// Pick the unit source. Per-distro view when distro is known —
 	// the closure walker's resolution has already settled — so
@@ -137,9 +138,13 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro yoestar.Environment) (*DAG,
 		if unit.Class != "image" {
 			deps = appendRuntimeClosureOfDeps(deps, units, name, resolveDistro)
 		}
-		node := &Node{
-			Unit: unit,
-			Deps: resolveDeps(deps, proj, resolveDistro),
+		// Every node of this graph is built for the one environment the
+		// graph was asked for, so a dependency's key differs from its
+		// consumer's only in the name.
+		key := yoestar.UnitKey{Environment: effectiveDistro, Name: name}
+		node := &Node{Key: key, Unit: unit}
+		for _, dep := range resolveDeps(deps, proj, resolveDistro) {
+			node.Deps = append(node.Deps, yoestar.UnitKey{Environment: effectiveDistro, Name: dep})
 		}
 		// Only a build with a known consuming distro has "another"
 		// distro to depend on.
@@ -149,7 +154,7 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro yoestar.Environment) (*DAG,
 			}
 			node.Cross = append(node.Cross, c)
 		}
-		dag.Nodes[name] = node
+		dag.Nodes[key] = node
 	}
 
 	// Validate that all dependencies exist and compute reverse deps.
@@ -158,7 +163,7 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro yoestar.Environment) (*DAG,
 	// nodejs-hello → nodejs from alpine.main) is naturally
 	// unresolvable in the debian view but doesn't represent a real
 	// failure — the unit isn't reached by any debian image's closure.
-	for name, node := range dag.Nodes {
+	for key, node := range dag.Nodes {
 		filtered := node.Deps[:0]
 		for _, dep := range node.Deps {
 			target, ok := dag.Nodes[dep]
@@ -166,17 +171,17 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro yoestar.Environment) (*DAG,
 				if allowMissingDeps {
 					continue
 				}
-				return nil, fmt.Errorf("unit %q depends on %q, which does not exist", name, dep)
+				return nil, fmt.Errorf("unit %q depends on %q, which does not exist", key.Name, dep.Name)
 			}
 			filtered = append(filtered, dep)
-			target.Rdeps = append(target.Rdeps, name)
+			target.Rdeps = append(target.Rdeps, key)
 		}
 		node.Deps = filtered
 	}
 
 	// Sort rdeps for deterministic output
 	for _, node := range dag.Nodes {
-		sort.Strings(node.Rdeps)
+		SortKeys(node.Rdeps)
 	}
 
 	return dag, nil
@@ -279,10 +284,30 @@ func appendContainerDeps(deps []string, proj *yoestar.Project, units map[string]
 	return deps
 }
 
+// CompareKeys orders keys by environment, then name.
+func CompareKeys(a, b yoestar.UnitKey) int {
+	if c := strings.Compare(string(a.Environment), string(b.Environment)); c != 0 {
+		return c
+	}
+	return strings.Compare(a.Name, b.Name)
+}
+
+// SortKeys sorts keys by environment, then name, so output that lists
+// keys is reproducible.
+func SortKeys(keys []yoestar.UnitKey) {
+	slices.SortFunc(keys, CompareKeys)
+}
+
+// Key returns the key of the unit called name in this graph, which
+// holds one environment's build.
+func (d *DAG) Key(name string) yoestar.UnitKey {
+	return yoestar.UnitKey{Environment: d.distro, Name: name}
+}
+
 // TopologicalSort returns units in build order (dependencies before
 // dependents), or an error if the graph contains a cycle. The result is
 // memoized; callers must not modify the returned slice.
-func (d *DAG) TopologicalSort() ([]string, error) {
+func (d *DAG) TopologicalSort() ([]yoestar.UnitKey, error) {
 	if !d.sorted {
 		d.order, d.orderErr = d.topologicalSort()
 		d.sorted = true
@@ -290,37 +315,37 @@ func (d *DAG) TopologicalSort() ([]string, error) {
 	return d.order, d.orderErr
 }
 
-func (d *DAG) topologicalSort() ([]string, error) {
+func (d *DAG) topologicalSort() ([]yoestar.UnitKey, error) {
 	// Kahn's algorithm. inDegree[x] is how many deps x is waiting on, so a
 	// unit becomes schedulable when it reaches zero.
-	inDegree := make(map[string]int, len(d.Nodes))
-	for name, node := range d.Nodes {
-		inDegree[name] = len(node.Deps)
+	inDegree := make(map[yoestar.UnitKey]int, len(d.Nodes))
+	for key, node := range d.Nodes {
+		inDegree[key] = len(node.Deps)
 	}
 
 	// Queue starts with nodes that have no dependencies
-	var queue []string
-	for name, deg := range inDegree {
+	var queue []yoestar.UnitKey
+	for key, deg := range inDegree {
 		if deg == 0 {
-			queue = append(queue, name)
+			queue = append(queue, key)
 		}
 	}
-	sort.Strings(queue) // deterministic order
+	SortKeys(queue) // deterministic order
 
-	var order []string
+	var order []yoestar.UnitKey
 	for len(queue) > 0 {
 		// Pop first
-		name := queue[0]
+		key := queue[0]
 		queue = queue[1:]
-		order = append(order, name)
+		order = append(order, key)
 
 		// For each node that depends on this one, decrement in-degree
-		node := d.Nodes[name]
+		node := d.Nodes[key]
 		for _, rdep := range node.Rdeps {
 			inDegree[rdep]--
 			if inDegree[rdep] == 0 {
 				queue = append(queue, rdep)
-				sort.Strings(queue) // keep deterministic
+				SortKeys(queue) // keep deterministic
 			}
 		}
 	}
@@ -328,9 +353,9 @@ func (d *DAG) topologicalSort() ([]string, error) {
 	if len(order) != len(d.Nodes) {
 		// Find the cycle for a useful error message
 		var cycleNodes []string
-		for name, deg := range inDegree {
+		for key, deg := range inDegree {
 			if deg > 0 {
-				cycleNodes = append(cycleNodes, name)
+				cycleNodes = append(cycleNodes, key.Name)
 			}
 		}
 		sort.Strings(cycleNodes)
@@ -341,16 +366,16 @@ func (d *DAG) topologicalSort() ([]string, error) {
 }
 
 // DepsOf returns the transitive dependencies of a unit (not including itself).
-func (d *DAG) DepsOf(name string) ([]string, error) {
-	if _, ok := d.Nodes[name]; !ok {
-		return nil, fmt.Errorf("unit %q not found", name)
+func (d *DAG) DepsOf(key yoestar.UnitKey) ([]yoestar.UnitKey, error) {
+	if _, ok := d.Nodes[key]; !ok {
+		return nil, fmt.Errorf("unit %q not found", key.Name)
 	}
 
-	visited := make(map[string]bool)
-	var result []string
+	visited := make(map[yoestar.UnitKey]bool)
+	var result []yoestar.UnitKey
 
-	var walk func(n string)
-	walk = func(n string) {
+	var walk func(n yoestar.UnitKey)
+	walk = func(n yoestar.UnitKey) {
 		node := d.Nodes[n]
 		for _, dep := range node.Deps {
 			if !visited[dep] {
@@ -361,19 +386,19 @@ func (d *DAG) DepsOf(name string) ([]string, error) {
 		}
 	}
 
-	walk(name)
-	sort.Strings(result)
+	walk(key)
+	SortKeys(result)
 	return result, nil
 }
 
 // TransitiveDeps returns all transitive dependencies of a node
 // in topological order (deepest deps first). This is used to assemble
 // per-unit sysroots from declared dependencies.
-func (d *DAG) TransitiveDeps(name string) []string {
-	visited := map[string]bool{}
-	var result []string
-	var walk func(n string)
-	walk = func(n string) {
+func (d *DAG) TransitiveDeps(key yoestar.UnitKey) []yoestar.UnitKey {
+	visited := map[yoestar.UnitKey]bool{}
+	var result []yoestar.UnitKey
+	var walk func(n yoestar.UnitKey)
+	walk = func(n yoestar.UnitKey) {
 		if visited[n] {
 			return
 		}
@@ -386,7 +411,7 @@ func (d *DAG) TransitiveDeps(name string) []string {
 		result = append(result, n)
 	}
 	// Walk deps of the target, not the target itself
-	if node, ok := d.Nodes[name]; ok {
+	if node, ok := d.Nodes[key]; ok {
 		for _, dep := range node.Deps {
 			walk(dep)
 		}
@@ -394,17 +419,17 @@ func (d *DAG) TransitiveDeps(name string) []string {
 	return result
 }
 
-// RdepsOf returns the transitive reverse dependencies (what depends on name).
-func (d *DAG) RdepsOf(name string) ([]string, error) {
-	if _, ok := d.Nodes[name]; !ok {
-		return nil, fmt.Errorf("unit %q not found", name)
+// RdepsOf returns the transitive reverse dependencies (what depends on key).
+func (d *DAG) RdepsOf(key yoestar.UnitKey) ([]yoestar.UnitKey, error) {
+	if _, ok := d.Nodes[key]; !ok {
+		return nil, fmt.Errorf("unit %q not found", key.Name)
 	}
 
-	visited := make(map[string]bool)
-	var result []string
+	visited := make(map[yoestar.UnitKey]bool)
+	var result []yoestar.UnitKey
 
-	var walk func(n string)
-	walk = func(n string) {
+	var walk func(n yoestar.UnitKey)
+	walk = func(n yoestar.UnitKey) {
 		node := d.Nodes[n]
 		for _, rdep := range node.Rdeps {
 			if !visited[rdep] {
@@ -415,8 +440,8 @@ func (d *DAG) RdepsOf(name string) ([]string, error) {
 		}
 	}
 
-	walk(name)
-	sort.Strings(result)
+	walk(key)
+	SortKeys(result)
 	return result, nil
 }
 
@@ -443,7 +468,7 @@ func (d *DAG) CrossDAG(distro yoestar.Environment) (*DAG, error) {
 
 // CrossDistros returns the sorted set of other distros that units in
 // names depend on. An empty names means every unit in the graph.
-func (d *DAG) CrossDistros(names []string) []yoestar.Environment {
+func (d *DAG) CrossDistros(names []yoestar.UnitKey) []yoestar.Environment {
 	seen := map[yoestar.Environment]bool{}
 	add := func(n *Node) {
 		for _, c := range n.Cross {
@@ -479,31 +504,32 @@ func (d *DAG) CrossDistros(names []string) []yoestar.Environment {
 // distro uses, and wrong here, where it would leave the target to fail
 // in the middle of its build for want of a package. The usual cause is a
 // project that does not load the other distro's module.
-func (d *DAG) CheckCross(name string) error {
-	node, ok := d.Nodes[name]
+func (d *DAG) CheckCross(key yoestar.UnitKey) error {
+	node, ok := d.Nodes[key]
 	if !ok {
 		return nil
 	}
 	for _, c := range node.Cross {
-		what := fmt.Sprintf("%s needs %s from %s", name, c.Unit, c.Environment)
+		what := fmt.Sprintf("%s needs %s from %s", key.Name, c.Unit, c.Environment)
 		hint := fmt.Sprintf("add module-%s to the project", c.Environment)
 		cdag, err := d.CrossDAG(c.Environment)
 		if err != nil {
 			return fmt.Errorf("%s: %w", what, err)
 		}
-		if _, ok := cdag.Nodes[c.Unit]; !ok {
+		ckey := c.Key()
+		if _, ok := cdag.Nodes[ckey]; !ok {
 			return fmt.Errorf("%s, which has no unit of that name; %s", what, hint)
 		}
-		for _, dep := range append(cdag.TransitiveDeps(c.Unit), c.Unit) {
+		for _, dep := range append(cdag.TransitiveDeps(ckey), ckey) {
 			n := cdag.Nodes[dep]
 			if len(n.Cross) > 0 {
 				return fmt.Errorf("%s, but %s there needs %s from %s in turn; cross-distro dependencies go one level deep",
-					what, dep, n.Cross[0].Unit, n.Cross[0].Environment)
+					what, dep.Name, n.Cross[0].Unit, n.Cross[0].Environment)
 			}
 			for _, want := range resolveDeps(n.Unit.DepsForDistro(c.Environment), d.proj, c.Environment) {
-				if _, ok := cdag.Nodes[want]; !ok {
+				if _, ok := cdag.Nodes[cdag.Key(want)]; !ok {
 					return fmt.Errorf("%s, but %s there depends on %q, which %s does not provide; %s",
-						what, dep, want, c.Environment, hint)
+						what, dep.Name, want, c.Environment, hint)
 				}
 			}
 		}

@@ -126,7 +126,15 @@ func TestForceScope_NestedUnits(t *testing.T) {
 	proj := crossProject()
 	plan := func(force forceScope) map[string]unitPlan {
 		opts := Options{Force: true, ProjectDir: t.TempDir(), Arch: "x86_64", Machine: "qemu", Environment: "alpine"}
-		return planUnits(proj, []string{"toolchain", "busybox", "yoe-initramfs"}, map[string]string{}, opts, force)
+		var order []yoestar.UnitKey
+		for _, n := range []string{"toolchain", "busybox", "yoe-initramfs"} {
+			order = append(order, yoestar.UnitKey{Environment: "alpine", Name: n})
+		}
+		plans := map[string]unitPlan{}
+		for k, p := range planUnits(proj, order, map[yoestar.UnitKey]string{}, opts, force) {
+			plans[k.Name] = p
+		}
+		return plans
 	}
 	named := func(names ...string) forceScope {
 		f := forceScope{names: map[string]bool{}}
@@ -182,7 +190,7 @@ func TestAssembleSysroot_CrossDistroStagesOnlyTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	sysroot := filepath.Join(dir, "sysroot")
-	if err := AssembleSysroot(sysroot, dag, "linux", dir, "x86_64", "qemu", "debian"); err != nil {
+	if err := AssembleSysroot(sysroot, dag, dag.Key("linux"), dir, "x86_64", "qemu"); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"usr/share/yoe-init/initramfs.cpio", "usr/lib/libc.so.6"} {
@@ -200,7 +208,7 @@ func TestAssembleSysroot_CrossDistroStagesOnlyTarget(t *testing.T) {
 	if err := os.RemoveAll(UnitBuildDir(dir, "qemu", "yoe-initramfs", "alpine")); err != nil {
 		t.Fatal(err)
 	}
-	if err := AssembleSysroot(sysroot, dag, "linux", dir, "x86_64", "qemu", "debian"); err == nil {
+	if err := AssembleSysroot(sysroot, dag, dag.Key("linux"), dir, "x86_64", "qemu"); err == nil {
 		t.Error("missing cross-distro output should be an error")
 	}
 }

@@ -30,7 +30,7 @@ func TestBuildDAG(t *testing.T) {
 	}
 
 	// Check reverse deps
-	zlibRdeps := dag.Nodes["zlib"].Rdeps
+	zlibRdeps := dag.Nodes[dag.Key("zlib")].Rdeps
 	if len(zlibRdeps) != 2 {
 		t.Errorf("zlib rdeps = %v, want 2 entries", zlibRdeps)
 	}
@@ -52,11 +52,11 @@ func TestBuildDAG_ContainerIsImplicitDep(t *testing.T) {
 		t.Fatalf("BuildDAG: %v", err)
 	}
 
-	deps, err := dag.DepsOf("musl")
+	deps, err := dag.DepsOf(dag.Key("musl"))
 	if err != nil {
 		t.Fatalf("DepsOf: %v", err)
 	}
-	if len(deps) != 1 || deps[0] != "toolchain-musl" {
+	if len(deps) != 1 || deps[0].Name != "toolchain-musl" {
 		t.Errorf("DepsOf(musl) = %v, want [toolchain-musl]", deps)
 	}
 
@@ -66,7 +66,7 @@ func TestBuildDAG_ContainerIsImplicitDep(t *testing.T) {
 	}
 	pos := make(map[string]int)
 	for i, n := range order {
-		pos[n] = i
+		pos[n.Name] = i
 	}
 	if pos["toolchain-musl"] >= pos["musl"] {
 		t.Errorf("toolchain-musl (pos %d) must build before musl (pos %d): %v",
@@ -86,7 +86,7 @@ func TestBuildDAG_ExternalContainerImageNotADep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	deps, err := dag.DepsOf("hello")
+	deps, err := dag.DepsOf(dag.Key("hello"))
 	if err != nil {
 		t.Fatalf("DepsOf: %v", err)
 	}
@@ -108,13 +108,13 @@ func TestBuildDAG_ContainerDepDeduped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	if got := dag.Nodes["gcc"].Deps; len(got) != 1 {
+	if got := dag.Nodes[dag.Key("gcc")].Deps; len(got) != 1 {
 		t.Errorf("gcc deps = %v, want exactly one toolchain-musl", got)
 	}
 	if _, err := dag.TopologicalSort(); err != nil {
 		t.Fatalf("TopologicalSort: %v", err)
 	}
-	rdeps, _ := dag.RdepsOf("toolchain-musl")
+	rdeps, _ := dag.RdepsOf(dag.Key("toolchain-musl"))
 	if len(rdeps) != 1 {
 		t.Errorf("RdepsOf(toolchain-musl) = %v, want exactly [gcc]", rdeps)
 	}
@@ -131,7 +131,7 @@ func TestBuildDAG_ContainerUnitNoSelfDep(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	if got := dag.Nodes["toolchain-musl"].Deps; len(got) != 0 {
+	if got := dag.Nodes[dag.Key("toolchain-musl")].Deps; len(got) != 0 {
 		t.Errorf("toolchain-musl deps = %v, want [] (no self-dep)", got)
 	}
 	if _, err := dag.TopologicalSort(); err != nil {
@@ -178,7 +178,7 @@ func TestTopologicalSort(t *testing.T) {
 	// Verify ordering constraints: each dep must come before its dependent
 	pos := make(map[string]int)
 	for i, name := range order {
-		pos[name] = i
+		pos[name.Name] = i
 	}
 
 	assertBefore := func(a, b string) {
@@ -246,7 +246,7 @@ func TestDepsOf(t *testing.T) {
 
 	dag, _ := BuildDAG(proj, "")
 
-	deps, err := dag.DepsOf("openssh")
+	deps, err := dag.DepsOf(dag.Key("openssh"))
 	if err != nil {
 		t.Fatalf("DepsOf: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestRdepsOf(t *testing.T) {
 
 	dag, _ := BuildDAG(proj, "")
 
-	rdeps, err := dag.RdepsOf("zlib")
+	rdeps, err := dag.RdepsOf(dag.Key("zlib"))
 	if err != nil {
 		t.Fatalf("RdepsOf: %v", err)
 	}
@@ -279,8 +279,8 @@ func TestRdepsOf(t *testing.T) {
 }
 
 func TestDepsOf_NotFound(t *testing.T) {
-	dag := &DAG{Nodes: make(map[string]*Node)}
-	_, err := dag.DepsOf("nonexistent")
+	dag := &DAG{Nodes: make(map[yoestar.UnitKey]*Node)}
+	_, err := dag.DepsOf(dag.Key("nonexistent"))
 	if err == nil {
 		t.Fatal("expected error for nonexistent unit, got nil")
 	}

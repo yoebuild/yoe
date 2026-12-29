@@ -98,7 +98,7 @@ func TestFilterBuildOrder(t *testing.T) {
 	dag, _ := resolve.BuildDAG(proj, "")
 	order, _ := dag.TopologicalSort()
 
-	filtered, err := filterBuildOrder(dag, order, []string{"c"})
+	filtered, err := filterBuildOrder(dag, order, []yoestar.UnitKey{dag.Key("c")})
 	if err != nil {
 		t.Fatalf("filterBuildOrder: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestFilterBuildOrder(t *testing.T) {
 
 	has := make(map[string]bool)
 	for _, n := range filtered {
-		has[n] = true
+		has[n.Name] = true
 	}
 	if !has["a"] || !has["b"] || !has["c"] {
 		t.Errorf("filtered = %v, should contain a, b, c", filtered)

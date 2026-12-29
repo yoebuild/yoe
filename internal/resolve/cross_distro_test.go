@@ -45,16 +45,16 @@ func TestBuildDAG_OutputDeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := deb.Nodes["linux"]
+	n := deb.Nodes[deb.Key("linux")]
 	if len(n.Cross) != 1 || n.Cross[0] != (yoestar.CrossDep{Environment: "alpine", Unit: "yoe-initramfs"}) {
 		t.Errorf("debian linux Cross = %v, want [alpine yoe-initramfs]", n.Cross)
 	}
 	for _, d := range n.Deps {
-		if d == "yoe-initramfs" {
+		if d.Name == "yoe-initramfs" {
 			t.Errorf("debian linux must not have yoe-initramfs as an in-graph dep: %v", n.Deps)
 		}
 	}
-	if err := deb.CheckCross("linux"); err != nil {
+	if err := deb.CheckCross(deb.Key("linux")); err != nil {
 		t.Errorf("CheckCross: %v", err)
 	}
 
@@ -62,13 +62,13 @@ func TestBuildDAG_OutputDeps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n = alp.Nodes["linux"]
+	n = alp.Nodes[alp.Key("linux")]
 	if len(n.Cross) != 0 {
 		t.Errorf("alpine linux Cross = %v, want none", n.Cross)
 	}
 	found := false
 	for _, d := range n.Deps {
-		found = found || d == "yoe-initramfs"
+		found = found || d.Name == "yoe-initramfs"
 	}
 	if !found {
 		t.Errorf("alpine linux should depend on yoe-initramfs in-graph: %v", n.Deps)
@@ -82,7 +82,7 @@ func TestComputeAllHashes_OutputDeps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h, err := ComputeAllHashes(dag, "x86_64", "qemu", nil, distro)
+		h, err := hashesByName(dag, "x86_64", "qemu", nil, distro)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestComputeAllHashes_CrossSrcInputsDistro(t *testing.T) {
 		seen[u.Name+"@"+string(distro)] = string(distro)
 		return ""
 	}
-	if _, err := ComputeAllHashes(dag, "x86_64", "qemu", src, "debian"); err != nil {
+	if _, err := hashesByName(dag, "x86_64", "qemu", src, "debian"); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"linux@debian", "yoe-initramfs@alpine", "busybox@alpine", "toolchain@alpine", "toolchain@debian"} {
@@ -184,13 +184,13 @@ func TestCheckCross_Errors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("BuildDAG: %v", err)
 			}
-			if _, err := ComputeAllHashes(dag, "x86_64", "qemu", nil, "debian"); err != nil {
+			if _, err := hashesByName(dag, "x86_64", "qemu", nil, "debian"); err != nil {
 				t.Fatalf("ComputeAllHashes: %v", err)
 			}
-			if err := dag.CheckCross("zlib"); err != nil {
+			if err := dag.CheckCross(dag.Key("zlib")); err != nil {
 				t.Errorf("a unit without the field must pass: %v", err)
 			}
-			err = dag.CheckCross("linux")
+			err = dag.CheckCross(dag.Key("linux"))
 			if err == nil {
 				t.Fatal("CheckCross(linux) = nil, want error")
 			}

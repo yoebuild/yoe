@@ -49,7 +49,7 @@ func TestComputeAllHashes_TemplateVars(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BuildDAG: %v", err)
 		}
-		hashes, err := ComputeAllHashes(dag, "arm64", "board", nil, "alpine")
+		hashes, err := hashesByName(dag, "arm64", "board", nil, "alpine")
 		if err != nil {
 			t.Fatalf("ComputeAllHashes: %v", err)
 		}

@@ -359,7 +359,7 @@ type buildDoneMsg struct {
 }
 
 type buildEventMsg struct {
-	unit   string
+	key    yoestar.UnitKey
 	status string // "cached", "building", "done", "failed"
 }
 
@@ -436,13 +436,15 @@ type model struct {
 	// distro is the project's effective distro at TUI startup. Drives
 	// every UnitBuildDir / IsBuildCached lookup so the TUI inspects
 	// the right per-distro subtree under build/<distro>/.
-	distro            yoestar.Environment
-	warning           string // persistent warning banner (e.g., binfmt missing)
-	notification      string // transient global notification (e.g., container rebuild)
-	dag               *resolve.DAG
-	units             []string
-	hashes            map[string]string
-	statuses          map[string]unitStatus
+	distro       yoestar.Environment
+	warning      string // persistent warning banner (e.g., binfmt missing)
+	notification string // transient global notification (e.g., container rebuild)
+	dag          *resolve.DAG
+	units        []string
+	hashes       map[yoestar.UnitKey]string
+	statuses     map[yoestar.UnitKey]unitStatus
+	// rowKeys caches the key of each listed unit; see key.
+	rowKeys           map[string]yoestar.UnitKey
 	cursor            int
 	view              viewKind
 	helpShowing       bool              // `?`-toggled keybinding overlay for the current page
@@ -668,6 +670,7 @@ func newModel(proj *yoestar.Project, projectDir string, cfg Config) (model, erro
 		units:           units,
 		hashes:          hashes,
 		statuses:        statuses,
+		rowKeys:         map[string]yoestar.UnitKey{},
 		building:        make(map[string]bool),
 		cancels:         make(map[string]context.CancelFunc),
 		unitSrcStates:   make(map[string]source.State),
@@ -871,40 +874,50 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case buildEventMsg:
+		// Status is recorded for whichever distro's build reported it.
+		// The list shows one row per name, so the row-level effects
+		// below apply only when the event is about that row's build;
+		// a unit this build needs from another distro can share a name
+		// with a listed one (both builds have a "toolchain").
+		st, known := map[string]unitStatus{
+			"cached": statusCached, "done": statusCached,
+			"waiting": statusWaiting, "building": statusBuilding, "failed": statusFailed,
+		}[msg.status]
+		if known {
+			m.setStatusKey(msg.key, st)
+		}
+		if m.key(msg.key.Name) != msg.key {
+			return m, nil
+		}
+		unit := msg.key.Name
 		switch msg.status {
-		case "cached":
-			m.setStatus(msg.unit, statusCached)
 		case "done":
-			m.setStatus(msg.unit, statusCached)
 			// Build just finished writing this unit's build.json (or
 			// destdir/<name>.img for images), so refresh the SIZE column
 			// now instead of waiting for the parent build's final
 			// recomputeMetrics — otherwise sizes for transitive deps stay
 			// blank for the entire duration of a multi-unit image build.
-			m.refreshUnitSize(msg.unit)
+			m.refreshUnitSize(unit)
 			// Drop any cached source state — the build just wrote a
 			// fresh SourceState (pin or dev) to BuildMeta, and the
 			// renderer's lazy cache might have a stale empty value from
 			// a mid-build render. The next paint re-reads BuildMeta.
-			m.invalidateUnitState(msg.unit)
-			cmd := m.markBuildUnitFinished(msg.unit)
+			m.invalidateUnitState(unit)
+			cmd := m.markBuildUnitFinished(unit)
 			return m, cmd
 		case "waiting":
-			m.setStatus(msg.unit, statusWaiting)
-			m.markBuildUnitWaiting(msg.unit)
+			m.markBuildUnitWaiting(unit)
 		case "building":
-			m.setStatus(msg.unit, statusBuilding)
 			// When a build starts (often a transitive dep of the unit
 			// the user invoked), scroll its row into view so the user
 			// can see what's happening. Suppressed while the user is
 			// actively navigating — otherwise transitive build events
 			// would yank the cursor and viewport out from under them.
 			if time.Since(m.lastKeypress) >= autoFollowIdleThreshold {
-				m.scrollUnitIntoView(msg.unit)
+				m.scrollUnitIntoView(unit)
 			}
 		case "failed":
-			m.setStatus(msg.unit, statusFailed)
-			cmd := m.markBuildUnitFinished(msg.unit)
+			cmd := m.markBuildUnitFinished(unit)
 			return m, cmd
 		}
 		return m, nil
@@ -1247,7 +1260,7 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "B":
 		var cmds []tea.Cmd
 		for _, name := range m.units {
-			if m.statuses[name] != statusBuilding {
+			if m.status(name) != statusBuilding {
 				if cmd := m.startBuild(name); cmd != nil {
 					cmds = append(cmds, cmd)
 				}
@@ -1371,7 +1384,7 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.message = fmt.Sprintf("%s is not an image unit", name)
 				return m, nil
 			}
-			if m.statuses[name] != statusCached {
+			if m.status(name) != statusCached {
 				m.message = fmt.Sprintf("Build %s first before flashing", name)
 				return m, nil
 			}
@@ -1855,7 +1868,7 @@ func (m *model) refreshVisible() {
 	}
 	for i, name := range m.units {
 		u := m.proj.LookupUnit(m.distro, name)
-		if m.query.Matches(name, u, statusKey(m.statuses[name]), m.inSet) {
+		if m.query.Matches(name, u, statusKey(m.status(name)), m.inSet) {
 			m.visible = append(m.visible, i)
 		}
 	}
@@ -1882,16 +1895,54 @@ func (m *model) refreshVisible() {
 // last typed. The filter is only re-applied when the query actually
 // constrains status, so the common unfiltered case stays O(1).
 func (m *model) setStatus(name string, st unitStatus) {
+	m.setStatusKey(m.key(name), st)
+}
+
+// setStatusKey is setStatus for a unit named by key rather than by its
+// row in the list.
+func (m *model) setStatusKey(key yoestar.UnitKey, st unitStatus) {
 	if m.statuses == nil {
-		m.statuses = map[string]unitStatus{}
+		m.statuses = map[yoestar.UnitKey]unitStatus{}
 	}
-	if m.statuses[name] == st {
+	if m.statuses[key] == st {
 		return
 	}
-	m.statuses[name] = st
+	m.statuses[key] = st
 	if m.query.FiltersStatus() {
 		m.refreshVisible()
 	}
+}
+
+// key returns the key of the unit a row of the list stands for: the
+// unit as built for its own distro when it declares one, and for the
+// distro the list is showing otherwise. Per-unit build state (status,
+// hash) is stored by key, since one build can report the same name for
+// two distros.
+func (m *model) key(name string) yoestar.UnitKey {
+	if k, ok := m.rowKeys[name]; ok {
+		return k
+	}
+	k := rowKey(m.proj, m.distro, name)
+	if m.rowKeys != nil {
+		m.rowKeys[name] = k
+	}
+	return k
+}
+
+func rowKey(proj *yoestar.Project, distro yoestar.Environment, name string) yoestar.UnitKey {
+	u := proj.LookupUnit(distro, name)
+	if u == nil {
+		u = proj.AnyUnit(name)
+	}
+	if u != nil && u.Environment.Decided() {
+		return yoestar.UnitKey{Environment: u.Environment, Name: name}
+	}
+	return yoestar.UnitKey{Environment: distro, Name: name}
+}
+
+// status returns the recorded build status of a listed unit.
+func (m *model) status(name string) unitStatus {
+	return m.statuses[m.key(name)]
 }
 
 // mutateOverrides loads local.star, hands it to edit, and writes it
@@ -1913,10 +1964,11 @@ func (m *model) mutateOverrides(edit func(*yoestar.LocalOverrides)) string {
 // clearStatus drops a unit's recorded build status, keeping the filtered
 // row set in agreement the same way setStatus does.
 func (m *model) clearStatus(name string) {
-	if _, ok := m.statuses[name]; !ok {
+	key := m.key(name)
+	if _, ok := m.statuses[key]; !ok {
 		return
 	}
-	delete(m.statuses, name)
+	delete(m.statuses, key)
 	if m.query.FiltersStatus() {
 		m.refreshVisible()
 	}
@@ -2745,6 +2797,7 @@ func (m model) updateSetupDistro(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// so refresh the cached distro and re-walk statuses.
 		if d, derr := m.proj.EffectiveEnvironment(); derr == nil {
 			m.distro = d
+			m.rowKeys = map[string]yoestar.UnitKey{}
 		}
 		if saveWarn != "" {
 			m.message = fmt.Sprintf("Default Distro set to %s (warning: %s)", picked, saveWarn)
@@ -3341,7 +3394,7 @@ func (m model) viewUnitsTab() string {
 			if m.cursor < len(m.units) {
 				name := m.units[m.cursor]
 				if u := m.proj.LookupUnit(m.distro, name); u != nil && u.Class == "image" {
-					if m.statuses[name] == statusCached {
+					if m.status(name) == statusCached {
 						items = imageCachedHelpItems
 					} else {
 						items = imageHelpItems
@@ -4749,7 +4802,7 @@ func (m model) viewDetail() string {
 	if u := m.proj.LookupUnit(m.distro, m.detailUnit); u != nil {
 		sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
 		buildDir := build.UnitBuildDir(m.projectDir, sd, m.detailUnit, m.distro)
-		currentHash := m.hashes[m.detailUnit]
+		currentHash := m.hashes[m.key(m.detailUnit)]
 		if meta := build.ReadMeta(buildDir); meta != nil && meta.Hash == currentHash {
 			info := fmt.Sprintf("  %s", meta.Status)
 			// While the unit is building, build.json holds only a start
@@ -5013,7 +5066,7 @@ func (m model) renderStatus(name string) string {
 	if u := m.proj.LookupUnit(m.distro, name); u.NotBuildable() {
 		return unbuildableStyle.Render("⊘ n/a")
 	}
-	switch m.statuses[name] {
+	switch m.status(name) {
 	case statusCached:
 		return cachedStyle.Render("● cached")
 	case statusWaiting:
@@ -5132,7 +5185,7 @@ func (m *model) resetBuildProgress() {
 }
 
 func (m *model) startBuild(name string) tea.Cmd {
-	if m.statuses[name] == statusBuilding || m.statuses[name] == statusWaiting {
+	if m.status(name) == statusBuilding || m.status(name) == statusWaiting {
 		return nil
 	}
 	m.setStatus(name, statusWaiting)
@@ -5185,20 +5238,8 @@ func (m *model) startBuild(name string) tea.Cmd {
 			Machine:     machine,
 			Environment: distro,
 			OnEvent: func(ev build.BuildEvent) {
-				// The units list shows one distro. A unit this build
-				// needs from another distro's build (an Alpine-built
-				// initramfs for a Debian kernel) reports under that
-				// distro, and can share a name with a unit listed here
-				// (both builds have a "toolchain"), so only this
-				// distro's events update the list.
-				if ev.Environment != distro {
-					return
-				}
 				if tuiProgram != nil {
-					tuiProgram.Send(buildEventMsg{
-						unit:   ev.Unit,
-						status: ev.Status,
-					})
+					tuiProgram.Send(buildEventMsg{key: ev.Key, status: ev.Status})
 				}
 			},
 		}, io.Discard)
@@ -5587,7 +5628,7 @@ func (m *model) sortVisible() {
 		}
 		return ""
 	}
-	keyStatus := func(i int) string { return statusKey(m.statuses[m.units[i]]) }
+	keyStatus := func(i int) string { return statusKey(m.status(m.units[i])) }
 
 	cmpString := func(a, b string) int {
 		switch {
@@ -6033,6 +6074,7 @@ func (m *model) recomputeStatuses() {
 		append(m.loadOpts, yoestar.WithMachine(m.proj.Defaults.Machine))...)
 	if err == nil {
 		m.proj = freshProj
+		m.rowKeys = map[string]yoestar.UnitKey{}
 		// Rebuild DAG and unit list from fresh project
 		if dag, err := resolve.BuildDAG(freshProj, m.distro); err == nil {
 			m.dag = dag
@@ -6057,7 +6099,7 @@ func (m *model) recomputeStatuses() {
 		if m.building[name] {
 			continue // don't override in-progress builds
 		}
-		m.setStatus(name, fresh[name])
+		m.setStatus(name, fresh[m.key(name)])
 	}
 	m.recomputeMetrics()
 	// Project actually reloaded — DAG, arch, machine may all be
@@ -6325,10 +6367,12 @@ func readFileAll(path string) []string {
 // marker can outlive the package it stands for. Reporting "cached" for a
 // unit the next build rebuilds is the kind of disagreement that sends
 // people looking for a caching bug that isn't there.
-func scanStatuses(proj *yoestar.Project, projectDir, arch, machine string, distro yoestar.Environment, units []string, hashes map[string]string) map[string]unitStatus {
-	statuses := make(map[string]unitStatus, len(units))
+func scanStatuses(proj *yoestar.Project, projectDir, arch, machine string, distro yoestar.Environment, units []string, hashes map[yoestar.UnitKey]string) map[yoestar.UnitKey]unitStatus {
+	statuses := make(map[yoestar.UnitKey]unitStatus, len(units))
 	for _, name := range units {
-		hash := hashes[name]
+		key := rowKey(proj, distro, name)
+		distro := key.Environment
+		hash := hashes[key]
 		u := proj.LookupUnit(distro, name)
 		sd := arch
 		if u != nil {
@@ -6336,19 +6380,19 @@ func scanStatuses(proj *yoestar.Project, projectDir, arch, machine string, distr
 		}
 		switch {
 		case u != nil && build.CacheValid(proj, projectDir, u, sd, arch, hash, distro):
-			statuses[name] = statusCached
+			statuses[key] = statusCached
 		case u == nil && build.IsBuildCached(projectDir, sd, name, hash, distro):
 			// No unit for this distro view — the marker is all there is
 			// to go on, and there's no artifact path to confirm against.
-			statuses[name] = statusCached
+			statuses[key] = statusCached
 		case build.IsBuildInProgress(projectDir, sd, name, distro):
-			statuses[name] = statusBuilding
+			statuses[key] = statusBuilding
 		default:
 			meta := build.ReadMeta(build.UnitBuildDir(projectDir, sd, name, distro))
 			if meta != nil && meta.Hash == hash && meta.Status == "failed" {
-				statuses[name] = statusFailed
+				statuses[key] = statusFailed
 			} else {
-				statuses[name] = statusNone
+				statuses[key] = statusNone
 			}
 		}
 	}

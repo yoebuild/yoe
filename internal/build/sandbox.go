@@ -244,17 +244,18 @@ func StageSysroot(destDir, buildDir string) error {
 //
 // Each dep is looked up in its own scope directory: a machine-scoped dep
 // (an initramfs, say) lives under the machine name, not the arch.
-func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDir string, arch, machine string, distro yoestar.Environment) error {
+func AssembleSysroot(sysrootDir string, dag *resolve.DAG, key yoestar.UnitKey, projectDir string, arch, machine string) error {
+	unit := key.Name
 	os.RemoveAll(sysrootDir)
 	if err := os.MkdirAll(sysrootDir, 0755); err != nil {
 		return err
 	}
-	for _, dep := range dag.TransitiveDeps(unit) {
+	for _, dep := range dag.TransitiveDeps(key) {
 		scopeDir := arch
 		if node, ok := dag.Nodes[dep]; ok && node.Unit != nil {
 			scopeDir = ScopeDir(node.Unit, arch, machine)
 		}
-		stageDir := filepath.Join(UnitBuildDir(projectDir, scopeDir, dep, distro), "sysroot-stage")
+		stageDir := filepath.Join(UnitBuildDir(projectDir, scopeDir, dep.Name, dep.Environment), "sysroot-stage")
 		if _, err := os.Stat(stageDir); err != nil {
 			continue // dep has no staged output (e.g., image)
 		}
@@ -263,7 +264,7 @@ func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDi
 			// Fall back to regular copy
 			cmd = exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/")
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("merging sysroot from %s: %w", dep, err)
+				return fmt.Errorf("merging sysroot from %s: %w", dep.Name, err)
 			}
 		}
 	}
@@ -273,13 +274,13 @@ func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDi
 	// The nested build ran before this unit was scheduled, so a missing
 	// stage directory means the target staged nothing — an error, since
 	// the consumer asked for its output.
-	if node, ok := dag.Nodes[unit]; ok {
+	if node, ok := dag.Nodes[key]; ok {
 		for _, c := range node.Cross {
 			cdag, err := dag.CrossDAG(c.Environment)
 			if err != nil {
 				return fmt.Errorf("resolving %s from %s: %w", c.Unit, c.Environment, err)
 			}
-			cnode, ok := cdag.Nodes[c.Unit]
+			cnode, ok := cdag.Nodes[c.Key()]
 			if !ok {
 				return fmt.Errorf("%s needs %s from %s, which has no unit of that name", unit, c.Unit, c.Environment)
 			}

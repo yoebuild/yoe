@@ -318,7 +318,7 @@ own, such as `alpine:yoe-initramfs`, is one distro and builds.
 
 ### Single graph
 
-#### Step 5: Key the graph by environment and name
+#### Step 5: Key the graph by environment and name (done)
 
 Change `DAG.Nodes`, the hash map, build plans, `rebuilt`, and `BuildEvent` to
 use `UnitKey`. Pass each unit's distro to `buildOne` from its key instead of

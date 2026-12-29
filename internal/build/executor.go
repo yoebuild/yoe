@@ -33,12 +33,11 @@ const DefaultParallel = yoestar.DefaultParallelBuilds
 // Options controls build behavior.
 // BuildEvent is sent to Options.OnEvent during a build.
 type BuildEvent struct {
-	Unit   string
+	// Key is the unit the event is about. One build can report the same
+	// unit name for two distros: a Debian kernel that embeds an
+	// Alpine-built initramfs builds both distros' toolchains.
+	Key    yoestar.UnitKey
 	Status string // "cached", "building", "done", "failed"
-	// Distro is the distro the unit is being built for. One build can
-	// report the same unit name for two distros: a Debian kernel that
-	// embeds an Alpine-built initramfs builds both distros' toolchains.
-	Environment yoestar.Environment
 }
 
 type Options struct {
@@ -182,10 +181,6 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		}
 		opts.Environment = effectiveDistro
 	}
-	repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, effectiveDistro)
-	if err := repo.WritePublicKey(repoDir, opts.Signer); err != nil {
-		return nil, fmt.Errorf("publishing project public key: %w", err)
-	}
 
 	// BuildDAG iterates the per-distro view so cross-distro same-name
 	// collisions resolve to the variant the consuming distro expects.
@@ -197,6 +192,12 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	// Determine build order
 	order, err := dag.TopologicalSort()
 	if err != nil {
+		return nil, err
+	}
+
+	// Each distro's repo holds its own copy of the project's public key
+	// (see above), so publish it for every distro this graph builds for.
+	if err := publishPublicKeys(proj, opts, order); err != nil {
 		return nil, err
 	}
 
@@ -243,7 +244,11 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	if len(names) > 0 {
 		var mainNames []string
 		mainNames, crossNamed = splitCrossTargets(dag, names)
-		order, err = filterBuildOrder(dag, order, mainNames)
+		mainKeys := make([]yoestar.UnitKey, len(mainNames))
+		for i, n := range mainNames {
+			mainKeys[i] = dag.Key(n)
+		}
+		order, err = filterBuildOrder(dag, order, mainKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +261,7 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	// level up — so skip it and say so. A silent skip would be exactly
 	// the silent failure we forbid. Runs after the filter so the notice
 	// only fires for images this invocation would actually have built.
-	order = skipUnbuildable(w, proj, effectiveDistro, order)
+	order = skipUnbuildable(w, proj, order)
 
 	// Decide once per unit what this build intends to do with it. The
 	// cache check behind this is not cheap — on the apt path it globs
@@ -281,19 +286,19 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		return nil, dryRun(w, effectiveDistro, nested, order, plans)
 	}
 
-	notify := func(unit, status string) {
+	notify := func(key yoestar.UnitKey, status string) {
 		if opts.OnEvent != nil {
-			opts.OnEvent(BuildEvent{Unit: unit, Status: status, Environment: effectiveDistro})
+			opts.OnEvent(BuildEvent{Key: key, Status: status})
 		}
 	}
 
 	// Pre-scan: emit cached/waiting status for all units so the TUI
 	// can show the full build queue before any work starts.
-	for _, name := range order {
-		if plans[name].reuseCache() {
-			notify(name, "cached")
+	for _, key := range order {
+		if plans[key].reuseCache() {
+			notify(key, "cached")
 		} else {
-			notify(name, "waiting")
+			notify(key, "waiting")
 		}
 	}
 
@@ -313,23 +318,23 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 
 	// orderSet bounds dependency accounting to units actually in this build
 	// (a filtered build only includes a unit and its transitive deps).
-	orderSet := make(map[string]bool, len(order))
-	for _, name := range order {
-		orderSet[name] = true
+	orderSet := make(map[yoestar.UnitKey]bool, len(order))
+	for _, key := range order {
+		orderSet[key] = true
 	}
 
 	// indeg[name] = number of not-yet-finished deps that are part of this
 	// build. A unit becomes schedulable when it reaches zero — that is the
 	// parallel analogue of the old topological for-loop.
-	indeg := make(map[string]int, len(order))
-	for _, name := range order {
+	indeg := make(map[yoestar.UnitKey]int, len(order))
+	for _, key := range order {
 		c := 0
-		for _, d := range dag.Nodes[name].Deps {
+		for _, d := range dag.Nodes[key].Deps {
 			if orderSet[d] {
 				c++
 			}
 		}
-		indeg[name] = c
+		indeg[key] = c
 	}
 
 	var (
@@ -337,15 +342,16 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		// rebuilt: units actually rebuilt this run, so dependents invalidate
 		// their cache even when input hashes are unchanged. Read/written by
 		// workers, so guarded by mu.
-		rebuilt = map[string]bool{}
-		started = map[string]bool{}
-		// publishedPkg: a non-image unit published a package into the repo
-		// this run. imageRefreshed: an image unit ran its own pre-assembly
-		// index regen. Together they decide whether a single end-of-build
-		// index refresh is needed (package published but no image rebuilt
-		// it). Guarded by mu.
-		publishedPkg   bool
-		imageRefreshed bool
+		rebuilt = map[yoestar.UnitKey]bool{}
+		started = map[yoestar.UnitKey]bool{}
+		// publishedPkg: a non-image unit published a package into that
+		// distro's repo this run. imageRefreshed: an image unit of that
+		// distro ran its own pre-assembly index regen. Together they
+		// decide whether a distro's repo needs a single end-of-build
+		// index refresh (package published but no image rebuilt it).
+		// Each distro has its own repo and index. Guarded by mu.
+		publishedPkg   = map[yoestar.Environment]bool{}
+		imageRefreshed = map[yoestar.Environment]bool{}
 		firstErr       error
 		stop           bool // set on first failure or ctx cancel; no new work scheduled
 		// progress counts units reached (cached or built) for the
@@ -358,7 +364,8 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	var wg sync.WaitGroup
 	var launchReady func() // declared first; recurses via worker completion
 
-	worker := func(name string) {
+	worker := func(key yoestar.UnitKey) {
+		name := key.Name
 		defer wg.Done()
 		// Bound concurrent *work* here, not goroutine creation, so the
 		// scheduler never blocks holding mu (which would deadlock).
@@ -371,13 +378,13 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 			return
 		}
 		depRebuilt := false
-		for _, d := range dag.Nodes[name].Deps {
+		for _, d := range dag.Nodes[key].Deps {
 			if rebuilt[d] {
 				depRebuilt = true
 				break
 			}
 		}
-		for _, c := range dag.Nodes[name].Cross {
+		for _, c := range dag.Nodes[key].Cross {
 			if crossRebuilt[crossRebuiltKey(c.Environment, c.Unit)] {
 				depRebuilt = true
 				break
@@ -385,7 +392,7 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		}
 		mu.Unlock()
 
-		plan := plans[name]
+		plan := plans[key]
 		unit, hash := plan.unit, plan.hash
 
 		if err := ctx.Err(); err != nil {
@@ -407,15 +414,15 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 			fmt.Fprintf(sw, "%-20s ⚡ [cached %d/%d units] %s\n", name, n, total, hash[:12])
 		} else {
 			fmt.Fprintf(sw, "%-20s 🔨 [building %d/%d units]\n", name, n, total)
-			notify(name, "building")
-			if err := buildOne(ctx, proj, dag, unit, hash, opts, sw); err != nil {
-				notify(name, "failed")
+			notify(key, "building")
+			if err := buildOne(ctx, proj, dag, key, unit, hash, opts, sw); err != nil {
+				notify(key, "failed")
 				fmt.Fprintf(sw, "%-20s ❌ [failed] %v\n", name, err)
-				blocked := blockedUnits(dag, name, order)
+				blocked := blockedUnits(dag, key, order)
 				if len(blocked) > 0 {
 					fmt.Fprintf(sw, "  the following units depend on %s and cannot be built:\n", name)
 					for _, b := range blocked {
-						fmt.Fprintf(sw, "    - %s\n", b)
+						fmt.Fprintf(sw, "    - %s\n", b.Name)
 					}
 				}
 				mu.Lock()
@@ -427,7 +434,7 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 				return
 			}
 			fmt.Fprintf(sw, "%-20s ✅ [done] %s\n", name, hash[:12])
-			notify(name, "done")
+			notify(key, "done")
 			built = true
 		}
 
@@ -435,19 +442,19 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		// unblocked. Done under mu so indeg/rebuilt stay consistent.
 		mu.Lock()
 		if built {
-			rebuilt[name] = true
+			rebuilt[key] = true
 			switch unit.Class {
 			case "image":
 				// buildOne regenerated the index from the pool before
 				// assembly, so the on-disk index is already current.
-				imageRefreshed = true
+				imageRefreshed[key.Environment] = true
 			case "container":
 				// containers don't publish packages
 			default:
-				publishedPkg = true
+				publishedPkg[key.Environment] = true
 			}
 		}
-		for _, rd := range dag.Nodes[name].Rdeps {
+		for _, rd := range dag.Nodes[key].Rdeps {
 			if orderSet[rd] {
 				indeg[rd]--
 			}
@@ -463,11 +470,11 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		if stop {
 			return
 		}
-		for _, name := range order {
-			if !started[name] && indeg[name] == 0 {
-				started[name] = true
+		for _, key := range order {
+			if !started[key] && indeg[key] == 0 {
+				started[key] = true
 				wg.Add(1)
-				go worker(name)
+				go worker(key)
 			}
 		}
 	}
@@ -488,12 +495,20 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	// assembly; a direct package build has no such step). Regenerate it once
 	// from what is on disk — O(repo), paid a single time, versus the former
 	// per-publish regen that was O(units²).
-	if publishedPkg && !imageRefreshed {
-		if err := refreshRepoIndex(proj, opts.ProjectDir, effectiveDistro, opts.Signer); err != nil {
-			return nil, err
+	for _, env := range orderEnvironments(order) {
+		if publishedPkg[env] && !imageRefreshed[env] {
+			if err := refreshRepoIndex(proj, opts.ProjectDir, env, opts.Signer); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return rebuilt, nil
+	// Every unit here was built for this call's one distro, so the
+	// caller, which knows that distro, needs only the names.
+	rebuiltNames := make(map[string]bool, len(rebuilt))
+	for k := range rebuilt {
+		rebuiltNames[k.Name] = true
+	}
+	return rebuiltNames, nil
 }
 
 // unitPlan is what this build decided to do with one unit, computed once
@@ -529,21 +544,48 @@ func (p unitPlan) reuseCache() bool {
 }
 
 // planUnits computes the plan for every unit in the build order.
-func planUnits(proj *yoestar.Project, order []string, hashes map[string]string, opts Options, force forceScope) map[string]unitPlan {
-	plans := make(map[string]unitPlan, len(order))
-	for _, name := range order {
-		unit := proj.LookupUnit(opts.Environment, name)
+func planUnits(proj *yoestar.Project, order []yoestar.UnitKey, hashes map[yoestar.UnitKey]string, opts Options, force forceScope) map[yoestar.UnitKey]unitPlan {
+	plans := make(map[yoestar.UnitKey]unitPlan, len(order))
+	for _, key := range order {
+		unit := proj.LookupUnit(key.Environment, key.Name)
 		sd := ScopeDir(unit, opts.Arch, opts.Machine)
-		plans[name] = unitPlan{
+		plans[key] = unitPlan{
 			unit:     unit,
-			hash:     hashes[name],
+			hash:     hashes[key],
 			scopeDir: sd,
-			cached:   CacheValid(proj, opts.ProjectDir, unit, sd, opts.Arch, hashes[name], opts.Environment),
-			forced:   (opts.Force || opts.Clean) && force.covers(name),
+			cached:   CacheValid(proj, opts.ProjectDir, unit, sd, opts.Arch, hashes[key], key.Environment),
+			forced:   (opts.Force || opts.Clean) && force.covers(key.Name),
 			noCache:  opts.NoCache,
 		}
 	}
 	return plans
+}
+
+// orderEnvironments returns the distros the units in order are built
+// for, sorted.
+func orderEnvironments(order []yoestar.UnitKey) []yoestar.Environment {
+	seen := map[yoestar.Environment]bool{}
+	var envs []yoestar.Environment
+	for _, key := range order {
+		if !seen[key.Environment] {
+			seen[key.Environment] = true
+			envs = append(envs, key.Environment)
+		}
+	}
+	slices.Sort(envs)
+	return envs
+}
+
+// publishPublicKeys writes the project's public key into the repo of
+// every distro the units in order are built for.
+func publishPublicKeys(proj *yoestar.Project, opts Options, order []yoestar.UnitKey) error {
+	for _, env := range orderEnvironments(order) {
+		repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, env)
+		if err := repo.WritePublicKey(repoDir, opts.Signer); err != nil {
+			return fmt.Errorf("publishing project public key for %s: %w", env, err)
+		}
+	}
+	return nil
 }
 
 // refreshRepoIndex regenerates the project repo's package index for distro
@@ -626,9 +668,13 @@ func reportBuildFailure(w io.Writer, unitName, taskName, logPath string, verbose
 	fmt.Fprintf(w, "  ──\n")
 }
 
-func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit *yoestar.Unit, hash string, opts Options, w io.Writer) (buildErr error) {
+func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, key yoestar.UnitKey, unit *yoestar.Unit, hash string, opts Options, w io.Writer) (buildErr error) {
 	sd := ScopeDir(unit, opts.Arch, opts.Machine)
-	distro := opts.Environment
+	// The unit is built for the environment its key names. opts is this
+	// call's own copy, so everything below reads the unit's environment
+	// from it.
+	opts.Environment = key.Environment
+	distro := key.Environment
 	buildDir := UnitBuildDir(opts.ProjectDir, sd, unit.Name, distro)
 	EnsureDir(buildDir)
 
@@ -782,7 +828,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		if err := os.MkdirAll(sysroot, 0o755); err != nil {
 			return fmt.Errorf("creating sysroot: %w", err)
 		}
-	} else if err := AssembleSysroot(sysroot, dag, unit.Name, opts.ProjectDir, opts.Arch, opts.Machine, distro); err != nil {
+	} else if err := AssembleSysroot(sysroot, dag, key, opts.ProjectDir, opts.Arch, opts.Machine); err != nil {
 		return fmt.Errorf("assembling sysroot: %w", err)
 	}
 	projVars := proj.TemplateVars(opts.Machine, opts.Environment)
@@ -1200,23 +1246,23 @@ func copyDebFile(src, dst string) error {
 	return out.Close()
 }
 
-func filterBuildOrder(dag *resolve.DAG, fullOrder []string, names []string) ([]string, error) {
-	needed := make(map[string]bool)
-	for _, name := range names {
-		if _, ok := dag.Nodes[name]; !ok {
-			return nil, fmt.Errorf("unit %q not found", name)
+func filterBuildOrder(dag *resolve.DAG, fullOrder []yoestar.UnitKey, targets []yoestar.UnitKey) ([]yoestar.UnitKey, error) {
+	needed := make(map[yoestar.UnitKey]bool)
+	for _, key := range targets {
+		if _, ok := dag.Nodes[key]; !ok {
+			return nil, fmt.Errorf("unit %q not found", key.Name)
 		}
-		needed[name] = true
-		deps, _ := dag.DepsOf(name)
+		needed[key] = true
+		deps, _ := dag.DepsOf(key)
 		for _, d := range deps {
 			needed[d] = true
 		}
 	}
 
-	var filtered []string
-	for _, name := range fullOrder {
-		if needed[name] {
-			filtered = append(filtered, name)
+	var filtered []yoestar.UnitKey
+	for _, key := range fullOrder {
+		if needed[key] {
+			filtered = append(filtered, key)
 		}
 	}
 	return filtered, nil
@@ -1229,7 +1275,7 @@ func filterBuildOrder(dag *resolve.DAG, fullOrder []string, names []string) ([]s
 func splitCrossTargets(dag *resolve.DAG, names []string) (mainNames []string, crossNamed map[yoestar.Environment][]string) {
 	crossNamed = map[yoestar.Environment][]string{}
 	for _, name := range names {
-		if _, ok := dag.Nodes[name]; ok {
+		if _, ok := dag.Nodes[dag.Key(name)]; ok {
 			mainNames = append(mainNames, name)
 			continue
 		}
@@ -1239,7 +1285,7 @@ func splitCrossTargets(dag *resolve.DAG, names []string) (mainNames []string, cr
 			if err != nil {
 				continue
 			}
-			if _, ok := cdag.Nodes[name]; ok {
+			if _, ok := cdag.Nodes[cdag.Key(name)]; ok {
 				crossNamed[d] = append(crossNamed[d], name)
 				found = true
 				break
@@ -1266,7 +1312,7 @@ func crossRebuiltKey(distro yoestar.Environment, unit string) string {
 // parallelism, and writes to its own distro's build tree and repo —
 // including the public key and index a unit that installs from the repo
 // needs, which buildUnits sets up for whichever distro it runs.
-func buildCrossDeps(proj *yoestar.Project, dag *resolve.DAG, order []string, crossNamed map[yoestar.Environment][]string, opts Options, w io.Writer, force forceScope, nested bool) (map[string]bool, error) {
+func buildCrossDeps(proj *yoestar.Project, dag *resolve.DAG, order []yoestar.UnitKey, crossNamed map[yoestar.Environment][]string, opts Options, w io.Writer, force forceScope, nested bool) (map[string]bool, error) {
 	targets := map[yoestar.Environment][]string{}
 	seen := map[string]bool{}
 	add := func(distro yoestar.Environment, unit string) {
@@ -1275,8 +1321,9 @@ func buildCrossDeps(proj *yoestar.Project, dag *resolve.DAG, order []string, cro
 			targets[distro] = append(targets[distro], unit)
 		}
 	}
-	for _, name := range order {
-		node := dag.Nodes[name]
+	for _, key := range order {
+		name := key.Name
+		node := dag.Nodes[key]
 		if len(node.Cross) == 0 {
 			continue
 		}
@@ -1284,7 +1331,7 @@ func buildCrossDeps(proj *yoestar.Project, dag *resolve.DAG, order []string, cro
 			return nil, fmt.Errorf("%s needs %s from %s in turn; cross-distro dependencies go one level deep",
 				name, node.Cross[0].Unit, node.Cross[0].Environment)
 		}
-		if err := dag.CheckCross(name); err != nil {
+		if err := dag.CheckCross(key); err != nil {
 			return nil, err
 		}
 		for _, c := range node.Cross {
@@ -1327,10 +1374,10 @@ func buildCrossDeps(proj *yoestar.Project, dag *resolve.DAG, order []string, cro
 
 // skipUnbuildable drops images the selected machine cannot boot from the
 // build order, printing one notice per skipped image.
-func skipUnbuildable(w io.Writer, proj *yoestar.Project, effectiveDistro yoestar.Environment, order []string) []string {
-	kept := make([]string, 0, len(order))
+func skipUnbuildable(w io.Writer, proj *yoestar.Project, order []yoestar.UnitKey) []yoestar.UnitKey {
+	kept := make([]yoestar.UnitKey, 0, len(order))
 	for _, name := range order {
-		if u := proj.LookupUnit(effectiveDistro, name); u.NotBuildable() {
+		if u := proj.LookupUnit(name.Environment, name.Name); u.NotBuildable() {
 			fmt.Fprintf(w, "note: skipping image %q (distro %q) — not buildable on %s\n",
 				u.Name, u.Environment.Tag(), u.UnbuildableMachineClause())
 			continue
@@ -1342,17 +1389,17 @@ func skipUnbuildable(w io.Writer, proj *yoestar.Project, effectiveDistro yoestar
 
 // blockedUnits returns units remaining in the build order that transitively
 // depend on the failed unit.
-func blockedUnits(dag *resolve.DAG, failed string, order []string) []string {
+func blockedUnits(dag *resolve.DAG, failed yoestar.UnitKey, order []yoestar.UnitKey) []yoestar.UnitKey {
 	rdeps, err := dag.RdepsOf(failed)
 	if err != nil {
 		return nil
 	}
-	rdepSet := make(map[string]bool, len(rdeps))
+	rdepSet := make(map[yoestar.UnitKey]bool, len(rdeps))
 	for _, r := range rdeps {
 		rdepSet[r] = true
 	}
 	// Return in build order for clarity
-	var blocked []string
+	var blocked []yoestar.UnitKey
 	for _, name := range order {
 		if rdepSet[name] {
 			blocked = append(blocked, name)
@@ -1364,19 +1411,19 @@ func blockedUnits(dag *resolve.DAG, failed string, order []string) []string {
 // dryRun formats the plan the executor would carry out. It decides
 // nothing: everything it prints was settled by planUnits, so what the
 // user is shown cannot disagree with what a real build would do.
-func dryRun(w io.Writer, distro yoestar.Environment, nested bool, order []string, plans map[string]unitPlan) error {
+func dryRun(w io.Writer, distro yoestar.Environment, nested bool, order []yoestar.UnitKey, plans map[yoestar.UnitKey]unitPlan) error {
 	if nested {
 		fmt.Fprintf(w, "Dry run — would first build for %s, for units that depend on that build:\n", distro)
 	} else {
 		fmt.Fprintln(w, "Dry run — would build in this order:")
 	}
-	for _, name := range order {
-		p := plans[name]
+	for _, key := range order {
+		p := plans[key]
 		cached := ""
 		if p.reuseCache() {
 			cached = " [cached, skip]"
 		}
-		fmt.Fprintf(w, "  %-20s [%s] %s%s\n", name, p.unit.Class, p.hash[:12], cached)
+		fmt.Fprintf(w, "  %-20s [%s] %s%s\n", key.Name, p.unit.Class, p.hash[:12], cached)
 	}
 	return nil
 }

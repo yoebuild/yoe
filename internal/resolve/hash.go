@@ -294,7 +294,7 @@ func hashTemplateVars(h io.Writer, tmpl []byte, vars map[string]string) {
 // the hash line is gated on non-empty, so passing "" leaves every
 // unit cache-neutral. Production callers walking from an image
 // supply the image's effective distro per R20a/R21.
-func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs SrcInputs, effectiveDistro yoestar.Environment) (map[string]string, error) {
+func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs SrcInputs, effectiveDistro yoestar.Environment) (map[yoestar.UnitKey]string, error) {
 	order, err := dag.TopologicalSort()
 	if err != nil {
 		return nil, err
@@ -314,11 +314,15 @@ type SrcInputs func(u *yoestar.Unit, distro yoestar.Environment) string
 
 // hashOrder hashes the units in order, which must list dependencies
 // before dependents.
-func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInputs, distro yoestar.Environment, cross map[string]string) map[string]string {
+func hashOrder(dag *DAG, order []yoestar.UnitKey, arch, machine string, srcInputs SrcInputs, distro yoestar.Environment, cross map[string]string) map[yoestar.UnitKey]string {
 	tmplVars := dag.proj.TemplateVars(machine, distro)
-	hashes := make(map[string]string, len(order))
-	for _, name := range order {
-		node := dag.Nodes[name]
+	hashes := make(map[yoestar.UnitKey]string, len(order))
+	// A unit's hash inputs name its dependencies as the unit wrote them,
+	// so the hasher looks them up by name. Every unit in order is built
+	// for distro, which makes the name enough.
+	byName := make(map[string]string, len(order))
+	for _, key := range order {
+		node := dag.Nodes[key]
 		unitArch := arch
 		// Machine-scoped units include the machine name in the hash
 		// so the same unit built for different machines caches separately.
@@ -329,7 +333,9 @@ func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInpu
 		if srcInputs != nil {
 			src = srcInputs(node.Unit, distro)
 		}
-		hashes[name] = unitHash(node.Unit, unitArch, hashes, src, distro, node.Cross, cross, tmplVars, node.Deps)
+		h := unitHash(node.Unit, unitArch, byName, src, distro, node.Cross, cross, tmplVars, keyNames(node.Deps))
+		hashes[key] = h
+		byName[key.Name] = h
 	}
 	return hashes
 }
@@ -342,10 +348,10 @@ func hashOrder(dag *DAG, order []string, arch, machine string, srcInputs SrcInpu
 // distro's whole graph. A target that cannot be resolved is left out;
 // unitHash writes "missing" for it and DAG.CheckCross explains why when
 // the consumer is built.
-func crossHashes(dag *DAG, order []string, arch, machine string, srcInputs SrcInputs) (map[string]string, error) {
+func crossHashes(dag *DAG, order []yoestar.UnitKey, arch, machine string, srcInputs SrcInputs) (map[string]string, error) {
 	targets := map[yoestar.Environment][]string{}
-	for _, name := range order {
-		for _, c := range dag.Nodes[name].Cross {
+	for _, key := range order {
+		for _, c := range dag.Nodes[key].Cross {
 			targets[c.Environment] = append(targets[c.Environment], c.Unit)
 		}
 	}
@@ -362,17 +368,18 @@ func crossHashes(dag *DAG, order []string, arch, machine string, srcInputs SrcIn
 		if err != nil {
 			return nil, err
 		}
-		needed := map[string]bool{}
+		needed := map[yoestar.UnitKey]bool{}
 		for _, n := range names {
-			if _, ok := cdag.Nodes[n]; !ok {
+			k := cdag.Key(n)
+			if _, ok := cdag.Nodes[k]; !ok {
 				continue
 			}
-			needed[n] = true
-			for _, d := range cdag.TransitiveDeps(n) {
+			needed[k] = true
+			for _, d := range cdag.TransitiveDeps(k) {
 				needed[d] = true
 			}
 		}
-		var sub []string
+		var sub []yoestar.UnitKey
 		for _, n := range full {
 			if needed[n] {
 				sub = append(sub, n)
@@ -380,7 +387,7 @@ func crossHashes(dag *DAG, order []string, arch, machine string, srcInputs SrcIn
 		}
 		hashes := hashOrder(cdag, sub, arch, machine, srcInputs, distro, nil)
 		for _, n := range names {
-			if h, ok := hashes[n]; ok {
+			if h, ok := hashes[cdag.Key(n)]; ok {
 				out[crossKey(yoestar.CrossDep{Environment: distro, Unit: n})] = h
 			}
 		}

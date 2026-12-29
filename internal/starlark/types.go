@@ -908,6 +908,11 @@ type CrossDep struct {
 	Unit        string
 }
 
+// Key returns the key of the unit the dependency names.
+func (c CrossDep) Key() UnitKey {
+	return UnitKey{Environment: c.Environment, Name: c.Unit}
+}
+
 // CrossDepsFor returns the unit's output_deps entries that name a
 // distro other than the one being built, sorted by distro and then in
 // declaration order. Entries for the distro being built are ordinary
