@@ -170,6 +170,7 @@ func Open(ctx context.Context, cfg Config) (*Session, error) {
 	if cfg.Listen != "" {
 		tln, err := net.Listen("tcp", cfg.Listen)
 		if err != nil {
+			close(s.done) // no goroutines started, so Close has none to wait for
 			s.Close()
 			return nil, fmt.Errorf("serial: listen %s: %w", cfg.Listen, err)
 		}

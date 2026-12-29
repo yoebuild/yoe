@@ -360,3 +360,36 @@ func TestSession_CloseWhileOpening(t *testing.T) {
 		t.Errorf("adapter left open: read = %v, want EOF", err)
 	}
 }
+
+// TestSession_ListenAddressInUse checks that Open reports a TCP address it
+// cannot listen on, and leaves nothing behind that blocks the next Open.
+func TestSession_ListenAddressInUse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg := testConfig(t, newFakeAdapter(false))
+	cfg.Listen = ln.Addr().String()
+
+	opened := make(chan error, 1)
+	go func() {
+		_, err := Open(context.Background(), cfg)
+		opened <- err
+	}()
+	select {
+	case err := <-opened:
+		if err == nil || !strings.Contains(err.Error(), cfg.Listen) {
+			t.Fatalf("Open error = %v, want one naming %s", err, cfg.Listen)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Open did not return")
+	}
+
+	cfg.Listen = ""
+	s, err := Open(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("Open after a failed listen: %v", err)
+	}
+	s.Close()
+}
