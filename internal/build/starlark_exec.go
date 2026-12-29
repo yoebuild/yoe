@@ -102,6 +102,10 @@ func NewBuildThread(ctx context.Context, cfg *SandboxConfig, execer Execer) *sta
 	// Store the real run() so the global placeholder can delegate.
 	t.SetLocal("yoe.run", starlark.NewBuiltin("run", fnRun))
 	t.SetLocal("yoe.dir_size_mb", starlark.NewBuiltin("dir_size_mb", fnDirSizeMB))
+	t.SetLocal("yoe.package_update", starlark.NewBuiltin("package_update", fnPackageUpdate))
+	t.SetLocal("yoe.install_host_file", starlark.NewBuiltin("install_host_file", fnInstallHostFile))
+	t.SetLocal("yoe.splash_logo", starlark.NewBuiltin("splash_logo", fnSplashLogo))
+	t.SetLocal("yoe.update_public_key", starlark.NewBuiltin("update_public_key", fnUpdatePublicKey))
 	return t
 }
 

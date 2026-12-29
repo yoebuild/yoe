@@ -16,6 +16,13 @@ start() {
         return 0
     fi
 
+    # On a yoe-init machine the root is an overlay whose writable layer
+    # already lives on a data partition that fills the disk.
+    if grep -q '^overlay / overlay ' /proc/mounts; then
+        einfo "root is an overlay on the data partition, nothing to grow"
+        return 0
+    fi
+
     rootdev=""
     for arg in $(cat /proc/cmdline); do
         case "$arg" in

@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"compress/bzip2"
 	"compress/gzip"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
@@ -68,10 +69,11 @@ func Prepare(projectDir, scopeDir, distro string, unit *yoestar.Unit, cachedSour
 	// here at all on a cache hit; the check `upstream == unit.Tag`
 	// also catches the cache-miss-with-stale-tag case (user bumped
 	// tag, srcDir is still at the old commit) — that falls through to
-	// clean+clone correctly.
+	// clean+clone correctly. The same goes for a change to the unit's
+	// patches, which patchesMatch catches.
 	if cachedSourceState == string(StatePin) && unit.Tag != "" {
 		if _, err := os.Stat(filepath.Join(srcDir, ".git")); err == nil {
-			if upstreamMatchesTag(srcDir, unit.Tag) {
+			if upstreamMatchesTag(srcDir, unit.Tag) && patchesMatch(projectDir, srcDir, unit) {
 				fmt.Fprintf(w, "Using existing pin checkout for %s (upstream at %s)\n", unit.Name, unit.Tag)
 				return srcDir, nil
 			}
@@ -603,17 +605,52 @@ func ApplyPatches(projectDir, srcDir string, unit *yoestar.Unit) error {
 	return applyPatches(projectDir, srcDir, unit)
 }
 
-func applyPatches(projectDir, srcDir string, unit *yoestar.Unit) error {
-	// Patches resolve relative to the directory containing the unit's .star
-	// file (unit.DefinedIn). This lets a module ship patches alongside the
-	// unit that uses them. We fall back to projectDir only when DefinedIn
-	// is unset (e.g., units constructed programmatically in tests).
+// patchesConfigKey is the git config key, local to a unit's src dir, that
+// records which patches applyPatches put there.
+const patchesConfigKey = "yoe.patches"
+
+// patchPathFor resolves an entry of the unit's patches list. Patches are
+// relative to the directory containing the unit's .star file
+// (unit.DefinedIn), so a module can ship them alongside the unit. The
+// projectDir fallback is for units without DefinedIn (e.g., constructed
+// programmatically in tests).
+func patchPathFor(projectDir string, unit *yoestar.Unit, patchFile string) string {
 	baseDir := unit.DefinedIn
 	if baseDir == "" {
 		baseDir = projectDir
 	}
+	return filepath.Join(baseDir, patchFile)
+}
+
+// patchesDigest identifies the contents and order of the unit's patches.
+func patchesDigest(projectDir string, unit *yoestar.Unit) (string, error) {
+	h := sha256.New()
 	for _, patchFile := range unit.Patches {
-		patchPath := filepath.Join(baseDir, patchFile)
+		data, err := os.ReadFile(patchPathFor(projectDir, unit, patchFile))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%x\n", sha256.Sum256(data))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+// patchesMatch reports whether srcDir carries exactly the unit's current
+// patches. A checkout with no record matches only when the unit has no
+// patches and the tree has no commits past the pin. Any error returns
+// false, so the caller prepares the source again and reports the problem.
+func patchesMatch(projectDir, srcDir string, unit *yoestar.Unit) bool {
+	out, err := gitutil.Command(srcDir, "config", "--local", "--get", patchesConfigKey).Output()
+	if err != nil {
+		return len(unit.Patches) == 0 && !hasLocalCommits(srcDir)
+	}
+	want, err := patchesDigest(projectDir, unit)
+	return err == nil && strings.TrimSpace(string(out)) == want
+}
+
+func applyPatches(projectDir, srcDir string, unit *yoestar.Unit) error {
+	for _, patchFile := range unit.Patches {
+		patchPath := patchPathFor(projectDir, unit, patchFile)
 		if _, err := os.Stat(patchPath); os.IsNotExist(err) {
 			return fmt.Errorf("patch file not found: %s", patchFile)
 		}
@@ -652,5 +689,12 @@ func applyPatches(projectDir, srcDir string, unit *yoestar.Unit) error {
 		}
 	}
 
+	digest, err := patchesDigest(projectDir, unit)
+	if err != nil {
+		return fmt.Errorf("reading patches of %s: %w", unit.Name, err)
+	}
+	if out, err := gitutil.Command(srcDir, "config", "--local", patchesConfigKey, digest).CombinedOutput(); err != nil {
+		return fmt.Errorf("recording applied patches: %s\n%s", err, out)
+	}
 	return nil
 }

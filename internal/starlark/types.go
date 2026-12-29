@@ -3,6 +3,7 @@ package starlark
 import (
 	"fmt"
 	"iter"
+	"sort"
 	"strings"
 
 	"go.starlark.net/starlark"
@@ -107,6 +108,12 @@ type Project struct {
 	// public key (.rsa.pub next to it) is shipped on-device under
 	// /etc/apk/keys/ so apk verifies signatures without --allow-untrusted.
 	SigningKey string
+
+	// UpdateSigningKey is the path to an Ed25519 private key (PEM, PKCS #8)
+	// that signs yoe-init update bundles. A relative path is taken from the
+	// project directory. Empty leaves bundles unsigned, and units then
+	// accept unsigned bundles.
+	UpdateSigningKey string
 
 	// ResolvedModules is the list of modules from PROJECT.star after the
 	// loader has resolved each ModuleRef to a canonical name and on-disk
@@ -223,6 +230,10 @@ type Machine struct {
 	// declares none (the QEMU machines, whose console is the terminal
 	// `yoe run` starts in). Host-side only — never part of a unit hash.
 	Serial *SerialConfig
+	// YoeInit configures the yoe-init initramfs for this machine: which disk
+	// it manages and how it treats updates. nil for machines that boot their
+	// root filesystem directly.
+	YoeInit *YoeInitConfig
 }
 
 // SerialConfig is the machine's `serial = serial_config(baud = ...)` block.
@@ -243,6 +254,10 @@ type KernelConfig struct {
 	// for the build's effective distro, since the global provides table is
 	// distro-blind. Mutually exclusive with Unit.
 	DistroUnit map[string]string
+	// Initramfs names a unit whose cpio archive the kernel build embeds
+	// (CONFIG_INITRAMFS_SOURCE). Empty for kernels that mount their root
+	// filesystem directly.
+	Initramfs string
 }
 
 // HasKernel reports whether the machine declares a kernel at all — either the
@@ -586,6 +601,41 @@ func (p *Project) BaseVersionForDistro(distro string) string {
 	return ""
 }
 
+// TemplateVars returns the install_template() values that come from the
+// project and machine rather than from the unit. The executor renders
+// templates with them and the unit hash covers the ones a template uses, so
+// both read them from here.
+func (p *Project) TemplateVars(machine, distro string) map[string]string {
+	if p == nil {
+		return nil
+	}
+	return map[string]string{
+		"console":         p.Machines[machine].Console(),
+		"project":         p.Name,
+		"project_version": p.Version,
+		"base_version":    p.BaseVersionForDistro(distro),
+	}
+}
+
+// Console returns the console device from the machine's kernel command line:
+// "console=ttyS0,115200" gives "ttyS0". With several, the last one wins, as
+// it does for the kernel's /dev/console. It is empty when none is set.
+func (m *Machine) Console() string {
+	if m == nil {
+		return ""
+	}
+	console := ""
+	for _, part := range strings.Fields(m.Kernel.Cmdline) {
+		if c, ok := strings.CutPrefix(part, "console="); ok {
+			if idx := strings.Index(c, ","); idx > 0 {
+				c = c[:idx]
+			}
+			console = c
+		}
+	}
+	return console
+}
+
 // QEMUPorts returns the port mappings from the machine's QEMU config, or nil.
 func (m *Machine) QEMUPorts() []string {
 	if m.QEMU == nil {
@@ -673,17 +723,31 @@ type Unit struct {
 	DistroDeps        map[string][]string
 	DistroRuntimeDeps map[string][]string
 
+	// CrossDistroDeps names units whose output comes from a specific
+	// distro's build, keyed by that distro. When the consumer builds for
+	// the same distro the entries are ordinary build deps (DepsForDistro
+	// folds them in). When it builds for another distro, the engine
+	// builds the named units as a build for the keyed distro and stages
+	// only their own output in the consumer's sysroot (CrossDepsFor).
+	// Build-time only.
+	CrossDistroDeps map[string][]string
+
 	// Build
 	Container     string // default container for all tasks
 	ContainerArch string // "target" or "host"
 	Sandbox       bool   // use bwrap sandbox inside container (default false)
-	Shell         string // shell for build commands: "sh" (default) or "bash"
-	Tasks         []Task
-	Provides      []string // virtual package names this unit satisfies (e.g., "linux", "ssh")
-	Replaces      []string // package names whose files this unit may overwrite at install time
-	Module        string   // module that registered this unit (empty = project root)
-	ModuleIndex   int      // priority for shadowing/provides resolution: modules use 1..N (declaration order, last wins among modules), project root uses N+1 (highest)
-	DefinedIn     string   // directory containing the .star file that defined this unit
+	// NeedsRepo marks a unit whose build installs packages from the
+	// project repo (apk add -X $REPO), as an initramfs does. The build
+	// regenerates the repo index before such a unit, the way it does
+	// before an image.
+	NeedsRepo   bool
+	Shell       string // shell for build commands: "sh" (default) or "bash"
+	Tasks       []Task
+	Provides    []string // virtual package names this unit satisfies (e.g., "linux", "ssh")
+	Replaces    []string // package names whose files this unit may overwrite at install time
+	Module      string   // module that registered this unit (empty = project root)
+	ModuleIndex int      // priority for shadowing/provides resolution: modules use 1..N (declaration order, last wins among modules), project root uses N+1 (highest)
+	DefinedIn   string   // directory containing the .star file that defined this unit
 
 	// Artifact metadata
 	Services    []string
@@ -733,6 +797,13 @@ type Partition struct {
 	Size     string // "64M", "fill", etc.
 	Root     bool
 	Contents []string
+	// Role tells yoe-init what the partition is for: "boot", "rootfs", or
+	// "data". Empty on machines that do not use yoe-init.
+	Role string
+	// Features are ext4 filesystem features passed to mkfs.ext4 -O, such
+	// as "^64bit" for a bootloader that cannot read 64-bit ext4. Empty
+	// uses mkfs.ext4's defaults.
+	Features []string
 }
 
 // Step is a single build action — shell command, Starlark function, or install step.
@@ -813,12 +884,6 @@ type CommandArg struct {
 	IsBool   bool
 }
 
-var validArchitectures = map[string]bool{
-	"arm64":   true,
-	"riscv64": true,
-	"x86_64":  true,
-}
-
 // validScopes enumerates the accepted values of a unit's `scope` kwarg.
 // Both "" and "arch" mean per-architecture scoping — the default — so a
 // unit can either leave scope out or spell the default it wants. Anything
@@ -881,16 +946,50 @@ func (u *Unit) DepsForDistro(distro string) []string {
 	if u == nil {
 		return nil
 	}
-	if distro == "" || len(u.DistroDeps) == 0 {
+	if distro == "" {
 		return u.Deps
 	}
-	extra, ok := u.DistroDeps[distro]
-	if !ok || len(extra) == 0 {
+	// A cross_distro_deps entry for the distro being built is an
+	// ordinary build dep: the unit it names is part of this build.
+	extra, same := u.DistroDeps[distro], u.CrossDistroDeps[distro]
+	if len(extra) == 0 && len(same) == 0 {
 		return u.Deps
 	}
-	out := make([]string, 0, len(u.Deps)+len(extra))
+	out := make([]string, 0, len(u.Deps)+len(extra)+len(same))
 	out = append(out, u.Deps...)
 	out = append(out, extra...)
+	out = append(out, same...)
+	return out
+}
+
+// CrossDep names a unit built for another distro than its consumer.
+type CrossDep struct {
+	Distro string
+	Unit   string
+}
+
+// CrossDepsFor returns the unit's cross_distro_deps entries that name a
+// distro other than the one being built, sorted by distro and then in
+// declaration order. Entries for the distro being built are ordinary
+// deps and come back from DepsForDistro instead. A distro-less caller
+// gets none: without a consuming distro there is no "other" build.
+func (u *Unit) CrossDepsFor(distro string) []CrossDep {
+	if u == nil || distro == "" || len(u.CrossDistroDeps) == 0 {
+		return nil
+	}
+	distros := make([]string, 0, len(u.CrossDistroDeps))
+	for d := range u.CrossDistroDeps {
+		if d != distro {
+			distros = append(distros, d)
+		}
+	}
+	sort.Strings(distros)
+	var out []CrossDep
+	for _, d := range distros {
+		for _, name := range u.CrossDistroDeps[d] {
+			out = append(out, CrossDep{Distro: d, Unit: name})
+		}
+	}
 	return out
 }
 

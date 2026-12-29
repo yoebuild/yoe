@@ -222,6 +222,9 @@ described inline: the unit owns the source, the patches, and the build
 steps, and the machine only says which one to use.
 ```
 
+`arch` is one of `x86_64`, `arm64`, `armv7` (32-bit hard-float Arm), or
+`riscv64`.
+
 `serial` declares the board's console speed for the host-side serial capture
 (the TUI's Serial tab and `yoe serial`). `baud` is required when the block is
 present; omit the block for a machine with no console yoe should capture. Which
@@ -282,6 +285,20 @@ image(
     ],
 )
 ```
+
+An ext4 partition can set `features`, a list of ext4 features passed to
+`mkfs.ext4 -O`. A board whose bootloader reads the root filesystem uses it to
+turn off features the bootloader cannot read:
+
+```python
+partition(label="rootfs", type="ext4", size="1G", root=True,
+          features=["^64bit", "^metadata_csum"]),
+```
+
+A machine that boots through yoe-init gives each partition a `role` (`boot`,
+`rootfs`, or `data`), names its initramfs unit with `kernel(initramfs = ...)`,
+and adds `yoe_init = yoe_init_config(...)`. See
+[Image Updates with yoe-init](updates.md).
 
 ### Image Composition and Variants
 
@@ -378,6 +395,25 @@ unit(
     conffiles = ["/etc/ssh/sshd_config"],
 )
 ```
+
+A unit that builds for more than one distro can vary its dependencies by distro
+with `distro_deps` and `distro_runtime_deps`, and can take another distro's
+build of a unit as a build input with `cross_distro_deps`:
+
+```python
+unit(
+    name = "linux",
+    deps = ["toolchain"],
+    distro_deps = {
+        "alpine": ["openssl-dev"],
+        "debian": ["libssl-dev"],
+    },
+    # The initramfs is built on Alpine and embedded on every distro.
+    cross_distro_deps = {"alpine": ["yoe-initramfs"]},
+)
+```
+
+[Distros](distro.md) describes all three.
 
 ### Source mirrors
 

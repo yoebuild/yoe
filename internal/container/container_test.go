@@ -156,7 +156,7 @@ func TestContainerRunArgs_PlatformAlwaysSet(t *testing.T) {
 		t.Fatalf("containerRunArgs (host arch): %v", err)
 	}
 	assertContains(t, host, "--platform")
-	assertContains(t, host, "linux/"+archpkg.Host())
+	assertContains(t, host, archpkg.Platform(archpkg.Host()))
 
 	cross, err := containerRunArgs(ContainerRunConfig{
 		Command: "true", Image: "yoe/toolchain-musl:15-arm64", ProjectDir: "/p", Arch: "arm64",
@@ -166,6 +166,15 @@ func TestContainerRunArgs_PlatformAlwaysSet(t *testing.T) {
 	}
 	assertContains(t, cross, "--platform")
 	assertContains(t, cross, "linux/arm64")
+
+	// armv7 is Docker's arm/v7 variant; "linux/armv7" is not a platform.
+	armv7, err := containerRunArgs(ContainerRunConfig{
+		Command: "true", Image: "yoe/toolchain-musl:20-armv7", ProjectDir: "/p", Arch: "armv7",
+	})
+	if err != nil {
+		t.Fatalf("containerRunArgs (armv7): %v", err)
+	}
+	assertContains(t, armv7, "linux/arm/v7")
 }
 
 func assertContains(t *testing.T, args []string, want string) {

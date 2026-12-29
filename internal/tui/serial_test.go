@@ -57,11 +57,13 @@ func TestSetupOptions_HasSerialPort(t *testing.T) {
 	}
 }
 
+// The device names in these tests must not exist on any machine: selecting a
+// port starts a real session, which would open an attached adapter.
 func TestSetupSerial_PickerWritesAndClearsMapping(t *testing.T) {
 	m := serialTestModel(t, true)
 	m.serial.ports = []serial.Port{
-		{ByID: "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0", Path: "/dev/ttyUSB0", Vendor: "FTDI FT232R USB UART", Serial: "A50285BI"},
-		{Path: "/dev/ttyACM0"},
+		{ByID: "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_FAKE0001-if00-port0", Path: "/dev/ttyFAKE0", Vendor: "FTDI FT232R USB UART", Serial: "FAKE0001"},
+		{Path: "/dev/ttyFAKE1"},
 	}
 	m.serial.cursor = 0
 
@@ -70,7 +72,7 @@ func TestSetupSerial_PickerWritesAndClearsMapping(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ov.SerialPorts["rpi5"]; got != "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0" {
+	if got := ov.SerialPorts["rpi5"]; got != "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_FAKE0001-if00-port0" {
 		t.Fatalf("mapping after enter = %q", got)
 	}
 	if m.setupField != "" {
@@ -90,7 +92,7 @@ func TestSetupSerial_PickerWritesAndClearsMapping(t *testing.T) {
 	m.serialStop()
 
 	// Summary row reflects the mapping.
-	if s := m.serialSettingsSummary(); !strings.Contains(s, "115200") || !strings.Contains(s, "A50285BI") {
+	if s := m.serialSettingsSummary(); !strings.Contains(s, "115200") || !strings.Contains(s, "FAKE0001") {
 		t.Errorf("summary = %q", s)
 	}
 
@@ -99,7 +101,7 @@ func TestSetupSerial_PickerWritesAndClearsMapping(t *testing.T) {
 	m.serial.cursor = 1
 	m, _ = serialKey(t, m, "enter", model.updateSetupSerial)
 	ov, _ = yoestar.LoadLocalOverrides(m.projectDir)
-	if got := ov.SerialPorts["rpi5"]; got != "/dev/ttyACM0" {
+	if got := ov.SerialPorts["rpi5"]; got != "/dev/ttyFAKE1" {
 		t.Fatalf("mapping after second enter = %q", got)
 	}
 	m.serialStop()
@@ -121,7 +123,7 @@ func TestSetupSerial_PickerWritesAndClearsMapping(t *testing.T) {
 
 func TestSetupSerial_MachineWithoutSerialBlock(t *testing.T) {
 	m := serialTestModel(t, false)
-	m.serial.ports = []serial.Port{{Path: "/dev/ttyUSB0"}}
+	m.serial.ports = []serial.Port{{Path: "/dev/ttyFAKE0"}}
 	view := m.viewSetupSerial()
 	if !strings.Contains(view, "declares no serial console") {
 		t.Errorf("view should explain the missing serial block:\n%s", view)
@@ -139,16 +141,16 @@ func TestSetupSerial_MachineWithoutSerialBlock(t *testing.T) {
 func TestSetupSerial_PickerRows(t *testing.T) {
 	m := serialTestModel(t, true)
 	m.serial.ports = []serial.Port{
-		{ByID: "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0", Path: "/dev/ttyUSB0", Vendor: "FTDI FT232R USB UART", Serial: "A50285BI", Interface: "if00"},
-		{Path: "/dev/ttyACM0"},
+		{ByID: "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_FAKE0001-if00-port0", Path: "/dev/ttyFAKE0", Vendor: "FTDI FT232R USB UART", Serial: "FAKE0001", Interface: "if00"},
+		{Path: "/dev/ttyFAKE1"},
 	}
 	if err := yoestar.WriteLocalOverrides(m.projectDir, yoestar.LocalOverrides{
-		SerialPorts: map[string]string{"rpi5": "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A50285BI-if00-port0"},
+		SerialPorts: map[string]string{"rpi5": "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_FAKE0001-if00-port0"},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	view := m.viewSetupSerial()
-	for _, want := range []string{"FTDI FT232R USB UART", "A50285BI", "/dev/ttyUSB0", "(mapped)", "/dev/ttyACM0", "(no by-id entry)"} {
+	for _, want := range []string{"FTDI FT232R USB UART", "FAKE0001", "/dev/ttyFAKE0", "(mapped)", "/dev/ttyFAKE1", "(no by-id entry)"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("picker view lacks %q:\n%s", want, view)
 		}

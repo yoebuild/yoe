@@ -146,6 +146,51 @@ specific patches), or when the two backends warrant materially different build
 recipes — then maintain two tagged units rather than one unit with branching
 build steps.
 
+### Cross-distro build dependencies
+
+Sometimes a unit needs the _output_ of another distro's build. The kernel of a
+Debian image embeds the [yoe-init](updates.md) initramfs, which is built on
+Alpine: Zig, which yoe-init builds with, comes from the Alpine feed, and one
+initramfs then serves every distro. `cross_distro_deps` names such units, keyed
+by the distro that builds them:
+
+```python
+unit(
+    name = "linux",
+    ...
+    cross_distro_deps = {"alpine": ["yoe-initramfs"]},
+)
+```
+
+- **Built for another distro.** When `linux` builds for Debian, `yoe` first
+  builds `yoe-initramfs` as an Alpine build, then places its output in the
+  kernel's sysroot.
+- **Built for the same distro.** When `linux` builds for Alpine, the entry is an
+  ordinary build dependency.
+- **Only the named unit's output is staged,** not the things it was built from,
+  so no musl library or header reaches a glibc sysroot. This suits
+  self-contained output such as an archive or a static binary.
+- **One level deep.** A unit reached this way cannot need a third distro in
+  turn; the build reports an error.
+- **Build-time only.** Packages from two distros do not share a root filesystem,
+  so there is no runtime form.
+
+The project must load the module for the named distro. The build says so when it
+does not:
+
+```
+linux needs yoe-initramfs from alpine, which has no unit of that name; add module-alpine to the project
+```
+
+A change anywhere in the other distro's build of the unit rebuilds the consumer.
+`yoe build --dry-run` lists the other distro's units first, and
+`yoe build <unit>` accepts their names. `--force` and `--clean` apply to the
+units named on the command line, in either build:
+`yoe build --force linux yoe-initramfs` rebuilds both.
+
+Set the field only where it applies. A unit that sets it on every machine makes
+every project load the other distro's packages.
+
 ### Per-distro image artifacts
 
 An `image(...)` often ships the same role across distros whose package _names_

@@ -285,6 +285,10 @@ no separate workspace, no mode to enter:
 
 ![Source modification flow](assets/source-mod-flow.png)
 
+A pinned checkout is kept between builds while the unit's tag and patches stay
+the same. Changing either one makes the next build check the source out again,
+which replaces anything edited there. A unit in dev mode is left as it is.
+
 `yoe dev extract` turns the commits above `upstream` back into reviewable
 `.patch` files in your project repo — `git format-patch` under the hood — so the
 source of truth stays version-controlled even when iteration happens in the

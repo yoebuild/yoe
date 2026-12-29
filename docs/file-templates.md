@@ -309,6 +309,11 @@ included in the unit hash. This means:
   mechanisms, but including them in the context map makes it explicit
 - No separate hash logic needed for template fields vs build fields
 
+The values that come from the project (`console`, `project`, `project_version`,
+and `base_version`) are hashed only for units whose templates name them. Raising
+the project version rebuilds the unit that writes `/etc/os-release`, and leaves
+the rest of the cache alone.
+
 Additionally, all files in the unit's files directory
 (`<DefinedIn>/<unit-name>/`) are hashed by content. Changing a template file
 changes the hash.

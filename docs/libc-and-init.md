@@ -34,9 +34,9 @@ The default and most mature configuration is:
   Ubuntu bases, units produce signed `.deb`s installed with dpkg/apt instead —
   see below.)
 
-This stack runs cleanly on x86_64, arm64, and (with limitations) riscv64. It
-boots on QEMU, Raspberry Pi, BeagleBone, and any board where an upstream
-mainline kernel + a sane bootloader handle the hardware.
+This stack runs cleanly on x86_64, arm64, 32-bit armv7, and (with limitations)
+riscv64. It boots on QEMU, Raspberry Pi, BeagleBone, and any board where an
+upstream mainline kernel + a sane bootloader handle the hardware.
 
 **Beyond the default (experimental).** yoe also builds glibc + systemd images on
 Debian and Ubuntu bases. These are selected per image via the **distro** axis

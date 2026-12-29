@@ -2,10 +2,12 @@
 // spellings other ecosystems use.
 //
 // yoe names architectures the way Go and Docker do — x86_64, arm64,
-// riscv64 — and every other name is a translation at a boundary: the
-// Linux kernel and apk-tools say "aarch64", Debian says "amd64",
-// multiarch library paths say "aarch64-linux-gnu", QEMU's binfmt
-// handlers say "qemu-aarch64". Getting one of these wrong does not fail
+// riscv64 — plus armv7 for 32-bit hard-float Arm (Cortex-A7 and the
+// like), and every other name is a translation at a boundary: the
+// Linux kernel and apk-tools say "aarch64", Debian says "amd64" and
+// "armhf", multiarch library paths say "aarch64-linux-gnu", QEMU's
+// binfmt handlers say "qemu-aarch64" and "qemu-arm", and Docker's
+// platform for armv7 is "linux/arm/v7". Getting one of these wrong does not fail
 // loudly; it publishes a package into a directory the target's package
 // manager never looks in, or puts a sysroot path on a search list that
 // does not exist.
@@ -35,6 +37,7 @@ import (
 var apkTokens = map[string]string{
 	"x86_64":  "x86_64",
 	"arm64":   "aarch64",
+	"armv7":   "armv7",
 	"riscv64": "riscv64",
 }
 
@@ -44,6 +47,7 @@ var apkTokens = map[string]string{
 var debTokens = map[string]string{
 	"x86_64":  "amd64",
 	"arm64":   "arm64",
+	"armv7":   "armhf",
 	"riscv64": "riscv64",
 }
 
@@ -54,7 +58,26 @@ var debTokens = map[string]string{
 var multiarchTuples = map[string]string{
 	"x86_64":  "x86_64-linux-gnu",
 	"arm64":   "aarch64-linux-gnu",
+	"armv7":   "arm-linux-gnueabihf",
 	"riscv64": "riscv64-linux-gnu",
+}
+
+// qemuTokens maps a yoe arch to the name QEMU gives its user-mode
+// emulator, which is also the binfmt_misc entry name with a "qemu-"
+// prefix. QEMU's 32-bit Arm emulator is "arm" for every Arm revision.
+var qemuTokens = map[string]string{
+	"x86_64":  "x86_64",
+	"arm64":   "aarch64",
+	"armv7":   "arm",
+	"riscv64": "riscv64",
+}
+
+// platforms maps a yoe arch to the OCI platform Docker and buildx use
+// to select an image variant, where "linux/<arch>" is not already that
+// platform. armv7 is a variant of Docker's "arm" architecture, not an
+// architecture of its own. Docker accepts the other yoe names directly.
+var platforms = map[string]string{
+	"armv7": "linux/arm/v7",
 }
 
 // Supported returns yoe's architecture tokens, sorted. Suitable for the
@@ -110,7 +133,27 @@ func Multiarch(a string) string { return multiarchTuples[a] }
 
 // Binfmt returns the /proc/sys/fs/binfmt_misc entry name for the QEMU
 // user-mode handler that runs a foreign-arch container.
-func Binfmt(a string) string { return "qemu-" + Apk(a) }
+func Binfmt(a string) string { return "qemu-" + Qemu(a) }
+
+// Qemu returns the QEMU name for a yoe arch: the suffix of both the
+// qemu-<arch> user-mode emulator and its binfmt_misc entry. Unknown
+// arches pass through.
+func Qemu(a string) string {
+	if v, ok := qemuTokens[a]; ok {
+		return v
+	}
+	return a
+}
+
+// Platform returns the OCI platform string passed to docker run
+// --platform and docker buildx build --platform: "linux/arm/v7" for
+// armv7, "linux/<arch>" otherwise.
+func Platform(a string) string {
+	if v, ok := platforms[a]; ok {
+		return v
+	}
+	return "linux/" + a
+}
 
 // DebRepoArches lists the Debian arch tokens the project repo emits a
 // Packages index for. Deliberately narrower than the full translation
@@ -141,6 +184,8 @@ func Host() string {
 		switch a := strings.TrimSpace(string(out)); a {
 		case "aarch64":
 			hostArch = "arm64"
+		case "armv7l":
+			hostArch = "armv7"
 		case "":
 			// keep the default
 		default:

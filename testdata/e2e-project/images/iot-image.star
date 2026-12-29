@@ -35,6 +35,7 @@ image(
             size = "6G" if p.root else p.size,
             root = p.root,
             contents = getattr(p, "contents", []),
+            role = getattr(p, "role", ""),
         )
         for p in ctx.machine_config.partitions
     ],

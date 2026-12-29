@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/term"
 	"github.com/muesli/cancelreader"
 )
@@ -79,6 +80,17 @@ func (p *chordParser) feed(b []byte) []action {
 
 const chordHelp = "\r\n[yoe serial] ctrl-t q detach · ctrl-t b break · ctrl-t t timestamps · ctrl-t ctrl-t send ctrl-t · ctrl-t ? help\r\n"
 
+// legacyKeys asks the terminal to send control keys as single bytes, and
+// legacyKeysRestore undoes it. A program that exits without cleaning up can
+// leave the terminal reporting ctrl-t as an escape sequence, which neither the
+// chord parser nor the board understands. The kitty keyboard flags are pushed
+// and popped, so the previous ones come back. modifyOtherKeys has no such
+// stack and stays reset. Terminals without these protocols ignore both.
+var (
+	legacyKeys        = ansi.PushKittyKeyboard(0) + ansi.ResetModifyOtherKeys
+	legacyKeysRestore = ansi.PopKittyKeyboard(1)
+)
+
 // InteractiveOptions tunes Interactive.
 type InteractiveOptions struct {
 	// Timestamps starts with a local timestamp prefix on each output line.
@@ -92,7 +104,8 @@ type InteractiveOptions struct {
 
 // Interactive gives the terminal to the console: bytes from in go to the
 // console and console output goes to out, until ctrl-t q. When in is a
-// terminal it is put into raw mode for the duration. Returns nil on
+// terminal it is put into raw mode for the duration, and when out is one too
+// it is switched to plain control-key bytes. Returns nil on
 // detach, ErrSessionEnded when the console closed, or the context error.
 func Interactive(ctx context.Context, c Console, in io.Reader, out io.Writer, opts InteractiveOptions) error {
 	if f, ok := in.(*os.File); ok && term.IsTerminal(f.Fd()) {
@@ -101,6 +114,10 @@ func Interactive(ctx context.Context, c Console, in io.Reader, out io.Writer, op
 			return fmt.Errorf("serial: raw mode: %w", err)
 		}
 		defer term.Restore(f.Fd(), st)
+		if o, ok := out.(*os.File); ok && term.IsTerminal(o.Fd()) {
+			fmt.Fprint(out, legacyKeys)
+			defer fmt.Fprint(out, legacyKeysRestore)
+		}
 	}
 	now := opts.Now
 	if now == nil {

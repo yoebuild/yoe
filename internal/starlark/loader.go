@@ -408,10 +408,12 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	var (
 		defaultDistro         string
 		defaultDistroOverride string
+		updateSigningKey      string
 	)
 	if proj := eng.Project(); proj != nil {
 		defaultDistro = proj.DefaultDistro
 		defaultDistroOverride = proj.DefaultDistroOverride
+		updateSigningKey = proj.UpdateSigningKey
 	}
 	ctxFields := starlark.StringDict{
 		"arch":                    starlark.String(arch),
@@ -420,6 +422,12 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 		"provides":                provides,
 		"default_distro":          starlark.String(defaultDistro),
 		"default_distro_override": starlark.String(defaultDistroOverride),
+	}
+	// Present only when the project signs update bundles, so units test for
+	// it with getattr(ctx, "update_signing_key", "").
+	if updateSigningKey != "" {
+		ctxFields["update_signing_key"] = starlark.String(updateSigningKey)
+		ctxFields["update_key_id"] = starlark.String(updateKeyID(root, updateSigningKey))
 	}
 	if activeMachine != nil {
 		ctxFields["machine_config"] = buildMachineConfigStruct(activeMachine)
@@ -708,10 +716,21 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// distro via --distro or per-image resolution, so every distro any
 	// image targets must be pre-materialized regardless of which variant
 	// won the bare name.
+	//
+	// A unit with cross_distro_deps needs the named distro's build of
+	// those units, so that distro's feed-only build deps must be
+	// materialized too — otherwise a Debian-only project would find
+	// busybox or zig missing from the Alpine view its initramfs builds
+	// in. Units set the field only when it applies (the kernel sets it
+	// only on a machine that embeds an initramfs), so other projects do
+	// not walk another distro here.
 	for _, byName := range eng.UnitsByModule() {
 		for _, u := range byName {
 			if u.Class == "image" && u.Distro != "" {
 				distroSet[u.Distro] = struct{}{}
+			}
+			for d := range u.CrossDistroDeps {
+				distroSet[d] = struct{}{}
 			}
 		}
 	}
@@ -1250,6 +1269,9 @@ func buildMachineConfigStruct(m *Machine) *starlarkstruct.Struct {
 		if len(p.Contents) > 0 {
 			fields["contents"] = toStarlarkStringList(p.Contents)
 		}
+		if p.Role != "" {
+			fields["role"] = starlark.String(p.Role)
+		}
 		partList = append(partList, starlarkstruct.FromStringDict(starlark.String("partition"), fields))
 	}
 	machineDict["partitions"] = starlark.NewList(partList)
@@ -1282,7 +1304,43 @@ func buildMachineConfigStruct(m *Machine) *starlarkstruct.Struct {
 			}
 			kfields["distro_unit"] = du
 		}
+		if m.Kernel.Initramfs != "" {
+			kfields["initramfs"] = starlark.String(m.Kernel.Initramfs)
+		}
 		machineDict["kernel"] = starlarkstruct.FromStringDict(starlark.String("kernel"), kfields)
+	}
+	// Expose yoe_init only when set, so units can test for it with
+	// getattr(machine_config, "yoe_init", None). The configuration file and
+	// layout hash are computed here, once, so the initramfs and the update
+	// bundle cannot disagree.
+	if m.YoeInit != nil {
+		hooks := starlark.NewDict(len(m.YoeInit.Hooks))
+		for _, stage := range YoeInitHookStages {
+			files := m.YoeInit.Hooks[stage]
+			if len(files) == 0 {
+				continue
+			}
+			list := make([]starlark.Value, len(files))
+			for i, f := range files {
+				list[i] = starlark.String(f)
+			}
+			_ = hooks.SetKey(starlark.String(stage), starlark.NewList(list))
+		}
+		machineDict["yoe_init"] = starlarkstruct.FromStringDict(starlark.String("yoe_init"), starlark.StringDict{
+			"config_json": starlark.String(m.YoeInitJSON()),
+			"layout":      starlark.String(m.LayoutHash()),
+			"table":       starlark.String(m.YoeInit.Table),
+			// Absolute host paths, with one hash over their contents so
+			// the initramfs unit rebuilds when a script or the logo changes.
+			"hooks":       hooks,
+			"logo":        starlark.String(m.YoeInit.Logo),
+			"assets_hash": starlark.String(m.YoeInit.AssetsHash),
+			// The watchdog yoe-init arms and hands to the root
+			// filesystem's init, which keeps servicing the same device
+			// with the same timeout. Empty when none is configured.
+			"watchdog":           starlark.String(m.YoeInit.Watchdog),
+			"watchdog_timeout_s": starlark.MakeInt(m.YoeInit.EffectiveWatchdogTimeoutS()),
+		})
 	}
 	return starlarkstruct.FromStringDict(starlark.String("machine_config"), machineDict)
 }

@@ -432,7 +432,7 @@ func cmdContainer(args []string) {
 		fmt.Println("This will register QEMU user-mode emulation for foreign architectures")
 		fmt.Println("by running a privileged Docker container (tonistiigi/binfmt).")
 		fmt.Println()
-		fmt.Println("This enables building arm64 and riscv64 images on your " + build.Arch() + " host.")
+		fmt.Println("This enables building arm64, armv7, and riscv64 images on your " + build.Arch() + " host.")
 		fmt.Println("The registration persists until reboot.")
 		fmt.Println()
 		fmt.Print("Proceed? (y/n) ")
@@ -841,7 +841,7 @@ func cmdDesc(args []string) {
 		Arch:      arch,
 		Machine:   machine,
 		Distro:    distro,
-		SrcInputs: build.SrcInputsFn(dir, arch, machine, distro),
+		SrcInputs: build.SrcInputsFn(dir, arch, machine),
 	}); err != nil {
 		fail("Error: %v", err)
 	}
@@ -1160,6 +1160,9 @@ func cmdRun(args []string) {
 	// hold the Docker image cache during on-target work. Pass an empty
 	// string to disable and run against disk.img directly.
 	diskSize := fs.String("disk-size", "8G", "grow QEMU disk image to this size for the run (empty to disable)")
+	keepDisk := fs.Bool("keep-disk", false, "reuse the existing run disk even if the image was rebuilt, so a newer build can be installed on it as an update")
+	var usbDrives stringSlice
+	fs.Var(&usbDrives, "usb", "attach a raw disk image as a USB drive (repeatable); yoe-init installs an update bundle it finds there")
 	var ports stringSlice
 	fs.Var(&ports, "port", "host:guest port forwarding (repeatable); a matching guest port replaces the machine's default forward")
 	// Go's flag package stops parsing at the first non-flag argument, so
@@ -1190,6 +1193,8 @@ func cmdRun(args []string) {
 		DiskSize:        *diskSize,
 		BootTest:        *bootTest,
 		BootTestTimeout: *bootTimeout,
+		USBDrives:       usbDrives,
+		KeepDisk:        *keepDisk,
 	}
 
 	// QEMU memory precedence: --memory flag > local.star qemu_memory >

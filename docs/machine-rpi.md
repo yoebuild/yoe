@@ -2,9 +2,10 @@
 
 `[yoe]` supports the Raspberry Pi 4 (BCM2711) and the Raspberry Pi 5 (BCM2712)
 through the `raspberrypi4` and `raspberrypi5` machines. Both target the 64-bit
-application cores and share the same firmware unit, the same config-file
-mechanism, and the same partition layout — they differ mainly in which kernel
-image and DTB land on the boot partition.
+application cores and share the same firmware unit and the same config-file
+mechanism. They differ in which kernel image and DTB land on the boot partition,
+and in how images boot: the Pi 5 boots through [yoe-init](updates.md), which
+adds a data partition and whole-image updates.
 
 Machine descriptors:
 
@@ -100,7 +101,8 @@ control, on three pins of the 40-pin header:
 The Linux device name differs between boards:
 
 - **RPi4** — mini-UART on `ttyS0` (cmdline.txt's `console=ttyS0,115200`)
-- **RPi5** — PL011 on `ttyAMA0` (cmdline.txt's `console=ttyAMA0,115200`)
+- **RPi5** — PL011 on `ttyAMA0` (cmdline.txt's `console=ttyAMA0,115200`). Kernel
+  messages and a login prompt also appear on an HDMI display
 
 Raspberry Pi boards do **not** have an on-board USB-to-serial bridge. The header
 is wired in the standard **Raspberry Pi USB-to-TTL serial cable** pinout, so
@@ -279,8 +281,8 @@ disable_splash=1
 **`cmdline.txt`:**
 
 ```
-RPi4: console=ttyS0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
-RPi5: console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
+RPi4:                 console=ttyS0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
+RPi5:                 console=tty1 console=ttyAMA0,115200
 ```
 
 - RPi4 uses the BCM2711 mini-UART, exposed as `ttyS0`.
@@ -288,11 +290,13 @@ RPi5: console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
   as `ttyAMA0` — this is the port the kernel console binds to and where boot
   output appears. (The BCM2712 also has a separate dedicated debug UART that
   enumerates as `ttyAMA10`; that is _not_ the GPIO-header console.)
-- Both root from `/dev/mmcblk0p2` — second partition on the SD card.
+- The root filesystem is `/dev/mmcblk0p2`, the second partition on the SD card.
+  Images on the Pi 5 need no `root=`, because yoe-init finds the partition from
+  the machine definition.
 
 ## Image assembly
 
-Both machines use the same partition layout:
+The Pi 4 uses two partitions:
 
 ```python
 partitions = [
@@ -301,6 +305,25 @@ partitions = [
     partition(label = "rootfs", type = "ext4", size = "1G", root = True),
 ]
 ```
+
+The Pi 5 adds a data partition and gives each partition a yoe-init role:
+
+```python
+partitions = [
+    partition(label = "boot",   type = "vfat", size = "256M",
+              contents = ["kernel", "dtbs", "firmware"], role = "boot"),
+    partition(label = "rootfs", type = "ext4", size = "2G", root = True,
+              role = "rootfs"),
+    partition(label = "data",   type = "ext4", size = "fill", role = "data"),
+],
+yoe_init = yoe_init_config(disk = "mmcblk0", table = "mbr"),
+```
+
+The boot partition is 256 MB because an update writes the new kernel next to the
+old one before replacing it.
+
+An image that sets its own `partitions` for the Pi 5 must keep the `role` of
+each one.
 
 The `contents` patterns are name-based selectors that map to file globs under
 `/boot/` in the assembled rootfs:
@@ -321,10 +344,54 @@ SD card layout the GPU expects:
 | --------- | ---- | ------------------------------------------------------------------- |
 | 1         | vfat | Firmware blobs, kernel, DTBs, overlays, `config.txt`, `cmdline.txt` |
 | 2         | ext4 | Linux rootfs (musl + busybox + OpenRC + apps + modules)             |
+| 3         | ext4 | `/data` (Pi 5 Alpine images; created on first boot)                 |
 
 The GPU firmware doesn't care about partition labels or GPT — it reads the first
-FAT partition off the MMC. Linux mounts the same FAT at `/boot` and uses
-partition 2 as `/`.
+FAT partition off the MMC. Linux uses partition 2 as `/`.
+
+## Data partition and updates on the Pi 5
+
+Images for `raspberrypi5` boot through [yoe-init](updates.md), which is built
+into the kernel, on Alpine, Debian, and Ubuntu:
+
+- **First boot** creates and formats the data partition in the space left on the
+  card, so one image fits any card size.
+- **`/data`** survives updates. The root filesystem is read-only with an overlay
+  on the data partition, and an update resets that overlay, so keep anything
+  that must persist under `/data`.
+- **Updates** install from a USB drive, or from `/data/update/`. Every image
+  build also produces `<image>.update.img`, ready to write to a USB drive. An
+  update also replaces `config.txt` and `cmdline.txt`, so make lasting changes
+  to those files in the `rpi5-config` unit.
+- **`/boot`** is mounted read-only. Kernel changes arrive through an image
+  update.
+
+Cards flashed with the earlier two-partition layout need to be reflashed. So do
+Debian and Ubuntu cards flashed before those images booted through yoe-init:
+they mount the root filesystem directly and cannot install a bundle.
+
+Docker cannot use its overlay storage on the overlay root filesystem. On images
+that run Docker, set the Docker and containerd data directories to locations
+under `/data`.
+
+### Booting from NVMe
+
+yoe-init manages the disk named in the machine definition, which is the microSD
+slot for `raspberrypi5`. To boot an Alpine image from an NVMe SSD, copy
+`modules/module-bsp/machines/raspberrypi5.star` into your project's `machines/`
+directory, give it its own name, and change the disk:
+
+```python
+machine(
+    name = "raspberrypi5-nvme",
+    # ...
+    yoe_init = yoe_init_config(disk = "nvme0n1", table = "mbr"),
+)
+```
+
+Then build and flash with `--machine raspberrypi5-nvme`. For Debian and Ubuntu
+images, change `root=/dev/mmcblk0p2` to `root=/dev/nvme0n1p2` in `cmdline.txt`
+on the boot partition instead.
 
 ## What's the same and what differs across boards
 
@@ -340,7 +407,7 @@ partition 2 as `/`.
   a silent serial console. (A board whose bootloader genuinely differs per
   distro would use the machine `distro_packages` map instead; the Pi's does
   not.)
-- Same partition layout and root device.
+- Same boot and rootfs partitions, in the same order.
 - Same OpenRC / busybox / apk userspace.
 
 **Per-board:**
@@ -349,6 +416,7 @@ partition 2 as `/`.
 - `rpi4-config` vs `rpi5-config` (kernel image name in `config.txt`, KMS overlay
   variant, serial console device).
 - The machine descriptor (which kernel unit to use, which config unit).
+- yoe-init and the data partition, on the Pi 5.
 
 If you're adding a Raspberry Pi 3 or Pi Zero 2 W, the work is mostly mechanical:
 clone the per-board kernel + config unit, swap defconfig and DTB names, and add
@@ -369,6 +437,10 @@ build, flash, first-boot, and NVMe setup walkthrough.
   the FAT partition.
 - **Black screen, never sees UART.** `enable_uart=1` missing from `config.txt`,
   or the wrong `console=` in `cmdline.txt` for the board.
+- **Pi 5 stops at a `RESCUE:` message.** yoe-init could not prepare the disk and
+  started a shell on the serial console. The message gives the reason, such as
+  the target disk not being found when booting from NVMe with the `raspberrypi5`
+  machine.
 - **Kernel boots but no rootfs.** SD card not the only block device the kernel
   sees, or `rootwait` not in the cmdline — partition probing can race the
   kernel.

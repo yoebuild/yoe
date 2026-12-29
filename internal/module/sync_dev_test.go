@@ -1,6 +1,7 @@
 package module
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -150,6 +151,67 @@ func TestSync_PinStillChecksOutRef(t *testing.T) {
 
 	if got, want := headSHA(t, moduleDir), headSHA(t, upstream); got != want {
 		t.Errorf("HEAD = %s, want %s", got, want)
+	}
+}
+
+// A module returned from dev mode keeps the pin tag but has no state file.
+// It is yoe-managed again, so sync follows the declared ref when the
+// project changes it, and keeps doing so on later syncs.
+func TestSync_ReturnedToPinFollowsDeclaredRef(t *testing.T) {
+	moduleDir, upstream, ref := setupSyncFixture(t, "module-repin")
+	m := yoestar.ResolvedModule{Name: "module-repin", Dir: moduleDir, Ref: "main"}
+	if err := ModuleToUpstream(m, ModuleUpstreamOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ModuleToPin(m, false); err != nil {
+		t.Fatal(err)
+	}
+
+	run(t, upstream, "git", "checkout", "-q", "-b", "next")
+	ref.Ref = "next"
+	// The second pass covers the tag: left on the old commit, it would make
+	// the first pass's checkout look like local commits.
+	for _, file := range []string{"ONE.star", "TWO.star"} {
+		advanceUpstream(t, upstream, file, "new\n")
+		syncFixture(t, ref)
+		if got, want := headSHA(t, moduleDir), headSHA(t, upstream); got != want {
+			t.Fatalf("after %s: HEAD = %s, want %s", file, got, want)
+		}
+	}
+}
+
+// Edits in a clone with no recorded toggle are still the user's.
+func TestSync_NoStateFileKeepsUncommittedEdits(t *testing.T) {
+	moduleDir, upstream, ref := setupSyncFixture(t, "module-nostate")
+	edited := filepath.Join(moduleDir, "MODULE.star")
+	if err := os.WriteFile(edited, []byte("my edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	advanceUpstream(t, upstream, "MODULE.star", "upstream rewrite\n")
+
+	syncFixture(t, ref)
+
+	if body, _ := os.ReadFile(edited); string(body) != "my edit\n" {
+		t.Errorf("uncommitted edit lost: got %q", body)
+	}
+}
+
+// Sync says so when a dev clone's branch is not the declared ref, and
+// stays quiet when they agree.
+func TestSync_DevWarnsOnBranchMismatch(t *testing.T) {
+	moduleDir, _, ref := setupSyncFixture(t, "module-mismatch")
+	markDev(t, moduleDir)
+
+	for declared, want := range map[string]bool{"main": false, "next": true} {
+		ref.Ref = declared
+		var out bytes.Buffer
+		if _, err := Sync([]yoestar.ModuleRef{ref}, &out); err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Contains(out.String(), "on branch main, but the project declares ref next")
+		if got != want {
+			t.Errorf("ref %s: warned = %v, want %v\n%s", declared, got, want, out.String())
+		}
 	}
 }
 

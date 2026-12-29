@@ -202,6 +202,11 @@ A `ctrl-t` prefix reaches the local commands, following `tio`:
 Sending a break requires owning the adapter. A `yoe serial` attached through the
 socket forwards bytes only, so `ctrl-t b` reports that it is unavailable there.
 
+Attaching switches the terminal to plain control keys, so the chords work even
+when an earlier program left an enhanced keyboard mode on. A program on the
+board can turn such a mode on again. If `ctrl-t` stops responding, exit that
+program first.
+
 ### `yoe serial`
 
 ```sh

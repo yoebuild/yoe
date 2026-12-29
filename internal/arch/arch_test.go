@@ -15,6 +15,7 @@ func TestTokens(t *testing.T) {
 	}{
 		{"x86_64", "x86_64", "amd64", "x86_64-linux-gnu"},
 		{"arm64", "aarch64", "arm64", "aarch64-linux-gnu"},
+		{"armv7", "armv7", "armhf", "arm-linux-gnueabihf"},
 		{"riscv64", "riscv64", "riscv64", "riscv64-linux-gnu"},
 	}
 	for _, c := range cases {
@@ -54,7 +55,7 @@ func TestUnknownArch(t *testing.T) {
 
 func TestSupported(t *testing.T) {
 	got := Supported()
-	want := []string{"arm64", "riscv64", "x86_64"}
+	want := []string{"arm64", "armv7", "riscv64", "x86_64"}
 	if !slices.Equal(got, want) {
 		t.Errorf("Supported() = %v, want %v", got, want)
 	}
@@ -66,12 +67,28 @@ func TestSupported(t *testing.T) {
 func TestBinfmt(t *testing.T) {
 	cases := map[string]string{
 		"arm64":   "qemu-aarch64",
+		"armv7":   "qemu-arm",
 		"riscv64": "qemu-riscv64",
 		"x86_64":  "qemu-x86_64",
 	}
 	for in, want := range cases {
 		if got := Binfmt(in); got != want {
 			t.Errorf("Binfmt(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPlatform(t *testing.T) {
+	cases := map[string]string{
+		"x86_64":  "linux/x86_64",
+		"arm64":   "linux/arm64",
+		"armv7":   "linux/arm/v7",
+		"riscv64": "linux/riscv64",
+		"sparc64": "linux/sparc64",
+	}
+	for in, want := range cases {
+		if got := Platform(in); got != want {
+			t.Errorf("Platform(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

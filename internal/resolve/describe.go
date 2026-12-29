@@ -30,7 +30,7 @@ type DescribeOptions struct {
 	// working-tree diff sha). Supplied by the build package, which owns
 	// the on-disk layout; nil means "no source state", which is only
 	// correct when nothing has been built.
-	SrcInputs func(*yoestar.Unit) string
+	SrcInputs SrcInputs
 }
 
 // Describe prints detailed information about a unit. AnyUnit
@@ -75,6 +75,11 @@ func Describe(w io.Writer, proj *yoestar.Project, name string, opts DescribeOpti
 	}
 	if len(unit.RuntimeDeps) > 0 {
 		fmt.Fprintf(w, "Runtime deps: %s\n", strings.Join(unit.RuntimeDeps, ", "))
+	}
+	if node, ok := dag.Nodes[name]; ok {
+		for _, c := range node.Cross {
+			fmt.Fprintf(w, "Cross-distro: %s (built for %s)\n", c.Unit, c.Distro)
+		}
 	}
 
 	// A unit the selected machine cannot boot was never resolved, so its

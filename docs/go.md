@@ -24,8 +24,9 @@ go_binary(
 ```
 
 Cross-compilation is automatic: yoe sets `GOARCH` from the target machine's arch
-(`x86_64` → `amd64`, `arm64` → `arm64`, `riscv64` → `riscv64`) and forces
-`CGO_ENABLED=0 GOOS=linux` so the result is a statically-linked Linux binary.
+(`x86_64` → `amd64`, `arm64` → `arm64`, `armv7` → `arm` with `GOARM=7`,
+`riscv64` → `riscv64`) and forces `CGO_ENABLED=0 GOOS=linux` so the result is a
+statically-linked Linux binary.
 
 The build runs inside the upstream `golang:1.27` container by default. Override
 with `container = "golang:1.23"` (or any pullable Go image) when a unit needs a
