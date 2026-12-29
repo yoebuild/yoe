@@ -451,7 +451,7 @@ the measured numbers.
 
 ## Results
 
-Measured on 2026-12-30 with the e2e project, after step 12.
+Measured on 2026-12-29 with the e2e project, after step 12.
 
 Unit counts from `yoe build --dry-run`, against the baseline taken before step
 1:
