@@ -511,9 +511,18 @@ initramfs. After step 6, also build and boot the Alpine `dev-image` for that
 machine: its kernel's sysroot is the one thing step 6 changes on purpose, and it
 should now hold the initramfs without the initramfs's own dependencies.
 
-**Boot.** After steps 7, 9, and 12, boot one image per distro in QEMU and
-confirm SSH. On `qemu-x86_64-yoe-init`, also install an update. This is by hand
-until [#315](https://github.com/yoebuild/yoe/issues/315) automates it.
+**Boot.** The nightly `e2e-build.yaml` run is the gate after steps 6, 7, 9,
+and 12. It builds `dev-image` for each distro on `qemu-x86_64`, `qemu-arm64`,
+and `qemu-x86_64-yoe-init`, boots each one in QEMU, and confirms SSH. Start it
+by hand for these steps instead of waiting for the schedule, and expect every
+cell to pass.
+
+**Update.** `update-test.yaml` runs with the same steps. It boots the Alpine
+`dev-image` on `qemu-x86_64-yoe-init`, installs the next version's bundle, and
+confirms the new version is running. After steps 6 and 7, also run
+`scripts/update-test.sh` for Debian by hand: that image's kernel embeds the
+Alpine initramfs through an output dependency, which is the path those steps
+change.
 
 ## Risks
 
