@@ -618,20 +618,22 @@ func (p *Project) TemplateVars(machine, distro string) map[string]string {
 }
 
 // Console returns the console device from the machine's kernel command line:
-// "console=ttyS0,115200" gives "ttyS0". It is empty when none is set.
+// "console=ttyS0,115200" gives "ttyS0". With several, the last one wins, as
+// it does for the kernel's /dev/console. It is empty when none is set.
 func (m *Machine) Console() string {
 	if m == nil {
 		return ""
 	}
-	for _, part := range strings.Split(m.Kernel.Cmdline, " ") {
+	console := ""
+	for _, part := range strings.Fields(m.Kernel.Cmdline) {
 		if c, ok := strings.CutPrefix(part, "console="); ok {
 			if idx := strings.Index(c, ","); idx > 0 {
 				c = c[:idx]
 			}
-			return c
+			console = c
 		}
 	}
-	return ""
+	return console
 }
 
 // QEMUPorts returns the port mappings from the machine's QEMU config, or nil.
