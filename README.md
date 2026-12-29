@@ -1,26 +1,30 @@
 <p align="center">
   <a href="https://yoebuild.org/">
-    <img src="docs/yoe-logo-amber-on-black.svg" alt="Yoe" width="360">
+    <img src="docs/yoe-logo-amber-on-black.svg" alt="[yoe] build" width="360">
   </a>
 </p>
 
-# `[yoe]` _next generation_
+# `[yoe]` build
 
 **Fast tooling and builds. No cross-compiling headaches. Easy to
 customize/upgrade/debug. One tool for both system engineers and application
 developers to ship products faster.**
 
-`[yoe]` _next generation_ is a build system (focused on Embedded Linux for now)
+`[yoe]` build is a standalone build system, focused on Embedded Linux for now,
 for teams shipping modern edge products. Components in Go, Rust, Zig, Python,
 JS/TS, and C/C++ are supported. `[yoe]` releases often and tracks upstream
 closely. The configuration language is easily processed by humans and AI. Build
 on your laptop, on native hardware, or in cloud CI — one integrated tool, same
 config, same results.
 
-We took what we learned from many years of maintaining and building products
-with the [Yoe Distribution](https://yoedistro.org/), started over, and began
-building the tool we always wanted. `[yoe]` _next generation_ is an experiment
-in progress — we're sharing the work in the open as it takes shape.
+**Looking for Yoe Distro?** [Yoe Distro](https://yoedistro.org/) is a separate
+project based on [Yocto](https://www.yoctoproject.org/). `[yoe]` build is
+written from the ground up and does not use Yocto.
+
+We took what we learned from many years of maintaining Yoe Distro and building
+products with it, started over, and began building the tool we always wanted.
+`[yoe]` build is an experiment in progress — we're sharing the work in the open
+as it takes shape.
 
 _Note: Not everything in the documentation has been implemented yet as this
 project is in the early stages._
@@ -45,9 +49,8 @@ Three north stars guide the experiment — everything else is in service of thes
 
 `[yoe]` build is not for everyone. If you are building a mission-critical system
 that requires bit-for-bit reproducible builds, long-term release freezes, or
-extensive compliance certification, use the current generation [Yoe
-Distribution](https://yoedistro.org/ based on
-[Yocto](https://www.yoctoproject.org/) - it is battle-tested for those
+extensive compliance certification, use the Yocto-based
+[Yoe Distro](https://yoedistro.org/), which is battle-tested for those
 requirements.
 
 `[yoe]` build is designed for edge systems that behave more like cloud systems —
