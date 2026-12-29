@@ -724,20 +724,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	} else if err := AssembleSysroot(sysroot, dag, unit.Name, opts.ProjectDir, opts.Arch, opts.Machine, distro); err != nil {
 		return fmt.Errorf("assembling sysroot: %w", err)
 	}
-	// Extract console device from machine kernel cmdline (e.g., "console=ttyS0,115200" → "ttyS0")
-	console := ""
-	if m, ok := proj.Machines[opts.Machine]; ok && m.Kernel.Cmdline != "" {
-		for _, part := range strings.Split(m.Kernel.Cmdline, " ") {
-			if strings.HasPrefix(part, "console=") {
-				c := strings.TrimPrefix(part, "console=")
-				if idx := strings.Index(c, ","); idx > 0 {
-					c = c[:idx]
-				}
-				console = c
-				break
-			}
-		}
-	}
+	projVars := proj.TemplateVars(opts.Machine, opts.EffectiveDistro)
 
 	env := map[string]string{
 		"PREFIX":  "/usr",
@@ -751,7 +738,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		// Alpine). Already a unit-hash input, so this only surfaces what
 		// the cache key already distinguishes.
 		"DISTRO":  opts.EffectiveDistro,
-		"CONSOLE": console,
+		"CONSOLE": projVars["console"],
 		"HOME":    "/tmp",
 		"PATH":    "/build/sysroot/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		// Debian's multiarch layout puts arch-specific libs, .pc files,
@@ -825,14 +812,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// Build the template context data map for install_file / install_template.
 	// Unit identity fields + auto-populated machine/arch/console/project,
 	// with unit.Extra kwargs overriding on collision.
-	projectName, projectVersion := "", ""
-	baseVersion := ""
-	if proj != nil {
-		projectName = proj.Name
-		projectVersion = proj.Version
-		baseVersion = proj.BaseVersionForDistro(opts.EffectiveDistro)
-	}
-	tctxData := BuildTemplateContext(unit, opts.Arch, opts.Machine, console, projectName, projectVersion, opts.EffectiveDistro, baseVersion)
+	tctxData := BuildTemplateContext(unit, opts.Arch, opts.Machine, projVars["console"], projVars["project"], projVars["project_version"], opts.EffectiveDistro, projVars["base_version"])
 
 	// Image assembly reads the project repo's package index (apt's
 	// Packages, apk's APKINDEX). Regenerate it from what is on disk

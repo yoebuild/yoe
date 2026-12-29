@@ -19,6 +19,7 @@ import (
 type DAG struct {
 	Nodes map[string]*Node
 
+	proj     *yoestar.Project // source of project-level hash inputs
 	order    []string
 	orderErr error
 	sorted   bool
@@ -40,7 +41,7 @@ type Node struct {
 // in the catalog at most once, and the DAG passes them through; the
 // build executor's per-name filter restricts what actually builds.
 func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
-	dag := &DAG{Nodes: make(map[string]*Node)}
+	dag := &DAG{Nodes: make(map[string]*Node), proj: proj}
 
 	// Pick the unit source. Per-distro view when distro is known —
 	// the closure walker's resolution has already settled — so

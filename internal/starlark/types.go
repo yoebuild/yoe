@@ -600,6 +600,39 @@ func (p *Project) BaseVersionForDistro(distro string) string {
 	return ""
 }
 
+// TemplateVars returns the install_template() values that come from the
+// project and machine rather than from the unit. The executor renders
+// templates with them and the unit hash covers the ones a template uses, so
+// both read them from here.
+func (p *Project) TemplateVars(machine, distro string) map[string]string {
+	if p == nil {
+		return nil
+	}
+	return map[string]string{
+		"console":         p.Machines[machine].Console(),
+		"project":         p.Name,
+		"project_version": p.Version,
+		"base_version":    p.BaseVersionForDistro(distro),
+	}
+}
+
+// Console returns the console device from the machine's kernel command line:
+// "console=ttyS0,115200" gives "ttyS0". It is empty when none is set.
+func (m *Machine) Console() string {
+	if m == nil {
+		return ""
+	}
+	for _, part := range strings.Split(m.Kernel.Cmdline, " ") {
+		if c, ok := strings.CutPrefix(part, "console="); ok {
+			if idx := strings.Index(c, ","); idx > 0 {
+				c = c[:idx]
+			}
+			return c
+		}
+	}
+	return ""
+}
+
 // QEMUPorts returns the port mappings from the machine's QEMU config, or nil.
 func (m *Machine) QEMUPorts() []string {
 	if m.QEMU == nil {

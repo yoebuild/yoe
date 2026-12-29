@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -41,10 +42,12 @@ func hashStringMap(h io.Writer, label string, m map[string]string) {
 //     units built in a pre-distro context stay cache-neutral; once a
 //     closure walk supplies an effective distro the same source unit
 //     hashes differently for alpine vs debian builds).
+//   - Project-level values (tmplVars, from Project.TemplateVars) that the
+//     unit's templates use, such as the project version in os-release.
 //
 // This ensures any change to a unit, its source, or any of its dependencies
 // produces a new hash and triggers a rebuild.
-func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string) string {
+func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcInputs, effectiveDistro string, tmplVars map[string]string) string {
 	h := sha256.New()
 
 	// Unit identity
@@ -127,6 +130,9 @@ func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 					if data, err := os.ReadFile(src); err == nil {
 						sum := sha256.Sum256(data)
 						fmt.Fprintf(h, "step:install:src-sha256:%x\n", sum[:])
+						if s.Install.Kind == "template" {
+							hashTemplateVars(h, data, tmplVars)
+						}
 					}
 				}
 			}
@@ -213,6 +219,25 @@ func UnitHash(unit *yoestar.Unit, arch string, depHashes map[string]string, srcI
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+var templateWord = regexp.MustCompile(`\w+`)
+
+// hashTemplateVars writes the project-level values that a template names. A
+// value the template does not mention stays out of the hash, so units are
+// still shared between projects that differ only in, say, their version. The
+// match is on whole words anywhere in the file: a mention outside an action
+// costs at most an unneeded rebuild.
+func hashTemplateVars(h io.Writer, tmpl []byte, vars map[string]string) {
+	used := make(map[string]string)
+	for _, word := range templateWord.FindAll(tmpl, -1) {
+		if v := vars[string(word)]; v != "" {
+			used[string(word)] = v
+		}
+	}
+	if len(used) > 0 {
+		hashStringMap(h, "template_vars", used)
+	}
+}
+
 // ComputeAllHashes computes hashes for all units in build order.
 // Returns a map of unit name -> hash.
 //
@@ -233,6 +258,7 @@ func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs func(*yoestar.Un
 		return nil, err
 	}
 
+	tmplVars := dag.proj.TemplateVars(machine, effectiveDistro)
 	hashes := make(map[string]string, len(order))
 	for _, name := range order {
 		node := dag.Nodes[name]
@@ -246,7 +272,7 @@ func ComputeAllHashes(dag *DAG, arch, machine string, srcInputs func(*yoestar.Un
 		if srcInputs != nil {
 			src = srcInputs(node.Unit)
 		}
-		hashes[name] = UnitHash(node.Unit, unitArch, hashes, src, effectiveDistro)
+		hashes[name] = UnitHash(node.Unit, unitArch, hashes, src, effectiveDistro, tmplVars)
 	}
 
 	return hashes, nil

@@ -45,6 +45,9 @@ and this project adheres to
 - **`ctrl-t` works in the serial console after other terminal programs.** A
   program that left the terminal in an enhanced keyboard mode could stop
   `ctrl-t q` from detaching and garble control keys sent to the board.
+- **`/etc/os-release` follows the project version.** Raising `version` in
+  `PROJECT.star` now updates the version shown on the device; before, the image
+  could keep the old one.
 
 ## [0.16.0] - 2026-12-26
 

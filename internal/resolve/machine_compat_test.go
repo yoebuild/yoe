@@ -160,12 +160,12 @@ func TestUnbuildableMarkerIsCacheNeutral(t *testing.T) {
 		Class:   "image",
 		Tasks:   []yoestar.Task{{Name: "rootfs", Steps: []yoestar.Step{{Command: "true"}}}},
 	}
-	before := UnitHash(base, "arm64", nil, "", "alpine")
+	before := UnitHash(base, "arm64", nil, "", "alpine", nil)
 
 	marked := *base
 	marked.UnbuildableMachine = "arduino-uno-q"
 	marked.MachineKernelDistros = []string{"debian"}
-	after := UnitHash(&marked, "arm64", nil, "", "alpine")
+	after := UnitHash(&marked, "arm64", nil, "", "alpine", nil)
 
 	if before != after {
 		t.Errorf("machine-compat marker changed the input hash (%s -> %s); it must stay out of the cache key",
