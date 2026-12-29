@@ -472,15 +472,6 @@ func (c *Catalog) Provider(env Environment, virtual string) string {
 	return ""
 }
 
-// highest returns the definition of key's name that serves key's
-// environment from the highest-priority module, without consulting
-// prefer_modules pins and without asking a feed.
-func (c *Catalog) highest(key UnitKey) *Unit {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.bestLocked(key)
-}
-
 // serves reports whether name has any definition, and whether one of
 // them serves env.
 func (c *Catalog) serves(env Environment, name string) (defined, serves bool) {

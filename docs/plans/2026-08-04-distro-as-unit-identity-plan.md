@@ -421,7 +421,7 @@ Some `AnyUnit` callers have no distro to pass, such as
 `container.DefaultContainerImage`, which names `toolchain-musl` directly. Each
 one needs a decided distro or a narrower function.
 
-#### Step 10: Simplify the build-dependency fixpoint
+#### Step 10: Simplify the build-dependency fixpoint (done)
 
 Read [the fixpoint warning](#the-fixpoint-warning) first. With `UnitKey`, the
 fixpoint no longer has to work out which variant a name means. Derive it again

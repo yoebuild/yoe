@@ -652,95 +652,8 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 		}
 	}
 
-	// Materialize build-time deps that reference synthetic units. The
-	// image-phase closure walk pulls in runtime_deps; build-time deps
-	// (`deps = [...]` on source-built units) are separate. A
-	// source-built unit may declare a build-time dep on a name now
-	// served only by alpine_feed / apt_feed, and BuildDAG below
-	// would fail with "depends on X, which does not exist" unless we
-	// materialize those names here. Iterate to fixpoint in case a
-	// newly-materialized unit pulls in further synthetic deps.
-	//
-	// Distro-aware: an untagged unit consumed by both alpine and
-	// debian closures needs each dep materialized in each distro
-	// context, because the synthetic feed for that distro is the
-	// only thing that can satisfy alpine vs debian package names
-	// (e.g. py3-setuptools vs python3-setuptools).
-	distroSet := map[Environment]struct{}{}
-	if proj := eng.Project(); proj != nil {
-		if proj.DefaultEnvironment != "" {
-			distroSet[proj.DefaultEnvironment] = struct{}{}
-		}
-		if proj.DefaultEnvironmentOverride != "" {
-			distroSet[proj.DefaultEnvironmentOverride] = struct{}{}
-		}
-	}
-	// Scan every definition of every image, not one per name: when two
-	// modules define the same image name under different distros
-	// (module-debian and module-ubuntu both ship base-image, dev-image,
-	// ssh-image), each distro counts. A build can select any of them via
-	// --distro or a qualified target, so every distro an image targets
-	// needs its feed-only build deps (e.g. a source unit's
-	// distro_deps["debian"] = ["zlib1g-dev"]) materialized.
-	//
-	// A unit with output_deps needs the named distro's build of
-	// those units, so that distro's feed-only build deps must be
-	// materialized too — otherwise a Debian-only project would find
-	// busybox or zig missing from the Alpine view its initramfs builds
-	// in. Units set the field only when it applies (the kernel sets it
-	// only on a machine that embeds an initramfs), so other projects do
-	// not walk another distro here.
-	for _, u := range cat.Definitions() {
-		if u.Class == "image" && u.Environment.Decided() {
-			distroSet[u.Environment] = struct{}{}
-		}
-		for d := range u.OutputDeps {
-			distroSet[Environment(d)] = struct{}{}
-		}
-	}
-	for {
-		added := 0
-		for d := range distroSet {
-			for _, name := range cat.Names() {
-				// Take the definition of `name` this distro sees. A name
-				// like "python3" can have a module-alpine unit and a
-				// Debian feed unit; walking only one of them would skip
-				// the other distro's runtime closure entirely (python3 →
-				// python3.13 → python3-minimal never materialize, leaving
-				// a sysroot with no interpreter).
-				unit := cat.highest(UnitKey{Environment: d, Name: name})
-				if unit == nil {
-					continue
-				}
-				// Walk both Deps (build-time) and RuntimeDeps for
-				// the consuming distro, including any distro_deps /
-				// distro_runtime_deps additions. For debian-style
-				// split packages, build-time consumers need the
-				// runtime closure of each build dep to be materialized
-				// so AssembleSysroot can stage every piece
-				// (libpython3.11-stdlib, libpython3.11-minimal,
-				// libssl3, libexpat1, ...) — not just the wrapper deb
-				// the unit names directly. Alpine's monolithic apks
-				// converge in one hop; debian's fan-out walks deeper.
-				edges := append(append([]string{}, unit.DepsForDistro(d)...), unit.RuntimeDepsForDistro(d)...)
-				for _, dep := range edges {
-					resolved := eng.resolveProvidesForDistro(dep, d)
-					if cat.highest(UnitKey{Environment: d, Name: resolved}) != nil {
-						continue
-					}
-					u, err := eng.lookup(resolved, d)
-					if err != nil {
-						return nil, fmt.Errorf("materializing dep %q of unit %q (distro %q): %w", dep, name, d, err)
-					}
-					if u != nil {
-						added++
-					}
-				}
-			}
-		}
-		if added == 0 {
-			break
-		}
+	if err := materializeBuildDeps(eng, proj); err != nil {
+		return nil, err
 	}
 
 	// Validate prefer_modules: every value must name a known module
@@ -765,6 +678,109 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	}
 
 	return proj, nil
+}
+
+// buildEnvironments returns every distro a build of this project can
+// run units for, sorted: the project's default and its override, the
+// distro of every image, and every distro an output dependency names.
+//
+// Every definition of every image counts, not one per name: module-debian
+// and module-ubuntu both ship base-image, dev-image, and ssh-image, and a
+// build can select any of them with --distro or a qualified target. An
+// output dependency counts because the unit it names is built for that
+// distro, whether or not any image targets it: a Debian-only project
+// whose kernel embeds an Alpine initramfs builds busybox and zig for
+// Alpine.
+func buildEnvironments(proj *Project) []Environment {
+	set := map[Environment]bool{}
+	for _, env := range []Environment{proj.DefaultEnvironment, proj.DefaultEnvironmentOverride} {
+		if env.Decided() {
+			set[env] = true
+		}
+	}
+	for _, u := range proj.Catalog.Definitions() {
+		if u.Class == "image" && u.Environment.Decided() {
+			set[u.Environment] = true
+		}
+		for _, key := range u.OutputDepKeys() {
+			set[key.Environment] = true
+		}
+	}
+	envs := make([]Environment, 0, len(set))
+	for env := range set {
+		envs = append(envs, env)
+	}
+	sort.Slice(envs, func(i, j int) bool { return envs[i] < envs[j] })
+	return envs
+}
+
+// materializeBuildDeps makes sure that, for every distro the project
+// builds for, everything a visible unit depends on is in the catalog.
+//
+// The image-phase closure walk materializes what images install. A unit's
+// build-time deps are separate: a source-built unit may name a package
+// only a feed has (distro_deps["debian"] = ["zlib1g-dev"]), and nothing
+// has asked for it yet. Runtime deps are followed as well, because a
+// build needs the runtime closure of each build dep staged in its
+// sysroot: Debian's python3 is a wrapper whose interpreter and standard
+// library live in packages it depends on.
+//
+// This is a worklist over unit keys. It starts with every unit visible to
+// each distro and looks up what each one depends on, for that distro.
+// Two properties keep it complete:
+//
+//   - A unit that a lookup returns is queued under its own name, not the
+//     name that was asked for. The two differ whenever the name was a
+//     virtual, and the unit's own dependencies are found only through
+//     its own key.
+//   - There is one queue for all distros, and a unit that appears is
+//     queued for every distro it serves, not only the one whose lookup
+//     found it. No distro is finished before another starts, so what one
+//     distro's lookups add is seen by the others.
+//
+// A key is processed once: its dependencies do not change, and a lookup
+// that found nothing is left for the build graph to report against the
+// unit that wanted it.
+func materializeBuildDeps(eng *Engine, proj *Project) error {
+	envs := buildEnvironments(proj)
+	cat := eng.Catalog()
+
+	queued := map[UnitKey]bool{}
+	var queue []UnitKey
+	push := func(u *Unit) {
+		for _, env := range envs {
+			key := UnitKey{Environment: env, Name: u.Name}
+			if u.Environment.Serves(env) && !queued[key] {
+				queued[key] = true
+				queue = append(queue, key)
+			}
+		}
+	}
+	for _, env := range envs {
+		for _, u := range cat.Visible(env) {
+			push(u)
+		}
+	}
+	for i := 0; i < len(queue); i++ {
+		key := queue[i]
+		unit := cat.Loaded(key)
+		if unit == nil {
+			continue
+		}
+		env := key.Environment
+		for _, deps := range [][]string{unit.DepsForDistro(env), unit.RuntimeDepsForDistro(env)} {
+			for _, dep := range deps {
+				u, err := eng.lookup(dep, env)
+				if err != nil {
+					return fmt.Errorf("materializing dep %q of unit %q (distro %q): %w", dep, key.Name, env, err)
+				}
+				if u != nil {
+					push(u)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // validatePreferModules walks proj.PreferModules and errors when a
