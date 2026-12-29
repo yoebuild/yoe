@@ -218,7 +218,7 @@ with a progress bar and a short message during an update, a prompt to remove the
 update media, and the reason when it enters rescue. It releases the display
 before the installed system starts. Units without a display use the console
 only. To see it in QEMU, run an image for `qemu-x86_64-yoe-init` with
-`yoe run --display`.
+`yoe run --display`; that machine keeps the splash up for two seconds.
 
 A normal boot can finish before a monitor shows a picture. `splash_min_s` keeps
 the splash up for at least that long; units without a display do not wait.

@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **The splash screen is easier to see in QEMU.** `qemu-x86_64-yoe-init` keeps
+  it up for at least two seconds when run with `yoe run --display`.
 - **The Raspberry Pi 5 uses an attached HDMI display.** It shows the `[yoe]`
   splash screen, update progress, kernel messages, and a login prompt. The
   serial console works as before.

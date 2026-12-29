@@ -39,6 +39,9 @@ machine(
         disk = "vda",
         table = "mbr",
         logo = "logo.png",
+        # A QEMU boot reaches the root filesystem too quickly to see the
+        # splash. Runs without --display do not wait.
+        splash_min_s = 2,
         # A virtual USB drive cannot be pulled, so do not wait for it.
         wait_for_removal_s = 0,
     ),
