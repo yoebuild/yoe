@@ -215,20 +215,19 @@ func TestResolveTarget_NotFoundNamesQualifiedForm(t *testing.T) {
 	}
 }
 
-func TestSingleEnvironment(t *testing.T) {
+// Targets resolve one by one, so a command can name targets that build
+// for different distros.
+func TestResolveTargets_SeveralDistros(t *testing.T) {
 	p := targetTestProject()
-	keys, err := p.ResolveTargets([]string{"busybox", "dev-image"})
+	keys, err := p.ResolveTargets([]string{"edge-image", "dev-image", "alpine:busybox"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if env, err := SingleEnvironment(keys); err != nil || env != "debian" {
-		t.Errorf("got %q, %v; want debian", env, err)
+	seen := map[Environment]bool{}
+	for _, k := range keys {
+		seen[k.Environment] = true
 	}
-	keys, err = p.ResolveTargets([]string{"edge-image", "dev-image"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SingleEnvironment(keys); err == nil {
-		t.Error("targets of two distros should be reported until one build can hold both")
+	if len(keys) != 3 || len(seen) < 2 {
+		t.Errorf("want three targets across more than one distro, got %v", keys)
 	}
 }

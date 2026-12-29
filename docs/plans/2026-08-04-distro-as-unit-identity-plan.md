@@ -359,18 +359,24 @@ distro and behavior does not change.
   kernel's sysroot holds, so write it to the hash as a cross-distro dependency.
   Those kernels rebuild once.
 
-#### Step 7: Targets of several distros in one command
+#### Step 7: Targets of several distros in one command (done)
 
-Remove step 4's error. `yoe build debian:dev-image alpine:dev-image` builds one
-graph with both closures, each target for its own distro.
+Remove step 4's error. `yoe build edge-image gateway-image`, where each image
+sets its own distro, builds one graph with both closures, each target for its
+own distro.
+
+An image that sets no `distro` is evaluated for the project's effective distro
+only, so `alpine:dev-image` names no unit in a Debian project. Building such an
+image for two distros still takes two commands; the reference docs say so.
 
 Units such as `yoe-initramfs` install from their own distro's repo while other
-units are publishing. Check that index reads and writes stay consistent when two
-distros build at once. The publish locks (`apkPublishMu`, `debPublishMu`) are
-process-wide, one per package format, so they already serialize copies across
-distros. What needs checking is an index refresh for one distro running while
-another unit of that distro publishes, which a build with more nodes in flight
-makes more likely.
+units are publishing, so index reads and writes have to stay consistent when two
+distros build at once. Publishing a package and regenerating the index take one
+lock per repo directory, which replaces the process-wide lock per package
+format: an index scan never sees the tree change, two regenerations never write
+the same files at once, and builds for two distros do not wait on each other.
+Index files are replaced atomically, and the end of a build regenerates the
+index of any repo that received a package after its last regeneration.
 
 #### Step 8: Show every distro in the tools
 

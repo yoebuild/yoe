@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/yoebuild/yoe/internal/artifact"
+	"github.com/yoebuild/yoe/internal/fsutil"
 )
 
 // GenerateIndex scans repoDir for .apk files and produces an
@@ -167,24 +168,21 @@ func GenerateIndex(repoDir string, signer *artifact.Signer) error {
 	// Write signature + index. apk-tools 2.x reads APKINDEX.tar.gz as a
 	// concatenated gzip stream: optional .SIGN.RSA.* signature, then the
 	// actual index. Without signing, just the index stream.
-	indexPath := filepath.Join(repoDir, "APKINDEX.tar.gz")
-	f, err := os.Create(indexPath)
-	if err != nil {
-		return fmt.Errorf("creating APKINDEX.tar.gz: %w", err)
-	}
-	defer f.Close()
-
+	//
+	// The file is replaced atomically: another unit's `apk add` may be
+	// reading the index while this one regenerates it, and must see the
+	// previous index or the new one, never part of either.
+	var out []byte
 	if signer != nil {
 		sigGz, err := signer.SignStream(indexBuf.Bytes())
 		if err != nil {
 			return fmt.Errorf("signing APKINDEX: %w", err)
 		}
-		if _, err := f.Write(sigGz); err != nil {
-			return fmt.Errorf("writing index signature: %w", err)
-		}
+		out = append(out, sigGz...)
 	}
-	if _, err := f.Write(indexBuf.Bytes()); err != nil {
-		return fmt.Errorf("writing APKINDEX body: %w", err)
+	out = append(out, indexBuf.Bytes()...)
+	if err := fsutil.WriteFileAtomic(filepath.Join(repoDir, "APKINDEX.tar.gz"), out, 0644); err != nil {
+		return fmt.Errorf("writing APKINDEX.tar.gz: %w", err)
 	}
 
 	return nil

@@ -11,11 +11,18 @@ and this project adheres to
 - **Images always pick up changed packages.** Building a package on its own and
   then building an image could leave the old package in the image. Every image
   rebuilds once after this update.
+- **Build for several distros in one command.** `yoe build` accepts targets of
+  different distros together, such as an Alpine image and a Debian image, or
+  `alpine:busybox` next to a Debian unit. Each image sets its own distro. See
+  [`yoe build`](docs/yoe-tool.md#yoe-build).
 - **Units of several distros build together.** A Debian or Ubuntu image that
   embeds the Alpine-built initramfs now builds both distros' units side by side
   under the one `-j` limit, and `--dry-run` shows them in a single list with
   distro-qualified names such as `alpine:busybox`. See
   [Output dependencies](docs/distro.md#output-dependencies).
+- **Package indexes stay consistent in parallel builds.** A unit reading the
+  project's package index while another unit refreshes it always sees a complete
+  index, and the index on disk lists every package when a build finishes.
 - **A missing dependency is reported before anything builds.** A build of a
   named target now stops with the unit, distro, and dependency when something it
   needs names no unit, where the dependency used to be left out without notice.

@@ -365,3 +365,58 @@ func TestAssembleSysroot_OutputDepStagesOnlyTheNamedUnit(t *testing.T) {
 		})
 	}
 }
+
+// Targets of different distros in one command share one graph: each
+// image's closure is built for its own distro, and a unit both closures
+// need from one distro is built once.
+func TestBuildUnits_TargetsOfTwoDistros(t *testing.T) {
+	proj := crossProject()
+	edge := &yoestar.Unit{
+		Name: "edge-image", Version: "1", Class: "image", Environment: "alpine", Scope: "machine",
+		Artifacts: []string{"busybox", "zlib"},
+	}
+	gateway := &yoestar.Unit{
+		Name: "gateway-image", Version: "1", Class: "image", Environment: "debian", Scope: "machine",
+		Artifacts: []string{"linux", "zlib"},
+	}
+	proj.UnitsByModule[""]["edge-image"] = edge
+	proj.UnitsByModule[""]["gateway-image"] = gateway
+	proj.DistroViews["debian"]["gateway-image"] = gateway
+	targets := []yoestar.UnitKey{on("alpine", "edge-image"), on("debian", "gateway-image")}
+
+	out, err := crossDryRun(t, proj, targets...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []yoestar.UnitKey{
+		on("alpine", "busybox"), on("alpine", "edge-image"), on("alpine", "toolchain"),
+		on("alpine", "yoe-initramfs"), on("alpine", "zlib"),
+		on("debian", "gateway-image"), on("debian", "linux"), on("debian", "toolchain"), on("debian", "zlib"),
+	}
+	got := listed(out)
+	slices.Sort(got)
+	var wantLabels []string
+	for _, k := range want {
+		wantLabels = append(wantLabels, k.String())
+	}
+	if !slices.Equal(got, wantLabels) {
+		t.Errorf("dry run lists %v, want %v", got, wantLabels)
+	}
+
+	// One scheduler builds both closures, each unit once, and each
+	// distro's repo gets the project's public key.
+	dir := t.TempDir()
+	built := stubBuilds(t)
+	if err := BuildUnits(proj, targets, Options{ProjectDir: dir, Arch: "x86_64", Machine: "qemu", Parallel: 4}, io.Discard); err != nil {
+		t.Fatalf("BuildUnits: %v", err)
+	}
+	if got := built.keys(); !slices.Equal(got, want) {
+		t.Errorf("built %v, want %v", got, want)
+	}
+	for _, env := range []yoestar.Environment{"alpine", "debian"} {
+		keys, err := os.ReadDir(filepath.Join(dir, "repo", proj.Name, string(env), "keys"))
+		if err != nil || len(keys) == 0 {
+			t.Errorf("%s repo should hold the project's public key: %v", env, err)
+		}
+	}
+}

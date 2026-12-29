@@ -433,6 +433,12 @@ What this implies for builds — expected behavior, not a special case:
   yoe build edge-image gateway-image    # an alpine image and a debian image
   ```
 
+  Both images here set their own `distro`. An image that sets none is evaluated
+  for the project's effective distro only, so it exists for that one distro: in
+  a project whose effective distro is Debian, `alpine:dev-image` names no unit
+  when `dev-image` sets no `distro`. To build such an image for another distro,
+  run a second command with `--distro`.
+
 - **A unit of a specific distro has a qualified name.** A bare name that is not
   an image means the unit as built for the project's effective distro.
   `alpine:busybox` names the Alpine build whatever the project's distro is. The

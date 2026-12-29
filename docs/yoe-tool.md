@@ -120,7 +120,8 @@ yoe build base-image --machine raspberrypi4
 # Build for ARM64 on an x86_64 host (uses QEMU user-mode emulation)
 yoe build base-image --machine qemu-arm64
 
-# Build images of different distros in one command; each builds for its own
+# Build images of different distros in one command; each builds for the
+# distro it sets
 yoe build edge-image gateway-image
 
 # Build a unit as a specific distro builds it
@@ -174,10 +175,13 @@ unit "yoe-initramfs" not found for debian; alpine has one: alpine:yoe-initramfs
 
 One build can hold units of several distros, either because the targets differ
 or because a unit has an [output dependency](distro.md#output-dependencies) on
-another distro's build. They share one graph and one `-j` limit, and `--dry-run`
-lists them together, printing qualified names when more than one distro is
-present. `desc`, `refs`, `graph`, `log`, `dev`, and `clean` accept and print
-names the same way.
+another distro's build. Images built together this way each set their own
+`distro`: an image that sets none is evaluated for the project's effective
+distro only, so it cannot be named for another distro (`alpine:dev-image` in a
+Debian project) and needs a separate command with `--distro`. They share one
+graph and one `-j` limit, and `--dry-run` lists them together, printing
+qualified names when more than one distro is present. `desc`, `refs`, `graph`,
+`log`, `dev`, and `clean` accept and print names the same way.
 
 **What happens during a build:**
 

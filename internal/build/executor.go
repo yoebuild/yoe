@@ -294,18 +294,10 @@ func BuildUnits(proj *yoestar.Project, targets []yoestar.UnitKey, opts Options, 
 		// rebuilt: units actually rebuilt this run, so dependents invalidate
 		// their cache even when input hashes are unchanged. Read/written by
 		// workers, so guarded by mu.
-		rebuilt = map[yoestar.UnitKey]bool{}
-		started = map[yoestar.UnitKey]bool{}
-		// publishedPkg: a non-image unit published a package into that
-		// distro's repo this run. imageRefreshed: an image unit of that
-		// distro ran its own pre-assembly index regen. Together they
-		// decide whether a distro's repo needs a single end-of-build
-		// index refresh (package published but no image rebuilt it).
-		// Each distro has its own repo and index. Guarded by mu.
-		publishedPkg   = map[yoestar.Environment]bool{}
-		imageRefreshed = map[yoestar.Environment]bool{}
-		firstErr       error
-		stop           bool // set on first failure or ctx cancel; no new work scheduled
+		rebuilt  = map[yoestar.UnitKey]bool{}
+		started  = map[yoestar.UnitKey]bool{}
+		firstErr error
+		stop     bool // set on first failure or ctx cancel; no new work scheduled
 		// progress counts units reached (cached or built) for the
 		// "[building 34/133]" position indicator in the build log.
 		progress atomic.Int64
@@ -391,16 +383,6 @@ func BuildUnits(proj *yoestar.Project, targets []yoestar.UnitKey, opts Options, 
 		mu.Lock()
 		if built {
 			rebuilt[key] = true
-			switch unit.Class {
-			case "image":
-				// buildOne regenerated the index from the pool before
-				// assembly, so the on-disk index is already current.
-				imageRefreshed[key.Environment] = true
-			case "container":
-				// containers don't publish packages
-			default:
-				publishedPkg[key.Environment] = true
-			}
 		}
 		for _, rd := range dag.Nodes[key].Rdeps {
 			if orderSet[rd] {
@@ -438,13 +420,14 @@ func BuildUnits(proj *yoestar.Project, targets []yoestar.UnitKey, opts Options, 
 		return firstErr
 	}
 
-	// If packages were published but no image rebuilt this run, the on-disk
-	// index would otherwise lag the repo (an image refreshes it before
-	// assembly; a direct package build has no such step). Regenerate it once
-	// from what is on disk — O(repo), paid a single time, versus the former
-	// per-publish regen that was O(units²).
+	// A unit that reads the repo (an image, or one that installs from
+	// it) regenerates the index before its own tasks run, and a package
+	// can be published after the last of those did. Regenerate once from
+	// what is on disk for each distro whose index is behind its repo —
+	// O(repo), paid a single time, versus a per-publish regeneration
+	// that would be O(units²). Each distro has its own repo and index.
 	for _, env := range orderEnvironments(order) {
-		if publishedPkg[env] && !imageRefreshed[env] {
+		if repo.IndexBehind(repo.RepoDistroDir(proj, opts.ProjectDir, env)) {
 			if err := refreshRepoIndex(proj, opts.ProjectDir, env, opts.Signer); err != nil {
 				return err
 			}

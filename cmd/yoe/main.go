@@ -371,12 +371,6 @@ func cmdBuild(args []string) {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	if len(keys) > 0 {
-		if _, err := yoestar.SingleEnvironment(keys); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-	}
 
 	// Parallelism precedence: -j flag > local.star parallel_builds >
 	// build.DefaultParallel. A -j value is also persisted so subsequent

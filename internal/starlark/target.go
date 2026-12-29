@@ -139,17 +139,3 @@ func KeysFor(env Environment, names []string) []UnitKey {
 	}
 	return keys
 }
-
-// SingleEnvironment returns the one environment every key is built for,
-// or an error naming the targets that differ.
-func SingleEnvironment(keys []UnitKey) (Environment, error) {
-	if len(keys) == 0 {
-		return "", fmt.Errorf("no targets")
-	}
-	for _, k := range keys[1:] {
-		if k.Environment != keys[0].Environment {
-			return "", fmt.Errorf("targets build for different distros (%s, %s); build them in separate commands", keys[0], k)
-		}
-	}
-	return keys[0].Environment, nil
-}
