@@ -1,6 +1,6 @@
 project(
     name = "e2e-test",
-    version = "0.1.8",
+    version = "0.1.9",
     # defaults.distro selects the effective distro for any image that
     # doesn't set its own `distro` field. The cascade is
     #   image.distro -> local.default_distro_override -> defaults.distro
