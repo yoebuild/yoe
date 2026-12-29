@@ -1,0 +1,29 @@
+From d856cac7472a4ad127926aadafaefd4c1fac3404 Mon Sep 17 00:00:00 2001
+From: yoe build <yoe@build>
+Date: Tue, 29 Dec 2026 11:41:14 -0500
+Subject: [PATCH] build: let --release choose the optimization mode
+
+With a preferred mode set, `zig build` uses that mode for every
+--release value, so --release=safe still produced a small build. The
+small mode decompresses update images several times slower than the safe
+and fast modes.
+---
+ build.zig | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/build.zig b/build.zig
+index 897416e..f42b412 100644
+--- a/build.zig
++++ b/build.zig
+@@ -2,7 +2,7 @@ const std = @import("std");
+ 
+ pub fn build(b: *std.Build) void {
+     const target = b.standardTargetOptions(.{});
+-    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .small });
++    const optimize = b.standardOptimizeOption(.{});
+     const version = b.option([]const u8, "version", "Version string reported by `yoe-init version`") orelse "dev";
+ 
+     const options = b.addOptions();
+-- 
+2.34.1
+
