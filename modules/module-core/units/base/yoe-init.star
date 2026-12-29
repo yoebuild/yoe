@@ -9,11 +9,9 @@
 # target architecture, where Alpine packages Zig for x86_64 and arm64.
 unit(
     name = "yoe-init",
-    version = "0.2.0",
+    version = "0.2.1",
     source = "https://github.com/yoebuild/yoe-init.git",
-    tag = "v0.2.0",
-    # Lets --release below take effect; drop it once a yoe-init release has it.
-    patches = ["yoe-init/0001-build-let-release-choose-the-optimization-mode.patch"],
+    tag = "v0.2.1",
     license = "Apache-2.0",
     description = "Init, updater, and provisioning tool for yoe images",
     deps = ["toolchain"],
@@ -37,7 +35,7 @@ esac
 # The safe mode decompresses update images many times faster than the small
 # one and keeps runtime checks, for about 400 KB more.
 export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-global-cache
-zig build -Dtarget=$TARGET --release=safe -Dversion=0.2.0 \
+zig build -Dtarget=$TARGET --release=safe -Dversion=0.2.1 \
     --cache-dir /tmp/zig-cache --prefix $PREFIX --prefix-exe-dir sbin
 """,
         ]),
