@@ -8,9 +8,13 @@ machine(
     description = "QEMU x86_64 virtual machine (KVM) with yoe-init updates",
     kernel = kernel(
         # The embedded initramfs needs a kernel yoe builds from source, so
-        # only Alpine images build for this machine today.
+        # every distro uses the `linux` unit here rather than a stock
+        # distro kernel. The initramfs itself is the Alpine build on all
+        # three.
         distro_unit = {
             "alpine": "linux",
+            "debian": "linux",
+            "ubuntu": "linux",
         },
         provides = "linux",
         defconfig = "x86_64_defconfig",
@@ -20,7 +24,9 @@ machine(
         initramfs = "yoe-initramfs",
     ),
     # syslinux boots the kernel from the boot partition; yoe-init in the
-    # rootfs lets an application verify a bundle before it reboots.
+    # rootfs lets an application verify a bundle before it reboots. Debian
+    # and Ubuntu images take the bootloader from the toolchain container
+    # when the disk image is built, and do not carry yoe-init in the rootfs.
     distro_packages = {"alpine": ["syslinux", "yoe-init"]},
     # The image holds boot and rootfs. yoe-init creates the data partition
     # in the remaining space on first boot.

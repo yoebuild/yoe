@@ -641,7 +641,7 @@ func newModel(proj *yoestar.Project, projectDir string, cfg Config) (model, erro
 	if err != nil {
 		return model{}, fmt.Errorf("building DAG: %w", err)
 	}
-	hashes, err := resolve.ComputeAllHashes(dag, arch, proj.Defaults.Machine, build.SrcInputsFn(projectDir, arch, proj.Defaults.Machine, distro), distro)
+	hashes, err := resolve.ComputeAllHashes(dag, arch, proj.Defaults.Machine, build.SrcInputsFn(projectDir, arch, proj.Defaults.Machine), distro)
 	if err != nil {
 		return model{}, fmt.Errorf("computing hashes: %w", err)
 	}
@@ -5190,6 +5190,15 @@ func (m *model) startBuild(name string) tea.Cmd {
 			Machine:         machine,
 			EffectiveDistro: distro,
 			OnEvent: func(ev build.BuildEvent) {
+				// The units list shows one distro. A unit this build
+				// needs from another distro's build (an Alpine-built
+				// initramfs for a Debian kernel) reports under that
+				// distro, and can share a name with a unit listed here
+				// (both builds have a "toolchain"), so only this
+				// distro's events update the list.
+				if ev.Distro != distro {
+					return
+				}
 				if tuiProgram != nil {
 					tuiProgram.Send(buildEventMsg{
 						unit:   ev.Unit,
@@ -6050,7 +6059,7 @@ func (m *model) recomputeStatuses() {
 	// m.visible would carry stale indices into the old slice.
 	m.applyQuery()
 
-	hashes, err := resolve.ComputeAllHashes(m.dag, m.arch, m.proj.Defaults.Machine, build.SrcInputsFn(m.projectDir, m.arch, m.proj.Defaults.Machine, m.distro), m.distro)
+	hashes, err := resolve.ComputeAllHashes(m.dag, m.arch, m.proj.Defaults.Machine, build.SrcInputsFn(m.projectDir, m.arch, m.proj.Defaults.Machine), m.distro)
 	if err != nil {
 		return
 	}

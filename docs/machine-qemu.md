@@ -179,7 +179,9 @@ The same virtual hardware as `qemu-x86_64`, booting through
 [yoe-init](updates.md): syslinux loads the kernel from a FAT boot partition, and
 the initramfs built into the kernel checks the disk, installs update bundles,
 and starts the root filesystem through an overlay on a data partition. Use it to
-try image updates without hardware. Alpine images only.
+try image updates without hardware. It builds Alpine, Debian, and Ubuntu images,
+all with the from-source `linux` unit, since the initramfs is built into the
+kernel.
 
 `yoe run` takes two options for this: `--usb <image>` attaches a disk image as a
 USB drive, and `--keep-disk` reuses the disk from the previous run after the

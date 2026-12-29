@@ -1,9 +1,13 @@
 # A machine whose kernel sets initramfs = "<unit>" gets that unit's cpio
-# archive embedded in the kernel image. yoe-init supports Alpine only, so the
-# Debian and Ubuntu builds of this kernel leave it out.
+# archive embedded in the kernel image. The initramfs is an Alpine unit:
+# cross_distro_deps makes it an ordinary build dependency of the Alpine
+# kernel, and has the Alpine build of it staged into the sysroot for the
+# Debian and Ubuntu kernels.
 _mc = getattr(ctx, "machine_config", None)
 _kernel = getattr(_mc, "kernel", None) if _mc != None else None
 _initramfs = getattr(_kernel, "initramfs", "") if _kernel != None else ""
+_zstd = ["zstd"] if _initramfs else []
+_fragments = ".yoe-container.cfg" + (" .yoe-init.cfg" if _initramfs else "")
 
 unit(
     name = "linux-rpi5",
@@ -19,14 +23,15 @@ unit(
     license = "GPL-2.0",
     description = "Raspberry Pi 5 kernel (BCM2712)",
     deps = ["toolchain"],
+    cross_distro_deps = {"alpine": [_initramfs]} if _initramfs else {},
     # The kernel's certs/extract-cert host tool needs OpenSSL/libcrypto
     # headers. Package name differs by backend: Alpine bundles them in
-    # openssl-dev, the apt distros split them into libssl-dev.
+    # openssl-dev, the apt distros split them into libssl-dev. zstd
+    # compresses the embedded initramfs.
     distro_deps = {
-        # zstd compresses the embedded initramfs.
-        "alpine": ["openssl-dev"] + ([_initramfs, "zstd"] if _initramfs else []),
-        "debian": ["libssl-dev"],
-        "ubuntu": ["libssl-dev"],
+        "alpine": ["openssl-dev"] + _zstd,
+        "debian": ["libssl-dev"] + _zstd,
+        "ubuntu": ["libssl-dev"] + _zstd,
     },
     container = "toolchain",
     container_arch = "target",
@@ -40,14 +45,10 @@ unit(
             # yoe-init.cfg embeds the initramfs and builds in the
             # filesystems yoe-init mounts.
             """
-fragments=".yoe-container.cfg"
-if [ -n "%s" ] && [ "$DISTRO" = alpine ]; then
-    fragments="$fragments .yoe-init.cfg"
-fi
 make ARCH=arm64 bcm2712_defconfig
-scripts/kconfig/merge_config.sh -m -O . .config $fragments
+scripts/kconfig/merge_config.sh -m -O . .config %s
 make ARCH=arm64 olddefconfig
-""" % _initramfs,
+""" % _fragments,
             # Audit the resolved .config for the CONFIG options Docker /
             # containerd / runc require. Fails fast (before the expensive
             # `make Image` step) if container.cfg drifts out of sync with

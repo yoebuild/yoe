@@ -39,6 +39,30 @@ def _has_boot_partition():
             return True
     return False
 
+def _watchdog_commands():
+    """Hand the watchdog from yoe-init to systemd on Debian and Ubuntu.
+
+    yoe-init arms the machine's watchdog and leaves it armed when it starts
+    the root filesystem's init. systemd then services the same device with
+    the same timeout. Without this, nothing services it and the board
+    resets when the timeout expires.
+    """
+    mc = getattr(ctx, "machine_config", None)
+    yoe_init = getattr(mc, "yoe_init", None) if mc != None else None
+    device = getattr(yoe_init, "watchdog", "") if yoe_init != None else ""
+    if not device:
+        return []
+    return ["""
+if [ x$DISTRO = xdebian ] || [ x$DISTRO = xubuntu ]; then
+    mkdir -p $DESTDIR/etc/systemd/system.conf.d
+    cat > $DESTDIR/etc/systemd/system.conf.d/10-yoe-init-watchdog.conf << 'WATCHDOG_EOF'
+[Manager]
+WatchdogDevice=%s
+RuntimeWatchdogSec=%d
+WATCHDOG_EOF
+fi
+""" % (device, yoe_init.watchdog_timeout_s)]
+
 def base_files(name = "base-files", users = None):
     """Creates a base filesystem skeleton unit with the given users.
 
@@ -139,6 +163,7 @@ def base_files(name = "base-files", users = None):
                     "ln -sf /run/lock $DESTDIR/var/lock",
                 ]
                 + _runlevel_commands()
+                + _watchdog_commands()
                 + users_commands(users)
                 + [
                     # Root's login shell is bash on the apt distros (the

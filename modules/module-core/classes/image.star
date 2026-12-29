@@ -175,7 +175,7 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
     # won't boot. `distro_packages` adds the per-distro exceptions: a board
     # whose bootloader genuinely varies by distro lists it there. qemu-x86_64's
     # from-source `syslinux` is Alpine-only (it installs mbr.bin into the
-    # rootfs; apt images instead pull extlinux from the glibc toolchain
+    # rootfs; apt images instead take mbr.bin from the glibc toolchain
     # container at disk-creation time), so it lives under
     # distro_packages["alpine"] and never force-resolves into an apt closure —
     # resolve_closure errors on a root the distro filter would drop.
@@ -224,12 +224,14 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
     # Distro-specific rootfs assembly. Alpine images run apk add to
     # populate the rootfs; Debian images extract each .deb's data.tar
     # then run dpkg --configure -a in the glibc toolchain container.
-    if _is_apt_distro(effective_distro):
+    # The disk image is built the same way for both; the few places the
+    # bootloader files differ are choices inside _create_disk_image.
+    apt = _is_apt_distro(effective_distro)
+    if apt:
         rootfs_fn = lambda: _assemble_debian_rootfs(resolved, hostname, timezone, locale)
-        disk_fn = lambda: _create_disk_image_debian(name, all_partitions)
     else:
         rootfs_fn = lambda: _assemble_rootfs(resolved, hostname, timezone, locale)
-        disk_fn = lambda: _create_disk_image(name, all_partitions)
+    disk_fn = lambda: _create_disk_image(name, all_partitions, apt)
 
     image_tasks = [
         task("rootfs", fn=rootfs_fn),
@@ -238,11 +240,9 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
 
     # A machine that boots through yoe-init also gets an update bundle for
     # the image, built from the same rootfs and boot files as the disk.
-    # yoe-init supports Alpine images only for now. On a machine whose kernel
-    # also builds for Debian and Ubuntu, those images mount their root
-    # filesystem directly and get no bundle.
+    # The initramfs that installs it is the same on every distro.
     yoe_init = getattr(ctx.machine_config, "yoe_init", None)
-    if yoe_init != None and all_partitions and not _is_apt_distro(effective_distro):
+    if yoe_init != None and all_partitions:
         image_tasks.append(task("update", fn=lambda: _package_update(name, version, all_partitions, yoe_init.layout)))
 
     unit(
@@ -511,83 +511,6 @@ done
 mkdir -p $DESTDIR/rootfs/etc%s
 """ % (pkg_list, extra), privileged = True)
 
-def _create_disk_image_debian(name, partitions):
-    """Disk image creator for Debian rootfs.
-
-    Mirrors _create_disk_image's structure (sparse image, sfdisk MBR,
-    per-partition mkfs, dd into the disk image) but uses the syslinux
-    files shipped in the glibc toolchain container at
-    /usr/lib/SYSLINUX/mbr.bin instead of the Alpine-style
-    /usr/share/syslinux/mbr.bin path. The Debian extlinux binary
-    (also in the glibc toolchain container) writes /boot/extlinux/ldlinux.sys
-    onto the root partition.
-
-    Requires a kernel and /boot/extlinux/extlinux.conf in the rootfs.
-    The kernel needs to be in the artifact list (e.g. linux-image-amd64
-    on x86_64 bookworm); _write_debian_extlinux_conf generates the
-    .conf below.
-    """
-    if not partitions:
-        return
-
-    # The data partition belongs to yoe-init, which apt images do not boot
-    # through yet, so leave it out as _create_disk_image does.
-    partitions = [p for p in partitions if _role(p) != "data"]
-
-    rootfs_mb = dir_size_mb("rootfs")
-    total_mb = 1
-    for p in partitions:
-        total_mb += _parse_size_mb(p.size)
-
-    img = "$DESTDIR/%s.img" % name
-    run("dd if=/dev/zero of=%s bs=1M count=0 seek=%d" % (img, total_mb))
-
-    sfdisk_lines = "label: dos\\n"
-    for i, p in enumerate(partitions):
-        size_mb = _parse_size_mb(p.size)
-        ptype = "c" if p.type == "vfat" else "83"
-        size_spec = "size=%dMiB, " % size_mb if i < len(partitions) - 1 else ""
-        bootable = ", bootable" if i == 0 else ""
-        sfdisk_lines += "%stype=%s%s\\n" % (size_spec, ptype, bootable)
-    run("printf '%s' | sfdisk %s" % (sfdisk_lines, img))
-
-    # Generate extlinux.conf in the rootfs before mkfs.ext4 -d snapshots it.
-    _write_debian_extlinux_conf()
-
-    offset = 1
-    for p in partitions:
-        size_mb = _parse_size_mb(p.size)
-        part_img = img + "." + p.label + ".part"
-        run("dd if=/dev/zero of=%s bs=1M count=0 seek=%d" % (part_img, size_mb))
-
-        if p.type == "vfat":
-            run("mkfs.vfat -n %s %s" % (p.label.upper(), part_img))
-            # Copy /boot into the FAT partition. The `ls` guard skips the
-            # copy cleanly when /boot is empty (a rootfs-only image with no
-            # kernel) — the only case the old `|| true` legitimately
-            # covered. When files *are* present, mcopy runs with no error
-            # suppression, so a real failure — above all /boot overflowing
-            # the partition — fails the build loudly instead of silently
-            # producing an image whose boot partition is missing config.txt
-            # or the kernel.
-            run("if ls $DESTDIR/rootfs/boot/* >/dev/null 2>&1; then" +
-                " mcopy -sQi %s $DESTDIR/rootfs/boot/* ::/; fi" % part_img,
-                privileged = True)
-        elif p.type == "ext4":
-            headroom_mb = 25
-            if rootfs_mb + headroom_mb > size_mb:
-                fail("\nrootfs (%d MB) won't fit in partition '%s' (%d MB) with %d MB headroom;\nincrease the partition size in your image definition" % (rootfs_mb, p.label, size_mb, headroom_mb))
-            # syslinux 6.04 (Debian bookworm) reads ext4 with extents
-            # enabled — no ^64bit/^extent stripping required.
-            run("mkfs.ext4 %s-d $DESTDIR/rootfs -L %s %s %dM" % (_ext4_features_opt(p), p.label, part_img, size_mb), privileged = True)
-
-        run("dd if=%s of=%s bs=1M seek=%d conv=notrunc" % (part_img, img, offset))
-        run("rm -f %s" % part_img)
-        offset += size_mb
-
-    if ctx.arch == "x86_64":
-        _install_syslinux_debian(img, partitions)
-
 def _write_debian_extlinux_conf():
     """Generate /boot/extlinux/extlinux.conf inside the rootfs.
 
@@ -629,41 +552,6 @@ EOF
 fi
 """ % cmdline, privileged = True)
 
-def _install_syslinux_debian(img, partitions):
-    """Install syslinux MBR + extlinux for a Debian disk image.
-
-    Reads mbr.bin from /usr/lib/SYSLINUX/ (Debian path) inside the
-    glibc toolchain container, then loop-mounts the root partition
-    and runs extlinux --install. Same loop-device pre-creation pattern
-    as _install_syslinux.
-    """
-    run("dd if=/usr/lib/SYSLINUX/mbr.bin of=%s bs=440 count=1 conv=notrunc" % img)
-
-    offset_mb = 1
-    root_size_mb = 0
-    for p in partitions:
-        size = _parse_size_mb(p.size)
-        if p.root:
-            root_size_mb = size
-            break
-        offset_mb += size
-    if root_size_mb == 0:
-        return
-
-    offset_bytes = offset_mb * 1024 * 1024
-    size_bytes = root_size_mb * 1024 * 1024
-    run("""
-set -e
-for i in $(seq 0 31); do
-    [ -b /dev/loop$i ] || mknod /dev/loop$i b 7 $i
-done
-LOOP=$(losetup --find --show --offset %d --sizelimit %d %s)
-trap 'umount /mnt/extlinux 2>/dev/null; losetup -d $LOOP 2>/dev/null' EXIT
-mkdir -p /mnt/extlinux
-mount -t ext4 $LOOP /mnt/extlinux
-extlinux --install /mnt/extlinux/boot/extlinux
-""" % (offset_bytes, size_bytes, img), privileged = True)
-
 def _ext4_features_opt(p):
     """mkfs.ext4 -O option for a partition's `features`, or "".
 
@@ -681,7 +569,14 @@ def _role(p):
 # records by disk location. An update must leave them alone.
 _BOOTLOADER_OWNED = ["extlinux/ldlinux.sys", "extlinux/ldlinux.c32"]
 
-def _create_disk_image(name, partitions):
+def _create_disk_image(name, partitions, apt):
+    """Build <name>.img from the assembled rootfs.
+
+    One implementation for every distro. `apt` selects the three places a
+    Debian or Ubuntu image differs from an Alpine one, all of them about
+    syslinux on x86: where mbr.bin comes from, whether extlinux.conf is
+    generated here, and which ext4 features the bootloader can read.
+    """
     if not partitions:
         return
 
@@ -752,6 +647,15 @@ def _create_disk_image(name, partitions):
         run("install -D -m 0644 $DESTDIR/update.pub $DESTDIR/rootfs/etc/yoe-init/keys/update.pub" +
             " && rm $DESTDIR/update.pub", privileged = True)
 
+    # extlinux.conf. A stock Debian or Ubuntu kernel installs versioned
+    # files (vmlinuz-<ver>, initrd.img-<ver>), so the configuration that
+    # names them is generated here, before mkfs.ext4 -d snapshots the
+    # rootfs. A machine with a boot partition loads a kernel yoe built,
+    # under a fixed name, and uses the file base-files installs — as every
+    # Alpine image does.
+    if apt and not has_boot:
+        _write_debian_extlinux_conf()
+
     offset = 1
     for p in partitions:
         size_mb = _parse_size_mb(p.size)
@@ -784,8 +688,9 @@ def _create_disk_image(name, partitions):
 
             # Disable ext4 features that syslinux 6.03 can't read (x86 only).
             # Not needed when syslinux reads the kernel from a boot
-            # partition instead.
-            ext4_opts = "-O ^64bit,^metadata_csum,^extent " if ctx.arch == "x86_64" and not has_boot else ""
+            # partition instead, nor on Debian and Ubuntu, whose syslinux
+            # 6.04 reads ext4 with those features enabled.
+            ext4_opts = "-O ^64bit,^metadata_csum,^extent " if ctx.arch == "x86_64" and not has_boot and not apt else ""
             ext4_opts += _ext4_features_opt(p)
             run("mkfs.ext4 %s-d $DESTDIR/rootfs -L %s %s %dM" % (ext4_opts, p.label, part_img, size_mb),
                 privileged = True)
@@ -798,12 +703,17 @@ def _create_disk_image(name, partitions):
             run("rm -f %s" % part_img)
         offset += size_mb
 
-    # Install bootloader (x86 syslinux)
+    # Install bootloader (x86 syslinux). The MBR boot code comes from the
+    # from-source syslinux unit in an Alpine rootfs, and from the glibc
+    # toolchain container on Debian and Ubuntu, where the image carries no
+    # syslinux package. The extlinux installer is the container's own
+    # either way.
     if ctx.arch == "x86_64":
+        mbr = "/usr/lib/SYSLINUX/mbr.bin" if apt else "$DESTDIR/rootfs/usr/share/syslinux/mbr.bin"
         if has_boot:
-            _install_syslinux_boot(img, partitions)
+            _install_syslinux_boot(img, partitions, mbr)
         else:
-            _install_syslinux(img, partitions)
+            _install_syslinux(img, partitions, mbr)
 
     # No post-build chown back to the host user. The point of preserving
     # per-file ownership end-to-end is that on-disk state in
@@ -814,10 +724,10 @@ def _create_disk_image(name, partitions):
     # which rm as root in the same privileged context. See
     # docs/security.md for the threat-model implications.
 
-def _install_syslinux(img, partitions):
+def _install_syslinux(img, partitions, mbr):
     """Install syslinux MBR boot code and extlinux on an x86 disk image."""
     # Write MBR boot code (first 440 bytes of mbr.bin)
-    run("dd if=$DESTDIR/rootfs/usr/share/syslinux/mbr.bin of=%s bs=440 count=1 conv=notrunc" % img)
+    run("dd if=%s of=%s bs=440 count=1 conv=notrunc" % (mbr, img))
 
     # Find the root partition offset and size
     offset_mb = 1  # MBR overhead
@@ -852,14 +762,15 @@ mount -t ext4 $LOOP /mnt/extlinux
 extlinux --install /mnt/extlinux/boot/extlinux
 """ % (offset_bytes, size_bytes, img), privileged=True)
 
-def _install_syslinux_boot(img, partitions):
+def _install_syslinux_boot(img, partitions, mbr):
     """Install syslinux on an image whose kernel lives on a FAT boot partition.
 
     The MBR boot code starts the active partition, which is the boot
     partition. extlinux installs onto it at /extlinux, next to the
-    extlinux.conf and ldlinux.c32 that were copied there from /boot.
+    extlinux.conf that was copied there from /boot, and writes ldlinux.sys
+    and ldlinux.c32 beside it.
     """
-    run("dd if=$DESTDIR/rootfs/usr/share/syslinux/mbr.bin of=%s bs=440 count=1 conv=notrunc" % img)
+    run("dd if=%s of=%s bs=440 count=1 conv=notrunc" % (mbr, img))
 
     offset_mb = 1  # MBR overhead
     boot_size_mb = 0

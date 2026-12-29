@@ -1,8 +1,7 @@
-# Raspberry Pi 5. Alpine images boot through yoe-init: the kernel carries an
-# embedded initramfs that checks the disk, installs update bundles, and
-# switches to the root filesystem through an overlay on the data partition.
-# Debian and Ubuntu images use the same boot and rootfs partitions but mount
-# the root filesystem directly. See docs/updates.md.
+# Raspberry Pi 5. Images boot through yoe-init on every distro: the kernel
+# carries an embedded initramfs that checks the disk, installs update
+# bundles, and switches to the root filesystem through an overlay on the
+# data partition. See docs/updates.md.
 machine(
     name = "raspberrypi5",
     arch = "arm64",
@@ -17,7 +16,7 @@ machine(
     serial = serial_config(baud = 115200),
     packages = ["rpi-firmware", "rpi5-config"],
     # yoe-init in the rootfs lets an application verify a bundle before it
-    # reboots.
+    # reboots. Debian and Ubuntu images do not carry it yet.
     distro_packages = {"alpine": ["yoe-init"]},
     # The image holds boot and rootfs. yoe-init creates the data partition
     # in the remaining space on first boot. An update writes the new kernel

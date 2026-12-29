@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Debian and Ubuntu images update through yoe-init.** Images for a yoe-init
+  machine now get a data partition and an update bundle on all three distros,
+  and `qemu-x86_64-yoe-init` builds Debian and Ubuntu images. The machine's
+  kernel must be one `yoe` builds, and the project must load `module-alpine`,
+  which builds the shared initramfs. See
+  [Image Updates with yoe-init](docs/updates.md).
+- **Raspberry Pi 5 Debian and Ubuntu images boot through yoe-init.** They gain
+  `/data` and whole-image updates, as Alpine images have. Reflash existing
+  Debian and Ubuntu cards once: they mount the root filesystem directly and
+  cannot install a bundle.
+- **systemd takes over the watchdog from yoe-init.** On Debian and Ubuntu images
+  for a machine with a `watchdog`, systemd services the same device with the
+  same timeout once the system starts.
+- **A unit can use another distro's build of a unit.** `cross_distro_deps` names
+  units whose output comes from a specific distro's build, such as an
+  Alpine-built initramfs embedded in a Debian kernel. See
+  [Cross-distro build dependencies](docs/distro.md#cross-distro-build-dependencies).
 - **Whole-image updates with yoe-init.** A machine can boot through
   [yoe-init](docs/updates.md), and every image built for it then comes with an
   update bundle that installs from a USB drive or from `/data/update/`. The new

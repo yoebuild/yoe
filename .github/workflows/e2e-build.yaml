@@ -16,6 +16,9 @@ name: E2E Build
 # a health command, then powers off -- catching boot/runtime regressions a
 # build alone can't. The boot runs KVM-accelerated when the runner exposes
 # /dev/kvm and falls back to slower TCG emulation otherwise.
+#
+# The x86_64-yoe-init cells build the same image for qemu-x86_64-yoe-init,
+# which boots through yoe-init. They build only.
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -36,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         distro: [alpine, debian, ubuntu]
-        arch: [x86_64, arm64]
+        arch: [x86_64, arm64, x86_64-yoe-init]
         include:
           - arch: x86_64
             runner: ubuntu-24.04
@@ -44,6 +47,15 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
             machine: qemu-arm64
+          # The same virtual hardware as qemu-x86_64, booting through
+          # yoe-init. Its kernel is built from source on every distro, and
+          # the Debian and Ubuntu cells also build the Alpine initramfs that
+          # kernel embeds. Build only: these cells skip the boot test until
+          # it covers a first boot and an update through yoe-init.
+          - arch: x86_64-yoe-init
+            runner: ubuntu-24.04
+            machine: qemu-x86_64-yoe-init
+            boot: false
 
     steps:
       - name: Checkout code
@@ -116,6 +128,7 @@ jobs:
           ls -lh "$img"
 
       - name: Install QEMU
+        if: matrix.boot != false
         run: |
           # The runner image ships no qemu-system, and `yoe run` launches
           # QEMU on the host (host networking keeps the guest SSH forward on
@@ -132,5 +145,6 @@ jobs:
           [ -e /dev/kvm ] && sudo chmod 666 /dev/kvm || true
 
       - name: Boot test dev-image
+        if: matrix.boot != false
         working-directory: testdata/e2e-project
         run: ../../yoe run --boot-test --timeout 5m --distro ${{ matrix.distro }} --machine ${{ matrix.machine }} dev-image

@@ -19,10 +19,21 @@ import (
 type DAG struct {
 	Nodes map[string]*Node
 
-	proj     *yoestar.Project // source of project-level hash inputs
 	order    []string
 	orderErr error
 	sorted   bool
+
+	// proj and distro are what BuildDAG was called with, kept so the
+	// graph of another distro can be built on first need (CrossDAG).
+	// proj also supplies the project-level hash inputs.
+	proj   *yoestar.Project
+	distro string
+	cross  map[string]*crossDAG
+}
+
+type crossDAG struct {
+	dag *DAG
+	err error
 }
 
 // Node represents a unit in the dependency graph.
@@ -30,6 +41,10 @@ type Node struct {
 	Unit  *yoestar.Unit
 	Deps  []string // build-time dependency names
 	Rdeps []string // reverse dependencies (computed)
+	// Cross lists the units this one needs from another distro's build
+	// (cross_distro_deps). They are not nodes of this graph: each lives
+	// in the graph CrossDAG returns for its distro.
+	Cross []yoestar.CrossDep
 }
 
 // BuildDAG constructs a dependency graph from a loaded project. When
@@ -41,7 +56,7 @@ type Node struct {
 // in the catalog at most once, and the DAG passes them through; the
 // build executor's per-name filter restricts what actually builds.
 func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
-	dag := &DAG{Nodes: make(map[string]*Node), proj: proj}
+	dag := &DAG{Nodes: make(map[string]*Node), proj: proj, distro: effectiveDistro}
 
 	// Pick the unit source. Per-distro view when distro is known —
 	// the closure walker's resolution has already settled — so
@@ -121,10 +136,19 @@ func BuildDAG(proj *yoestar.Project, effectiveDistro string) (*DAG, error) {
 		if unit.Class != "image" {
 			deps = appendRuntimeClosureOfDeps(deps, units, name, resolveDistro)
 		}
-		dag.Nodes[name] = &Node{
+		node := &Node{
 			Unit: unit,
 			Deps: resolveDeps(deps, proj, resolveDistro),
 		}
+		// Only a build with a known consuming distro has "another"
+		// distro to depend on.
+		for _, c := range unit.CrossDepsFor(effectiveDistro) {
+			if r := proj.ResolveProvidesForDistro(c.Unit, c.Distro); r != "" {
+				c.Unit = r
+			}
+			node.Cross = append(node.Cross, c)
+		}
+		dag.Nodes[name] = node
 	}
 
 	// Validate that all dependencies exist and compute reverse deps.
@@ -393,4 +417,95 @@ func (d *DAG) RdepsOf(name string) ([]string, error) {
 	walk(name)
 	sort.Strings(result)
 	return result, nil
+}
+
+// CrossDAG returns the dependency graph of another distro's build, for
+// resolving this graph's cross-distro dependencies. It is built on first
+// need and reused; like TopologicalSort it is not safe for concurrent
+// first use, so callers resolve it before starting workers.
+func (d *DAG) CrossDAG(distro string) (*DAG, error) {
+	if c, ok := d.cross[distro]; ok {
+		return c.dag, c.err
+	}
+	if d.cross == nil {
+		d.cross = map[string]*crossDAG{}
+	}
+	c := &crossDAG{}
+	if d.proj == nil {
+		c.err = fmt.Errorf("no project to resolve distro %q from", distro)
+	} else {
+		c.dag, c.err = BuildDAG(d.proj, distro)
+	}
+	d.cross[distro] = c
+	return c.dag, c.err
+}
+
+// CrossDistros returns the sorted set of other distros that units in
+// names depend on. An empty names means every unit in the graph.
+func (d *DAG) CrossDistros(names []string) []string {
+	seen := map[string]bool{}
+	add := func(n *Node) {
+		for _, c := range n.Cross {
+			seen[c.Distro] = true
+		}
+	}
+	if len(names) == 0 {
+		for _, n := range d.Nodes {
+			add(n)
+		}
+	} else {
+		for _, name := range names {
+			if n, ok := d.Nodes[name]; ok {
+				add(n)
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for dist := range seen {
+		out = append(out, dist)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// CheckCross verifies that every cross-distro dependency of unit name can
+// be built: the other distro's graph has the target, everything the
+// target needs is there too, and nothing it needs depends on a third
+// distro in turn.
+//
+// The second check exists because a per-distro graph drops a dependency
+// it has no unit for. That is right for an untagged unit no image of the
+// distro uses, and wrong here, where it would leave the target to fail
+// in the middle of its build for want of a package. The usual cause is a
+// project that does not load the other distro's module.
+func (d *DAG) CheckCross(name string) error {
+	node, ok := d.Nodes[name]
+	if !ok {
+		return nil
+	}
+	for _, c := range node.Cross {
+		what := fmt.Sprintf("%s needs %s from %s", name, c.Unit, c.Distro)
+		hint := fmt.Sprintf("add module-%s to the project", c.Distro)
+		cdag, err := d.CrossDAG(c.Distro)
+		if err != nil {
+			return fmt.Errorf("%s: %w", what, err)
+		}
+		if _, ok := cdag.Nodes[c.Unit]; !ok {
+			return fmt.Errorf("%s, which has no unit of that name; %s", what, hint)
+		}
+		for _, dep := range append(cdag.TransitiveDeps(c.Unit), c.Unit) {
+			n := cdag.Nodes[dep]
+			if len(n.Cross) > 0 {
+				return fmt.Errorf("%s, but %s there needs %s from %s in turn; cross-distro dependencies go one level deep",
+					what, dep, n.Cross[0].Unit, n.Cross[0].Distro)
+			}
+			for _, want := range resolveDeps(n.Unit.DepsForDistro(c.Distro), d.proj, c.Distro) {
+				if _, ok := cdag.Nodes[want]; !ok {
+					return fmt.Errorf("%s, but %s there depends on %q, which %s does not provide; %s",
+						what, dep, want, c.Distro, hint)
+				}
+			}
+		}
+	}
+	return nil
 }

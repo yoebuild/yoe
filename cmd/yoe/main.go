@@ -841,7 +841,7 @@ func cmdDesc(args []string) {
 		Arch:      arch,
 		Machine:   machine,
 		Distro:    distro,
-		SrcInputs: build.SrcInputsFn(dir, arch, machine, distro),
+		SrcInputs: build.SrcInputsFn(dir, arch, machine),
 	}); err != nil {
 		fail("Error: %v", err)
 	}

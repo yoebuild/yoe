@@ -314,6 +314,7 @@ var unitFields = []struct {
 	{"runtime_deps", func(u *Unit, kw []starlark.Tuple) { u.RuntimeDeps = kwStringList(kw, "runtime_deps") }},
 	{"distro_deps", func(u *Unit, kw []starlark.Tuple) { u.DistroDeps = kwStringListMap(kw, "distro_deps") }},
 	{"distro_runtime_deps", func(u *Unit, kw []starlark.Tuple) { u.DistroRuntimeDeps = kwStringListMap(kw, "distro_runtime_deps") }},
+	{"cross_distro_deps", func(u *Unit, kw []starlark.Tuple) { u.CrossDistroDeps = kwStringListMap(kw, "cross_distro_deps") }},
 	{"container", func(u *Unit, kw []starlark.Tuple) { u.Container = kwString(kw, "container") }},
 	{"container_arch", func(u *Unit, kw []starlark.Tuple) { u.ContainerArch = kwString(kw, "container_arch") }},
 	{"sandbox", func(u *Unit, kw []starlark.Tuple) { u.Sandbox = kwBool(kw, "sandbox") }},

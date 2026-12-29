@@ -11,12 +11,31 @@ exactly an image that was built and tested. This complements
 [on-device package management](on-device-apk.md), which changes single packages
 on a running system.
 
-Today this works for Alpine images. The `qemu-x86_64-yoe-init` machine is the
-reference, and [`raspberrypi5`](machine-rpi.md) uses it on hardware. Signed
-bundles, blank-disk provisioning, GPT disks, hooks, the splash screen, and the
-watchdog have run under QEMU only so far. When a machine's kernel also builds
-for Debian and Ubuntu, those images mount their root filesystem directly and get
-no update bundle.
+This works for Alpine, Debian, and Ubuntu images. The `qemu-x86_64-yoe-init`
+machine is the reference, and [`raspberrypi5`](machine-rpi.md) uses it on
+hardware. Signed bundles, blank-disk provisioning, GPT disks, hooks, the splash
+screen, and the watchdog have run under QEMU only so far.
+
+The machine's kernel must be one `yoe` builds from source, because the initramfs
+is built into it. A stock distro kernel (`linux-image-*`) cannot carry it.
+
+## One initramfs for every distro
+
+The initramfs is the same on all three distros: an Alpine build that holds
+yoe-init, busybox, and the filesystem tools. yoe-init removes it from memory
+before it starts the installed system, so it never shares a process with the
+root filesystem's libc, and every distro gets the same boot and update behavior.
+
+A Debian or Ubuntu project therefore also loads `module-alpine`. When it builds
+the kernel, `yoe` first builds the initramfs as an Alpine build, then embeds
+that archive in the Debian or Ubuntu kernel. The kernel unit states this with
+[`cross_distro_deps`](distro.md#cross-distro-build-dependencies). Without
+`module-alpine` the build stops with a message that names it.
+
+Alpine images carry the `yoe-init` program in the root filesystem too, so an
+application can run `yoe-init verify <bundle>` before it reboots into an update.
+Debian and Ubuntu images do not; the initramfs still verifies every bundle
+before it installs it.
 
 ## What a machine declares
 
@@ -25,7 +44,7 @@ machine(
     name = "qemu-x86_64-yoe-init",
     arch = "x86_64",
     kernel = kernel(
-        distro_unit = {"alpine": "linux"},
+        distro_unit = {"alpine": "linux", "debian": "linux", "ubuntu": "linux"},
         provides = "linux",
         defconfig = "x86_64_defconfig",
         cmdline = "console=ttyS0",
@@ -208,6 +227,29 @@ while the rescue shell is open.
 
 The kernel needs the driver for the board's watchdog built in.
 
+On Debian and Ubuntu images systemd takes over: the image sets systemd's
+`WatchdogDevice` and `RuntimeWatchdogSec` to the same device and timeout, with
+no further configuration. On Alpine images the application or a watchdog daemon
+services the device.
+
+## What an update keeps
+
+An update replaces the root filesystem and resets the overlay, so only the data
+partition carries over. Keep anything that must persist under `/data`.
+
+Two things that identify a unit live in the overlay today and so change with
+each update:
+
+- **Machine ID** on Debian and Ubuntu. systemd creates `/etc/machine-id` on
+  first boot, and anything derived from it, such as a DHCP client identifier,
+  changes when it does.
+- **SSH host keys.** Alpine images generate new keys on the first boot after an
+  update. Debian and Ubuntu images return to the keys built into the new image,
+  which every unit running that image shares.
+
+For SSH, an image can keep the same keys across updates by pointing sshd's
+`HostKey` settings at files under `/data`.
+
 ## Trying an update in QEMU
 
 ```sh
@@ -226,6 +268,9 @@ yoe run base-image --machine qemu-x86_64-yoe-init --keep-disk \
 The console shows yoe-init verify and install the bundle, then start the new
 system. Running the last command again shows the bundle skipped, because that
 version is already installed.
+
+For a Debian or Ubuntu image, add `--distro debian` or `--distro ubuntu` to the
+build commands, and use `build/debian/` or `build/ubuntu/` in the bundle path.
 
 `--keep-disk` keeps the disk from the earlier run; without it, `yoe run` starts
 from the newly built image. `--usb` attaches a disk image as a USB drive and may

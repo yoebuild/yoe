@@ -396,6 +396,25 @@ unit(
 )
 ```
 
+A unit that builds for more than one distro can vary its dependencies by distro
+with `distro_deps` and `distro_runtime_deps`, and can take another distro's
+build of a unit as a build input with `cross_distro_deps`:
+
+```python
+unit(
+    name = "linux",
+    deps = ["toolchain"],
+    distro_deps = {
+        "alpine": ["openssl-dev"],
+        "debian": ["libssl-dev"],
+    },
+    # The initramfs is built on Alpine and embedded on every distro.
+    cross_distro_deps = {"alpine": ["yoe-initramfs"]},
+)
+```
+
+[Distros](distro.md) describes all three.
+
 ### Source mirrors
 
 Some upstreams publish through a redirector that forwards each request to one of

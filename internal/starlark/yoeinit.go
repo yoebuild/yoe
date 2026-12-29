@@ -50,7 +50,8 @@ type YoeInitConfig struct {
 	// Watchdog is the watchdog device yoe-init arms and services, such as
 	// "/dev/watchdog0". Empty leaves the watchdog alone.
 	Watchdog string
-	// WatchdogTimeoutS is the watchdog timeout.
+	// WatchdogTimeoutS is the watchdog timeout. Zero leaves yoe-init's
+	// default, DefaultWatchdogTimeoutS.
 	WatchdogTimeoutS int
 	// Splash turns the splash screen on or off. nil leaves yoe-init's
 	// default, which is on.
@@ -395,4 +396,17 @@ func updateKeyID(projectDir, signingKey string) string {
 	}
 	sum := sha256.Sum256(key.Public().(ed25519.PublicKey))
 	return fmt.Sprintf("%x", sum[:8])
+}
+
+// DefaultWatchdogTimeoutS is the watchdog timeout yoe-init uses when the
+// machine sets a watchdog device without a timeout.
+const DefaultWatchdogTimeoutS = 60
+
+// EffectiveWatchdogTimeoutS is the timeout the watchdog runs with: the
+// configured value, or yoe-init's default.
+func (c *YoeInitConfig) EffectiveWatchdogTimeoutS() int {
+	if c.WatchdogTimeoutS != 0 {
+		return c.WatchdogTimeoutS
+	}
+	return DefaultWatchdogTimeoutS
 }

@@ -1,6 +1,5 @@
-# On a yoe-init machine, Alpine images get no root=: yoe-init, embedded in the
-# kernel, finds the root filesystem from its own configuration. Debian and
-# Ubuntu images mount it directly.
+# On a yoe-init machine there is no root=: yoe-init, embedded in the kernel,
+# finds the root filesystem from its own configuration.
 _mc = getattr(ctx, "machine_config", None)
 _yoe_init = getattr(_mc, "yoe_init", None) if _mc != None else None
 
@@ -31,13 +30,9 @@ disable_splash=1
 dtparam=nvme
 EOF
 """,
-            """
-cmdline="console=ttyAMA0,115200"
-if [ "%s" != yes ] || [ "$DISTRO" != alpine ]; then
-    cmdline="$cmdline root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw"
-fi
-echo "$cmdline" > $DESTDIR/boot/cmdline.txt
-""" % ("yes" if _yoe_init != None else "no"),
+            "echo '%s' > $DESTDIR/boot/cmdline.txt" % (
+                "console=ttyAMA0,115200" if _yoe_init != None else "console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw"
+            ),
         ]),
     ],
 )

@@ -4,8 +4,8 @@
 through the `raspberrypi4` and `raspberrypi5` machines. Both target the 64-bit
 application cores and share the same firmware unit and the same config-file
 mechanism. They differ in which kernel image and DTB land on the boot partition,
-and in how Alpine images boot: the Pi 5 boots through [yoe-init](updates.md),
-which adds a data partition and whole-image updates.
+and in how images boot: the Pi 5 boots through [yoe-init](updates.md), which
+adds a data partition and whole-image updates.
 
 Machine descriptors:
 
@@ -291,8 +291,8 @@ RPi5, Debian/Ubuntu:  console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4
   output appears. (The BCM2712 also has a separate dedicated debug UART that
   enumerates as `ttyAMA10`; that is _not_ the GPIO-header console.)
 - The root filesystem is `/dev/mmcblk0p2`, the second partition on the SD card.
-  Alpine images on the Pi 5 need no `root=`, because yoe-init finds the
-  partition from the machine definition.
+  Images on the Pi 5 need no `root=`, because yoe-init finds the partition from
+  the machine definition.
 
 ## Image assembly
 
@@ -351,8 +351,8 @@ FAT partition off the MMC. Linux uses partition 2 as `/`.
 
 ## Data partition and updates on the Pi 5
 
-Alpine images for `raspberrypi5` boot through [yoe-init](updates.md), which is
-built into the kernel:
+Images for `raspberrypi5` boot through [yoe-init](updates.md), which is built
+into the kernel, on Alpine, Debian, and Ubuntu:
 
 - **First boot** creates and formats the data partition in the space left on the
   card, so one image fits any card size.
@@ -366,11 +366,9 @@ built into the kernel:
 - **`/boot`** is mounted read-only. Kernel changes arrive through an image
   update.
 
-Debian and Ubuntu images boot the root filesystem directly. They have no data
-partition and no update bundle, because yoe-init supports Alpine images only
-today.
-
-Cards flashed with the earlier two-partition layout need to be reflashed.
+Cards flashed with the earlier two-partition layout need to be reflashed. So do
+Debian and Ubuntu cards flashed before those images booted through yoe-init:
+they mount the root filesystem directly and cannot install a bundle.
 
 Docker cannot use its overlay storage on the overlay root filesystem. On images
 that run Docker, set the Docker and containerd data directories to locations
@@ -418,7 +416,7 @@ on the boot partition instead.
 - `rpi4-config` vs `rpi5-config` (kernel image name in `config.txt`, KMS overlay
   variant, serial console device).
 - The machine descriptor (which kernel unit to use, which config unit).
-- yoe-init and the data partition, on Pi 5 Alpine images.
+- yoe-init and the data partition, on the Pi 5.
 
 If you're adding a Raspberry Pi 3 or Pi Zero 2 W, the work is mostly mechanical:
 clone the per-board kernel + config unit, swap defconfig and DTB names, and add

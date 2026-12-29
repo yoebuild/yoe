@@ -266,6 +266,33 @@ func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDi
 			}
 		}
 	}
+	// Cross-distro dependencies: stage the named unit's own output from
+	// the other distro's build tree, and nothing it depends on, so no
+	// library or header from that distro's libc reaches this sysroot.
+	// The nested build ran before this unit was scheduled, so a missing
+	// stage directory means the target staged nothing — an error, since
+	// the consumer asked for its output.
+	if node, ok := dag.Nodes[unit]; ok {
+		for _, c := range node.Cross {
+			cdag, err := dag.CrossDAG(c.Distro)
+			if err != nil {
+				return fmt.Errorf("resolving %s from %s: %w", c.Unit, c.Distro, err)
+			}
+			cnode, ok := cdag.Nodes[c.Unit]
+			if !ok {
+				return fmt.Errorf("%s needs %s from %s, which has no unit of that name", unit, c.Unit, c.Distro)
+			}
+			stageDir := filepath.Join(UnitBuildDir(projectDir, ScopeDir(cnode.Unit, arch, machine), c.Unit, c.Distro), "sysroot-stage")
+			if _, err := os.Stat(stageDir); err != nil {
+				return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", unit, c.Unit, c.Distro, err)
+			}
+			if err := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
+				if err := exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
+					return fmt.Errorf("merging sysroot from %s (%s): %w", c.Unit, c.Distro, err)
+				}
+			}
+		}
+	}
 	return nil
 }
 

@@ -10,6 +10,12 @@
 #
 # Registered only for machines that set yoe_init, since the archive carries
 # that machine's configuration.
+#
+# The unit is an Alpine unit on every project: Zig, which yoe-init builds
+# with, comes from the Alpine feed, and yoe-init removes the initramfs
+# before it starts the installed system, so the archive's libc never meets
+# the root filesystem's. A Debian or Ubuntu kernel embeds this same archive
+# through cross_distro_deps.
 
 _mc = getattr(ctx, "machine_config", None)
 _yoe_init = getattr(_mc, "yoe_init", None) if _mc != None else None
@@ -83,6 +89,7 @@ def _register():
         name = "yoe-initramfs",
         version = "1.0.0",
         scope = "machine",
+        distro = "alpine",
         license = "Apache-2.0",
         description = "Initramfs that boots the machine through yoe-init",
         deps = ["toolchain", "yoe-init"],

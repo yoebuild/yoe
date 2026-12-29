@@ -716,10 +716,21 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// distro via --distro or per-image resolution, so every distro any
 	// image targets must be pre-materialized regardless of which variant
 	// won the bare name.
+	//
+	// A unit with cross_distro_deps needs the named distro's build of
+	// those units, so that distro's feed-only build deps must be
+	// materialized too — otherwise a Debian-only project would find
+	// busybox or zig missing from the Alpine view its initramfs builds
+	// in. Units set the field only when it applies (the kernel sets it
+	// only on a machine that embeds an initramfs), so other projects do
+	// not walk another distro here.
 	for _, byName := range eng.UnitsByModule() {
 		for _, u := range byName {
 			if u.Class == "image" && u.Distro != "" {
 				distroSet[u.Distro] = struct{}{}
+			}
+			for d := range u.CrossDistroDeps {
+				distroSet[d] = struct{}{}
 			}
 		}
 	}
@@ -1324,6 +1335,11 @@ func buildMachineConfigStruct(m *Machine) *starlarkstruct.Struct {
 			"hooks":       hooks,
 			"logo":        starlark.String(m.YoeInit.Logo),
 			"assets_hash": starlark.String(m.YoeInit.AssetsHash),
+			// The watchdog yoe-init arms and hands to the root
+			// filesystem's init, which keeps servicing the same device
+			// with the same timeout. Empty when none is configured.
+			"watchdog":           starlark.String(m.YoeInit.Watchdog),
+			"watchdog_timeout_s": starlark.MakeInt(m.YoeInit.EffectiveWatchdogTimeoutS()),
 		})
 	}
 	return starlarkstruct.FromStringDict(starlark.String("machine_config"), machineDict)
