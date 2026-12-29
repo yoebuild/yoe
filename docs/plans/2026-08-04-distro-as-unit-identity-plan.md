@@ -403,7 +403,7 @@ the all-distros view, where both rows are on screen at once.
 
 ### Keyed catalog
 
-#### Step 9: One keyed catalog
+#### Step 9: One keyed catalog (done)
 
 Collapse `Engine.units`, `Engine.unitsByModule`, `Project.UnitsByModule`, and
 `Project.DistroViews` into one structure keyed by `UnitKey` and owned by the

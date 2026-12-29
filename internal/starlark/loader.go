@@ -494,22 +494,15 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// multiple virtual names (apk-style); each is registered independently
 	// with the same module-priority conflict rules.
 	//
-	// Iterate units in a stable, name-sorted order. eng.Units() is a map,
-	// and the conflict rule below is "first registered wins" among
-	// same-module claimants of a virtual. Ranging the map directly made
-	// that winner depend on Go's randomized map iteration, so a virtual
-	// like `ifupdown-any` (claimed by ifupdown-ng, busybox-ifupdown, and
-	// openrc in the same module) resolved to a different unit run-to-run,
-	// silently changing every image's runtime closure and churning the
-	// build cache. Sorting makes the resolution reproducible.
-	unitsByName := eng.Units()
-	sortedUnitNames := make([]string, 0, len(unitsByName))
-	for name := range unitsByName {
-		sortedUnitNames = append(sortedUnitNames, name)
-	}
-	sort.Strings(sortedUnitNames)
-	for _, uname := range sortedUnitNames {
-		u := unitsByName[uname]
+	// Iterate names in sorted order: the conflict rule below is "first
+	// registered wins" among same-module claimants of a virtual, so the
+	// order decides which unit a virtual like `ifupdown-any` (claimed by
+	// ifupdown-ng, busybox-ifupdown, and openrc in the same module)
+	// resolves to, and with it every image's runtime closure. Each name
+	// contributes the definition that holds it project-wide.
+	cat := eng.Catalog()
+	for _, uname := range cat.Names() {
+		u := cat.primary(uname)
 		for _, virt := range u.Provides {
 			if virt == "" {
 				continue
@@ -517,7 +510,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 			if existing, found, _ := provides.Get(starlark.String(virt)); found {
 				existingName := string(existing.(starlark.String))
 				// Look up the existing unit to compare module priority.
-				existingUnit := eng.Units()[existingName]
+				existingUnit := cat.primary(existingName)
 				// Two units providing the same virtual but with different
 				// Distro tags are not a collision per R21a — each is
 				// visible only to its own distro's closure, and the
@@ -581,31 +574,12 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	}
 
 	proj.Machines = eng.Machines()
-	proj.UnitsByModule = eng.UnitsByModule()
 	proj.ResolvedModules = resolvedForProject
 	proj.Diagnostics.Shadows = eng.Shadows()
 
-	// Synthetic modules (alpine_feed, apt_feed): rank strictly below
-	// every real module per R5. Assign Priority in registration order so
-	// the first-registered synthetic outranks later ones, mirroring the
-	// real-module "last-wins among modules" convention (1..N): synthetic
-	// indices live below 1 (0, -1, -2, ...) so the existing higher-wins
-	// comparison still routes correctly. Priorities are negative because
-	// the lowest valid real-module index is 1; using zero or negative
-	// values keeps the relative ordering "any real module wins over any
-	// synthetic" trivially true without coupling to the project-root
-	// index value.
-	synths := eng.SyntheticModules()
-	if len(synths) > 0 {
-		for i, sm := range synths {
-			// First-registered gets the highest synthetic priority (0),
-			// last-registered the lowest. This matches the existing
-			// real-module "later-declared wins" tiebreak but keeps every
-			// synthetic strictly below every real module.
-			sm.Priority = -i
-		}
-		proj.SyntheticModules = synths
-	}
+	// Feeds rank strictly below every real module; their priorities
+	// were assigned when they registered.
+	proj.SyntheticModules = eng.SyntheticModules()
 
 	// Re-mirror the Starlark ctx.provides dict onto the Go side. The
 	// pre-image-phase mirror above seeded proj.Provides so the closure
@@ -691,9 +665,7 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// debian closures needs each dep materialized in each distro
 	// context, because the synthetic feed for that distro is the
 	// only thing that can satisfy alpine vs debian package names
-	// (e.g. py3-setuptools vs python3-setuptools). Without this, the
-	// first walk wins eng.units[name] for one distro and the other
-	// distro's BuildDAG silently drops the dep as missing.
+	// (e.g. py3-setuptools vs python3-setuptools).
 	distroSet := map[Environment]struct{}{}
 	if proj := eng.Project(); proj != nil {
 		if proj.DefaultEnvironment != "" {
@@ -703,19 +675,13 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 			distroSet[proj.DefaultEnvironmentOverride] = struct{}{}
 		}
 	}
-	// Scan every image variant in the per-module catalog, not just the
-	// bare-name winners in eng.Units(): when two modules define the same
-	// image name under different distros (module-debian and module-ubuntu
-	// both ship base-image/dev-image/ssh-image), only the higher-priority
-	// module's variant survives in eng.units. Deriving distroSet from the
-	// shadowed map would drop the losing distro entirely, so this
-	// fixpoint never materializes its feed-only build deps (e.g. a source
-	// unit's distro_deps["debian"] = ["zlib1g-dev"]). The dep then
-	// resolves to nothing at BuildDAG time and is silently dropped,
-	// leaving an empty sysroot. A build can still select the shadowed
-	// distro via --distro or per-image resolution, so every distro any
-	// image targets must be pre-materialized regardless of which variant
-	// won the bare name.
+	// Scan every definition of every image, not one per name: when two
+	// modules define the same image name under different distros
+	// (module-debian and module-ubuntu both ship base-image, dev-image,
+	// ssh-image), each distro counts. A build can select any of them via
+	// --distro or a qualified target, so every distro an image targets
+	// needs its feed-only build deps (e.g. a source unit's
+	// distro_deps["debian"] = ["zlib1g-dev"]) materialized.
 	//
 	// A unit with output_deps needs the named distro's build of
 	// those units, so that distro's feed-only build deps must be
@@ -724,31 +690,25 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// in. Units set the field only when it applies (the kernel sets it
 	// only on a machine that embeds an initramfs), so other projects do
 	// not walk another distro here.
-	for _, byName := range eng.UnitsByModule() {
-		for _, u := range byName {
-			if u.Class == "image" && u.Environment.Decided() {
-				distroSet[u.Environment] = struct{}{}
-			}
-			for d := range u.OutputDeps {
-				distroSet[Environment(d)] = struct{}{}
-			}
+	for _, u := range cat.Definitions() {
+		if u.Class == "image" && u.Environment.Decided() {
+			distroSet[u.Environment] = struct{}{}
+		}
+		for d := range u.OutputDeps {
+			distroSet[Environment(d)] = struct{}{}
 		}
 	}
 	for {
 		added := 0
 		for d := range distroSet {
-			for name := range eng.Units() {
-				// Resolve the variant of `name` that this distro actually
-				// sees, not whichever cross-distro variant happens to
-				// occupy the flat per-name map. A name like "python3" can
-				// have a real module-alpine unit AND a synthetic apt unit;
-				// eng.Units()[name] holds only one (e.g. the alpine one),
-				// so using it directly would skip the debian variant's
-				// runtime closure entirely (python3 → python3.13 →
-				// python3-minimal never materialize, leaving an interpreter-
-				// less sysroot). findVisibleByName returns the per-distro
-				// variant from the module catalog.
-				unit := eng.findVisibleByName(name, d)
+			for _, name := range cat.Names() {
+				// Take the definition of `name` this distro sees. A name
+				// like "python3" can have a module-alpine unit and a
+				// Debian feed unit; walking only one of them would skip
+				// the other distro's runtime closure entirely (python3 →
+				// python3.13 → python3-minimal never materialize, leaving
+				// a sysroot with no interpreter).
+				unit := cat.highest(UnitKey{Environment: d, Name: name})
 				if unit == nil {
 					continue
 				}
@@ -765,10 +725,10 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 				edges := append(append([]string{}, unit.DepsForDistro(d)...), unit.RuntimeDepsForDistro(d)...)
 				for _, dep := range edges {
 					resolved := eng.resolveProvidesForDistro(dep, d)
-					if eng.findVisibleByName(resolved, d) != nil {
+					if cat.highest(UnitKey{Environment: d, Name: resolved}) != nil {
 						continue
 					}
-					u, err := eng.lookupOrMaterialize(resolved, d)
+					u, err := eng.lookup(resolved, d)
 					if err != nil {
 						return nil, fmt.Errorf("materializing dep %q of unit %q (distro %q): %w", dep, name, d, err)
 					}
@@ -793,21 +753,6 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 		return nil, err
 	}
 
-	// Refresh UnitsByModule after the build-time dep fixpoint may
-	// have materialized additional synthetic units. The eng map is
-	// the source of truth; reassign so proj.UnitsByModule reflects
-	// every materialization that happened during this load.
-	proj.UnitsByModule = eng.UnitsByModule()
-
-	// Build the per-distro views (R14b). Each consuming image's
-	// effective distro gets its own pre-resolved [name → *Unit] map
-	// so closure-walk and BuildDAG lookups are O(1) without
-	// re-running prefer_modules + module-priority + R21a visibility
-	// on every probe. Cross-distro same-name collisions resolve here
-	// once, not on every closure walk.
-	proj.DistroViews = buildDistroViews(proj)
-	proj.ProvidesViews = buildProvidesViews(proj)
-
 	// local.star's image override, applied last because it names a
 	// unit and the catalog only exists now. Every load path goes
 	// through here — the CLI at startup, and the TUI whenever a new
@@ -815,152 +760,11 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	// image survives a reload instead of snapping back to
 	// PROJECT.star's default. A name no unit answers to is left for
 	// the caller to report; the committed default stays in place.
-	if localOv.Image != "" && proj.AnyUnit(localOv.Image) != nil {
+	if localOv.Image != "" && len(proj.Definitions(localOv.Image)) > 0 {
 		proj.Defaults.Image = localOv.Image
 	}
 
 	return proj, nil
-}
-
-// buildDistroViews precomputes a per-distro resolved [name → *Unit]
-// map from UnitsByModule. For each (name, distro) pair, applies:
-//
-//  1. prefer_modules[distro][name] pin (if set and the pinned module
-//     has a visible unit for this name) — pin wins.
-//  2. Module priority: highest-priority module's unit visible to the
-//     distro wins. Untagged units are visible to every distro; tagged
-//     units only their own.
-//
-// A distro is included in the result if any unit in UnitsByModule is
-// either untagged or tagged for that distro. The project's
-// DefaultEnvironment and DefaultEnvironmentOverride are also included so
-// callers can rely on those keys existing even if no unit references
-// the distro yet.
-func buildDistroViews(proj *Project) map[Environment]map[string]*Unit {
-	if proj == nil {
-		return nil
-	}
-	// Collect every distinct distro seen across registered units, plus
-	// the project-level fallbacks.
-	distros := map[Environment]struct{}{}
-	if proj.DefaultEnvironment != "" {
-		distros[proj.DefaultEnvironment] = struct{}{}
-	}
-	if proj.DefaultEnvironmentOverride != "" {
-		distros[proj.DefaultEnvironmentOverride] = struct{}{}
-	}
-	for d := range proj.PreferModules {
-		distros[d] = struct{}{}
-	}
-	allNames := map[string]struct{}{}
-	for _, byName := range proj.UnitsByModule {
-		for name, u := range byName {
-			allNames[name] = struct{}{}
-			if u.Environment.Decided() {
-				distros[u.Environment] = struct{}{}
-			}
-		}
-	}
-
-	views := make(map[Environment]map[string]*Unit, len(distros))
-	for distro := range distros {
-		view := make(map[string]*Unit, len(allNames))
-		for name := range allNames {
-			if u := resolveForDistro(proj, distro, name); u != nil {
-				view[name] = u
-			}
-		}
-		views[distro] = view
-	}
-	return views
-}
-
-// buildProvidesViews indexes, per distro, which unit satisfies each
-// virtual name a distro-tagged unit declares.
-//
-// ResolveProvidesForDistro answered this by scanning every unit in every
-// module, on essentially every dependency resolution — so a project with
-// a Debian feed paid a full-catalog walk per dep edge. The answer only
-// depends on what is registered, which stops changing once loading
-// finishes, so it is computed once here alongside DistroViews and shares
-// that memo's lifetime: valid for the loaded project, and rebuilt with
-// it on reload.
-//
-// Only tagged units are indexed. An untagged unit's provides serve every
-// distro and already live in the global proj.Provides table, which the
-// lookup falls through to.
-func buildProvidesViews(proj *Project) map[Environment]map[string]string {
-	if proj == nil {
-		return nil
-	}
-	views := map[Environment]map[string]string{}
-	for _, byName := range proj.UnitsByModule {
-		for _, u := range byName {
-			if !u.Environment.Decided() || len(u.Provides) == 0 {
-				continue
-			}
-			view := views[u.Environment]
-			if view == nil {
-				view = map[string]string{}
-				views[u.Environment] = view
-			}
-			for _, v := range u.Provides {
-				if v == "" {
-					continue
-				}
-				// First registration wins, matching the order-dependent
-				// behavior of the scan this replaces.
-				if _, taken := view[v]; !taken {
-					view[v] = u.Name
-				}
-			}
-		}
-	}
-	return views
-}
-
-// resolveForDistro picks the right unit for (distro, name) from
-// UnitsByModule. Applies prefer_modules pins first, then falls back
-// to module priority (highest ModuleIndex wins) + R21a visibility.
-// Returns nil when no candidate exists.
-func resolveForDistro(proj *Project, distro Environment, name string) *Unit {
-	// Pin check.
-	if pins, ok := proj.PreferModules[distro]; ok {
-		if pinned, ok := pins[name]; ok && pinned != "" {
-			if byName, ok := proj.UnitsByModule[pinned]; ok {
-				if u, ok := byName[name]; ok && unitVisibleToDistro(u, distro) {
-					return u
-				}
-			}
-		}
-	}
-	// Default: highest-priority module's unit visible to distro.
-	var best *Unit
-	for _, byName := range proj.UnitsByModule {
-		u, ok := byName[name]
-		if !ok {
-			continue
-		}
-		if !unitVisibleToDistro(u, distro) {
-			continue
-		}
-		if best == nil || u.ModuleIndex > best.ModuleIndex {
-			best = u
-		}
-	}
-	return best
-}
-
-// unitVisibleToDistro mirrors the closure walker's visibleToDistro
-// for use from buildDistroViews (which is in the same package but
-// can't import a private walker helper without rearranging).
-// Untagged units are visible to every distro; tagged units only
-// their own.
-func unitVisibleToDistro(u *Unit, distro Environment) bool {
-	if u == nil {
-		return false
-	}
-	return u.Environment.Serves(distro)
 }
 
 // validatePreferModules walks proj.PreferModules and errors when a

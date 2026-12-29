@@ -532,11 +532,11 @@ for services the maintainer wants exposed at boot. The internal Go support —
 `internal/feeds/debian` — is parallel by design: each distro has its own
 format-named parser, its own materializer, its own update-feeds driver. No
 special-case branching in the resolver beyond the distro field on Unit and the
-per-distro views in the catalog.
+distro half of the catalog's unit key.
 
 For the resolver-side mechanics — how synthetic modules materialize lazily, how
-per-distro views resolve cross-distro collisions, how effective distro flows
-into cache keys — see [Catalog and Materialization](catalog.md). For the
+the `(distro, name)` key resolves cross-distro collisions, how effective distro
+flows into cache keys — see [Catalog and Materialization](catalog.md). For the
 apk-specific mirror-verbatim mechanism, see
 [Alpine apk Passthrough](apk-passthrough.md). For the apk signing trust chain,
 see [Package Signing](signing.md).

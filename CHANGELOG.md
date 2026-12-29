@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Build any feed package by name.** A target such as `debian:cowsay` or
+  `alpine:htop` no longer has to be part of an image first.
 - **See every distro's units in the TUI.** Units a build needs from another
   distro are listed, a DISTRO column tells the rows apart, `A` shows every
   distro at once, and `distro:` filters the list.

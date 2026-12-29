@@ -258,7 +258,7 @@ func Info(repoDir, pkgName string, w io.Writer) error {
 // holds only the ones some build has resolved. Every feed module's full
 // catalog is walked here as well; otherwise a current feed package that
 // this process has not looked up would be treated as stale. AllUnits
-// iterates UnitsByModule directly, so cross-module same-name variants
+// yields every definition, so same-named units of different modules
 // (alpine.main and debian.main both defining libssl3) each contribute
 // their own file name.
 func KeepSet(proj *yoestar.Project) (map[string]struct{}, error) {

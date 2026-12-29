@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // writeCompatProject writes a project whose machine can boot alpine only,
@@ -180,13 +181,13 @@ func TestUnbuildableMarkerIsCacheNeutral(t *testing.T) {
 func TestDescribe_UnbuildableImage(t *testing.T) {
 	proj := &yoestar.Project{
 		Name: "compat",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
+		Catalog: startest.Named(map[string]*yoestar.Unit{
 			"bun-image": {
 				Name: "bun-image", Version: "1.0", Class: "image", Environment: "alpine",
 				UnbuildableMachine:   "arduino-uno-q",
 				MachineKernelDistros: []string{"debian"},
 			},
-		}},
+		}),
 	}
 
 	var buf strings.Builder

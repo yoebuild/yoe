@@ -13,12 +13,13 @@ import (
 
 	"github.com/yoebuild/yoe/internal/resolve"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // crossProject mirrors a project whose kernel embeds an initramfs that
 // only Alpine builds. Units are containers so a build needs no published
 // package to count as cached.
-func crossProject() *yoestar.Project {
+func crossProject(without ...string) *yoestar.Project {
 	task := []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "true"}}}}
 	toolchain := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "toolchain", Version: "1", Class: "container", Tasks: task}
 	busybox := &yoestar.Unit{Name: "busybox", Version: "1.37", Class: "container", Environment: "alpine", Tasks: task}
@@ -36,14 +37,13 @@ func crossProject() *yoestar.Project {
 	all := map[string]*yoestar.Unit{
 		"toolchain": toolchain, "busybox": busybox, "yoe-initramfs": initramfs, "linux": linux, "zlib": zlib,
 	}
+	for _, name := range without {
+		delete(all, name)
+	}
 	return &yoestar.Project{
 		Name:               "test",
 		DefaultEnvironment: "debian",
-		UnitsByModule:      map[string]map[string]*yoestar.Unit{"": all},
-		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
-			"alpine": all,
-			"debian": {"toolchain": toolchain, "linux": linux, "zlib": zlib},
-		},
+		Catalog:            startest.Named(all),
 	}
 }
 
@@ -171,8 +171,7 @@ func TestForceScope_NamedKeysOnly(t *testing.T) {
 // A target that needs a unit with a dependency that names no unit fails
 // before anything builds, naming the unit, its distro, and the dependency.
 func TestBuildUnits_UnresolvableDependencyUnderTarget(t *testing.T) {
-	proj := crossProject()
-	delete(proj.DistroViews["alpine"], "busybox")
+	proj := crossProject("busybox")
 
 	built := stubBuilds(t)
 	run := func(targets ...yoestar.UnitKey) error {
@@ -200,8 +199,7 @@ func TestBuildUnits_UnresolvableDependencyUnderTarget(t *testing.T) {
 // With no target, a unit that cannot be built is left out with a notice,
 // together with what depends on it, and the rest still builds.
 func TestBuildUnits_NoTargetSkipsUnbuildable(t *testing.T) {
-	proj := crossProject()
-	delete(proj.DistroViews["alpine"], "busybox")
+	proj := crossProject("busybox")
 
 	out, err := crossDryRun(t, proj)
 	if err != nil {
@@ -379,9 +377,8 @@ func TestBuildUnits_TargetsOfTwoDistros(t *testing.T) {
 		Name: "gateway-image", Version: "1", Class: "image", Environment: "debian", Scope: "machine",
 		Artifacts: []string{"linux", "zlib"},
 	}
-	proj.UnitsByModule[""]["edge-image"] = edge
-	proj.UnitsByModule[""]["gateway-image"] = gateway
-	proj.DistroViews["debian"]["gateway-image"] = gateway
+	proj.Catalog.Add(edge)
+	proj.Catalog.Add(gateway)
 	targets := []yoestar.UnitKey{on("alpine", "edge-image"), on("debian", "gateway-image")}
 
 	out, err := crossDryRun(t, proj, targets...)

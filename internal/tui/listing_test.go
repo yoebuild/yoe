@@ -11,6 +11,7 @@ import (
 
 	"github.com/yoebuild/yoe/internal/source"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 	"github.com/yoebuild/yoe/internal/tui/query"
 )
 
@@ -34,15 +35,11 @@ func crossDistroProject() *yoestar.Project {
 		Name:               "test",
 		Defaults:           yoestar.Defaults{Machine: "qemu-x86_64", Image: "dev-image"},
 		DefaultEnvironment: "debian",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{
+		Catalog: startest.ByModule(map[string]map[string]*yoestar.Unit{
 			"alpine.main": {"busybox": alpineBusybox},
 			"debian.main": {"busybox": debianBusybox},
 			"core":        {"yoe-initramfs": initramfs, "linux": linux, "dev-image": image},
-		},
-		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
-			"alpine": {"busybox": alpineBusybox, "yoe-initramfs": initramfs, "linux": linux},
-			"debian": {"busybox": debianBusybox, "linux": linux, "dev-image": image},
-		},
+		}),
 		Provides: map[string]string{},
 	}
 }
@@ -280,8 +277,7 @@ func TestToggleAllDistros_IsAViewOnly(t *testing.T) {
 	// A second image, built for Alpine, puts Alpine among the distros
 	// the project's images use.
 	rescue := &yoestar.Unit{Name: "rescue-image", Class: "image", Environment: "alpine", Module: "core", Artifacts: []string{"busybox"}}
-	m.proj.UnitsByModule["core"]["rescue-image"] = rescue
-	m.proj.DistroViews["alpine"]["rescue-image"] = rescue
+	m.proj.Catalog.Add(rescue)
 	if hasRow(m, ak("linux")) {
 		t.Fatal("alpine:linux should not be listed before the toggle")
 	}

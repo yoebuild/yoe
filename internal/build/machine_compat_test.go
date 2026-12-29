@@ -11,6 +11,7 @@ import (
 	"github.com/yoebuild/yoe/internal/feeds/apt"
 	"github.com/yoebuild/yoe/internal/module"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // compatProject holds one ordinary unit, one buildable alpine image, and
@@ -20,7 +21,7 @@ func compatProject() *yoestar.Project {
 	proj := &yoestar.Project{
 		Name:               "compat",
 		DefaultEnvironment: "alpine",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
+		Catalog: startest.Named(map[string]*yoestar.Unit{
 			"busybox": {
 				Name: "busybox", Version: "1.0", Class: "unit", Environment: "alpine",
 				Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "true"}}}},
@@ -35,7 +36,7 @@ func compatProject() *yoestar.Project {
 				UnbuildableMachine:   "arduino-uno-q",
 				MachineKernelDistros: []string{"debian"},
 			},
-		}},
+		}),
 	}
 	return proj
 }

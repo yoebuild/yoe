@@ -5,12 +5,11 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 func makeProject(units map[string]*yoestar.Unit) *yoestar.Project {
-	p := &yoestar.Project{Name: "test"}
-	p.SetFlatUnits(units)
-	return p
+	return &yoestar.Project{Name: "test", Catalog: startest.Named(units)}
 }
 
 func TestBuildDAG(t *testing.T) {

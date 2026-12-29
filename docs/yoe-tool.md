@@ -166,8 +166,10 @@ yoe build --list-targets                  # planned
 `--distro` replaces the project default for one command. It does not change an
 image that sets its own distro, or a qualified name.
 
-A name is looked up only in the distro chosen this way. When another loaded
-distro has a unit of that name, the error names the qualified form:
+A name is looked up only in the distro chosen this way. It may be any package in
+that distro's feed, whether or not an image installs it:
+`yoe build debian:cowsay` fetches and publishes that one package. When another
+loaded distro has a unit of that name, the error names the qualified form:
 
 ```
 unit "yoe-initramfs" not found for debian; alpine has one: alpine:yoe-initramfs

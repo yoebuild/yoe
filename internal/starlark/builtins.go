@@ -764,6 +764,8 @@ func (e *Engine) fnProject(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 		}
 	}
 
+	p.Catalog = e.catalog
+	e.catalog.SetPins(p.PreferModules)
 	e.project = p
 	return starlark.None, nil
 }
@@ -930,11 +932,9 @@ func (e *Engine) registerUnit(class string, kwargs []starlark.Tuple) (*Unit, err
 	// shadow-loser branch returns before storing into the per-module
 	// catalog, so the lower-priority module's unit was dropped outright
 	// and its distro's image became unresolvable.
-	crossDistro := false
-	if existing, ok := e.units[name]; ok {
-		crossDistro = r.Environment.Decided() && existing.Environment.Decided() && r.Environment != existing.Environment
-	}
-	if existing, ok := e.units[name]; ok && !crossDistro {
+	existing := e.catalog.primary(name)
+	crossDistro := existing != nil && r.Environment.Decided() && existing.Environment.Decided() && r.Environment != existing.Environment
+	if existing != nil && !crossDistro {
 		// Same priority (same module, or both project root) → hard error.
 		// Cross-priority collisions are shadows: highest priority wins, with
 		// a stderr notice. Project priority is set strictly above any module
@@ -972,18 +972,10 @@ func (e *Engine) registerUnit(class string, kwargs []starlark.Tuple) (*Unit, err
 				name, moduleSource(r.Module), moduleSource(existing.Module))
 		}
 	}
-	// The flat catalog holds one unit per name. For a cross-distro pair
-	// there is no right answer there, so the first registration keeps the
-	// slot; anything that needs the distro-correct variant goes through
-	// the per-module catalog below.
-	if !crossDistro {
-		e.units[name] = r
-	}
-	// Also store in the per-module catalog. Same-named units from
-	// different modules coexist here (alpine.main's libssl3 doesn't
-	// shadow debian.main's); the closure walker picks per consuming
-	// distro at lookup time.
-	e.storeByModule(r)
+	// Same-named units from different modules coexist in the catalog
+	// (alpine.main's libssl3 does not shadow debian.main's); a lookup
+	// picks among them by the distro of its key.
+	e.catalog.Add(r)
 
 	return r, nil
 }

@@ -18,7 +18,7 @@ func TestUnit_OutputDepsKwarg(t *testing.T) {
 `); err != nil {
 		t.Fatal(err)
 	}
-	u := eng.UnitsByModule()["module-core"]["linux"]
+	u := eng.testByModule()["module-core"]["linux"]
 	if u == nil {
 		t.Fatal("linux not registered")
 	}

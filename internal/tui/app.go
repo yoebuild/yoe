@@ -2034,7 +2034,7 @@ func (m *model) clearStatus(key yoestar.UnitKey) {
 // plus the synthetic "project" name used for project-root units.
 func (m model) moduleNames() []string {
 	set := map[string]bool{"project": true}
-	// AllUnits iterates UnitsByModule so cross-distro siblings each
+	// AllUnits yields every definition, so cross-distro siblings each
 	// contribute their module to the set — alpine.main and
 	// debian.main both appear when both feeds are loaded.
 	for _, u := range m.proj.AllUnits() {

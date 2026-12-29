@@ -48,13 +48,13 @@ var OnNotify func(string)
 
 // DefaultContainerImage returns the Docker image tag for the toolchain-musl
 // container unit using the host architecture. Used by callers outside the build
-// executor (QEMU, shell, etc.) that need a container but don't have a per-unit
-// resolution context. AnyUnit suffices here — toolchain-musl is module-alpine's
-// container unit and only exists under one module.
+// executor (QEMU, shell, etc.) that need a container but have no unit, and so
+// no distro, to resolve one for. The unit is found by its own name among the
+// project's definitions.
 func DefaultContainerImage(proj *yoestar.Project) string {
 	arch := HostArch()
-	if proj != nil {
-		if cu := proj.AnyUnit("toolchain-musl"); cu != nil {
+	for _, cu := range proj.Definitions("toolchain-musl") {
+		if cu.Class == "container" {
 			return fmt.Sprintf("yoe/toolchain-musl:%s-%s", cu.Version, arch)
 		}
 	}

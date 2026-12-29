@@ -720,7 +720,7 @@ func loadProjectWithMachineDistro(machineName, distroOverride string) *yoestar.P
 	// check here is only to say so when the name has gone stale, which
 	// the loader stays quiet about so a TUI reload never writes over
 	// the screen.
-	if ov.Image != "" && proj.AnyUnit(ov.Image) == nil {
+	if ov.Image != "" && len(proj.Definitions(ov.Image)) == 0 {
 		fmt.Fprintf(os.Stderr, "Warning: local.star image %q not found in project; ignoring\n", ov.Image)
 	}
 	return proj

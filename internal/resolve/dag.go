@@ -70,26 +70,15 @@ func BuildDAG(proj *yoestar.Project, env yoestar.Environment) (*DAG, error) {
 	if !env.Decided() {
 		return nil, fmt.Errorf("building the dependency graph: no distro was decided")
 	}
-	names := map[string]bool{}
-	if view, ok := proj.DistroViews[env]; ok {
-		for name := range view {
-			names[name] = true
-		}
-	} else if len(proj.DistroViews) == 0 {
-		// A project assembled by hand has no per-distro views; every
-		// definition that serves env is visible to it.
-		for name := range proj.AllUnits() {
-			names[name] = true
-		}
-	} else {
+	// Roots are listed before the graph is built, so a feed unit the
+	// graph materializes for a dependency is a node but never a root.
+	visible := proj.VisibleUnits(env)
+	if len(visible) == 0 && !slices.Contains(proj.Environments(), env) {
 		return nil, fmt.Errorf("the project loads no units for distro %q", env)
 	}
-	roots := make([]yoestar.UnitKey, 0, len(names))
-	for name := range names {
-		key := yoestar.UnitKey{Environment: env, Name: name}
-		if lookup(proj, key) != nil {
-			roots = append(roots, key)
-		}
+	roots := make([]yoestar.UnitKey, 0, len(visible))
+	for _, u := range visible {
+		roots = append(roots, yoestar.UnitKey{Environment: env, Name: u.Name})
 	}
 	SortKeys(roots)
 	return BuildGraph(proj, roots)
@@ -109,12 +98,30 @@ func BuildDAG(proj *yoestar.Project, env yoestar.Environment) (*DAG, error) {
 func BuildGraph(proj *yoestar.Project, targets []yoestar.UnitKey) (*DAG, error) {
 	dag := &DAG{Nodes: make(map[yoestar.UnitKey]*Node), proj: proj}
 
+	// find looks a key up in the catalog, which materializes a feed's
+	// unit when a dependency names a package nothing has needed yet. A
+	// feed that fails to answer stops the build of the graph.
+	var findErr error
+	find := func(key yoestar.UnitKey) *yoestar.Unit {
+		u, err := proj.Lookup(key)
+		if err != nil {
+			if findErr == nil {
+				findErr = err
+			}
+			return nil
+		}
+		return u
+	}
+
 	queue := make([]yoestar.UnitKey, 0, len(targets))
 	for _, key := range targets {
 		if !key.Environment.Decided() {
 			return nil, fmt.Errorf("unit %q has no distro to be built for", key.Name)
 		}
-		unit := lookup(proj, key)
+		unit := find(key)
+		if findErr != nil {
+			return nil, findErr
+		}
 		if unit == nil {
 			return nil, fmt.Errorf("unit %q not found for %s", key.Name, key.Environment)
 		}
@@ -128,7 +135,7 @@ func BuildGraph(proj *yoestar.Project, targets []yoestar.UnitKey) (*DAG, error) 
 	// dependency as missing.
 	want := func(node *Node, dep yoestar.UnitKey, output bool) {
 		if _, ok := dag.Nodes[dep]; !ok {
-			unit := lookup(proj, dep)
+			unit := find(dep)
 			if unit == nil {
 				node.Missing = append(node.Missing, MissingDep{Key: dep, Output: output})
 				return
@@ -146,13 +153,16 @@ func BuildGraph(proj *yoestar.Project, targets []yoestar.UnitKey) (*DAG, error) 
 	for i := 0; i < len(queue); i++ {
 		node := dag.Nodes[queue[i]]
 		env := node.Key.Environment
-		for _, dep := range sysrootDeps(proj, node.Unit, env) {
+		for _, dep := range sysrootDeps(proj, find, node.Unit, env) {
 			want(node, yoestar.UnitKey{Environment: env, Name: dep}, false)
 		}
 		for _, out := range node.Unit.OutputDepKeys() {
 			if !slices.Contains(node.Outputs, out) {
 				want(node, out, true)
 			}
+		}
+		if findErr != nil {
+			return nil, fmt.Errorf("resolving what %s needs: %w", node.Key, findErr)
 		}
 	}
 
@@ -167,15 +177,10 @@ func BuildGraph(proj *yoestar.Project, targets []yoestar.UnitKey) (*DAG, error) 
 	return dag, nil
 }
 
-// lookup returns the unit a key names, or nil. The unit is the one tagged
-// for the key's environment, or one that serves every environment; a unit
-// tagged for another environment is never the answer.
+// lookup returns the unit a key names among those the project has
+// loaded, or nil.
 func lookup(proj *yoestar.Project, key yoestar.UnitKey) *yoestar.Unit {
-	u := proj.LookupUnit(key.Environment, key.Name)
-	if u == nil || (u.Environment.Decided() && u.Environment != key.Environment) {
-		return nil
-	}
-	return u
+	return proj.LookupUnit(key.Environment, key.Name)
 }
 
 // sysrootDeps returns the names of the units that unit, built for env,
@@ -191,9 +196,9 @@ func lookup(proj *yoestar.Project, key yoestar.UnitKey) *yoestar.Unit {
 // explicitly, but prebuilt classes like alpine_pkg set deps=[] and only
 // container="toolchain-musl" — without this implicit edge the container
 // is never scheduled and `docker run` fails on a missing image.
-func sysrootDeps(proj *yoestar.Project, unit *yoestar.Unit, env yoestar.Environment) []string {
+func sysrootDeps(proj *yoestar.Project, find func(yoestar.UnitKey) *yoestar.Unit, unit *yoestar.Unit, env yoestar.Environment) []string {
 	has := func(name string) *yoestar.Unit {
-		return lookup(proj, yoestar.UnitKey{Environment: env, Name: name})
+		return find(yoestar.UnitKey{Environment: env, Name: name})
 	}
 	// DepsForDistro merges unit.Deps with any distro-specific additions
 	// (distro_deps[env]) so a unit that says "python3" on alpine and
@@ -651,7 +656,7 @@ func (d *DAG) hasFeedFor(env yoestar.Environment) bool {
 // as key is, sorted.
 func (d *DAG) environmentsWith(key yoestar.UnitKey) []string {
 	var out []string
-	for env := range d.proj.DistroViews {
+	for _, env := range d.proj.Environments() {
 		if env == key.Environment {
 			continue
 		}

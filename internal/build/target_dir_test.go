@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // twoDistroProject has busybox in Alpine and in Debian, a Debian image,
@@ -17,15 +18,11 @@ func twoDistroProject() *yoestar.Project {
 	alpineImage := &yoestar.Unit{Name: "rescue-image", Class: "image", Environment: "alpine", Scope: "machine"}
 	return &yoestar.Project{
 		DefaultEnvironment: "debian",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{
+		Catalog: startest.ByModule(map[string]map[string]*yoestar.Unit{
 			"alpine.main": {"busybox": alpineBusybox},
 			"debian.main": {"busybox": debianBusybox},
 			"core":        {"linux": linux, "rescue-image": alpineImage},
-		},
-		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
-			"alpine": {"busybox": alpineBusybox, "linux": linux, "rescue-image": alpineImage},
-			"debian": {"busybox": debianBusybox, "linux": linux},
-		},
+		}),
 	}
 }
 

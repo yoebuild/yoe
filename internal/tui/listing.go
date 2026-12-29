@@ -93,12 +93,12 @@ func loadListing(proj *yoestar.Project, projectDir, arch string, envs []yoestar.
 // not have: the unit as built for its own distro when it declares one,
 // and for distro otherwise.
 func rowKey(proj *yoestar.Project, distro yoestar.Environment, name string) yoestar.UnitKey {
-	u := proj.LookupUnit(distro, name)
-	if u == nil {
-		u = proj.AnyUnit(name)
-	}
-	if u != nil && u.Environment.Decided() {
-		return yoestar.UnitKey{Environment: u.Environment, Name: name}
+	if !distro.Decided() || proj.LookupUnit(distro, name) == nil {
+		for _, u := range proj.Definitions(name) {
+			if u.Environment.Decided() {
+				return yoestar.UnitKey{Environment: u.Environment, Name: name}
+			}
+		}
 	}
 	return yoestar.UnitKey{Environment: distro, Name: name}
 }

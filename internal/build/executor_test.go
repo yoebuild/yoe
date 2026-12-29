@@ -9,16 +9,17 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 func TestDryRun(t *testing.T) {
 	proj := &yoestar.Project{
 		Name:               "test",
 		DefaultEnvironment: "alpine",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
+		Catalog: startest.Named(map[string]*yoestar.Unit{
 			"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 			"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
-		}},
+		}),
 	}
 
 	var buf bytes.Buffer
@@ -108,7 +109,7 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 	proj := &yoestar.Project{
 		Name:               "test",
 		DefaultEnvironment: "alpine",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
+		Catalog: startest.Named(map[string]*yoestar.Unit{
 			"hello": {
 				Environment:   yoestar.AnyEnvironment,
 				Name:          "hello",
@@ -118,7 +119,7 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 				ContainerArch: "target",
 				Tasks:         []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "echo built > built.txt"}}}},
 			},
-		}},
+		}),
 	}
 
 	// Create source directory with a file (simulating prepared source)
@@ -224,8 +225,7 @@ func TestBuildUnits_ParallelRespectsDAG(t *testing.T) {
 		run(t, srcDir, "git", "commit", "-m", "upstream")
 		run(t, srcDir, "git", "tag", "yoe/pin")
 	}
-	proj := &yoestar.Project{Name: "test", DefaultEnvironment: "alpine"}
-	proj.SetFlatUnits(units)
+	proj := &yoestar.Project{Name: "test", DefaultEnvironment: "alpine", Catalog: startest.Named(units)}
 
 	var buf bytes.Buffer
 	opts := Options{ProjectDir: projectDir, Arch: "x86_64", Parallel: 3}

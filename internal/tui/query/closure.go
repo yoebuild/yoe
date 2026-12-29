@@ -16,8 +16,9 @@ import (
 // and Alpine keys side by side. Everything else stays in the distro of
 // the unit that names it.
 //
-// Returns nil if root is not a unit in proj. Callers treat nil as "match
-// nothing", which matches the spec's `in:nonexistent` failure mode.
+// Returns nil if root is not a unit in proj, or names no distro (the
+// root comes from what the user typed). Callers treat nil as "match
+// nothing", which is how `in:nonexistent` behaves.
 //
 // Cycles and missing dependency names are tolerated: the walker never
 // revisits a key, and missing names are skipped (the build planner is

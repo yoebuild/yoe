@@ -18,20 +18,13 @@ var fileOpts = &syntax.FileOptions{}
 type Engine struct {
 	project  *Project
 	machines map[string]*Machine
-	// units is the legacy flat catalog: one slot per name, populated
-	// in module-priority order (or first-wins for cross-priority
-	// ties). The closure walker still consults it for the fast path;
-	// cross-distro collisions fall back to unitsByModule.
-	units map[string]*Unit
-	// unitsByModule is the primary per-module storage that lets two
-	// modules' same-named units coexist. Same-named units from
-	// alpine.main and debian.main both register here; the closure
-	// walker picks the right one per consuming distro. Materialized
-	// synthetic units also register here under their synthetic module
-	// name (e.g., e.unitsByModule["alpine.main"]["openssl"]).
-	unitsByModule map[string]map[string]*Unit
-	commands      map[string]*Command
-	moduleInfo    *ModuleInfo
+	// catalog holds every unit definition and resolves a (distro, name)
+	// key to one of them. The engine is its owner: registering a unit
+	// and materializing a feed's unit are the only things that add to
+	// it. The loaded Project reads the same catalog.
+	catalog    *Catalog
+	commands   map[string]*Command
+	moduleInfo *ModuleInfo
 
 	// Current module context — set by the loader before evaluating each
 	// module's directories so registerUnit can tag units.
@@ -67,11 +60,6 @@ type Engine struct {
 	// shadows accumulates cross-module unit name collisions in registration
 	// order. Surfaced via Project.Diagnostics for the TUI's Diagnostics tab.
 	shadows []ShadowEvent
-
-	// syntheticModules holds entries registered by `alpine_feed(...)` and
-	// friends during MODULE.star evaluation. The loader pulls them after
-	// the real-module walk to assign Priority and attach to the project.
-	syntheticModules []*SyntheticModule
 
 	// extraBuiltins holds (name, *Builtin) pairs registered via
 	// WithBuiltin LoadOption. Materialized once when builtins() is first
@@ -110,36 +98,11 @@ func (e *Engine) ActiveArch() string { return e.activeArch }
 
 func NewEngine() *Engine {
 	return &Engine{
-		machines:      make(map[string]*Machine),
-		units:         make(map[string]*Unit),
-		unitsByModule: make(map[string]map[string]*Unit),
-		commands:      make(map[string]*Command),
-		vars:          make(map[string]starlark.Value),
+		machines: make(map[string]*Machine),
+		catalog:  NewCatalog(),
+		commands: make(map[string]*Command),
+		vars:     make(map[string]starlark.Value),
 	}
-}
-
-// storeByModule writes a registered or materialized unit into the
-// per-module storage. Same-module same-name re-registration is
-// expected (e.g., the loader writes after registerUnit then a
-// materialization callback resolves the same name); the latest write
-// wins inside one module. Cross-module same-name collisions register
-// independently — that's the whole point of the nested map.
-func (e *Engine) storeByModule(u *Unit) {
-	if u == nil {
-		return
-	}
-	// Every definition carries a tag: a distro, or AnyEnvironment for one
-	// that serves all of them. The zero value would make the unit
-	// invisible to every lookup, so it is rejected where units enter the
-	// catalog.
-	if u.Environment == "" {
-		panic(fmt.Sprintf("starlark: unit %q (module %q) registered with no environment tag", u.Name, u.Module))
-	}
-	mod := u.Module
-	if e.unitsByModule[mod] == nil {
-		e.unitsByModule[mod] = make(map[string]*Unit)
-	}
-	e.unitsByModule[mod][u.Name] = u
 }
 
 // SetVar sets a predeclared variable available in all subsequently evaluated
@@ -150,13 +113,9 @@ func (e *Engine) SetVar(name string, value starlark.Value) {
 
 func (e *Engine) Project() *Project             { return e.project }
 func (e *Engine) Machines() map[string]*Machine { return e.machines }
-func (e *Engine) Units() map[string]*Unit       { return e.units }
 
-// UnitsByModule returns the per-module unit catalog populated during
-// registration and synthetic materialization. Same-named units from
-// different modules coexist as separate entries. Used by the loader
-// to seed Project.UnitsByModule and DistroViews.
-func (e *Engine) UnitsByModule() map[string]map[string]*Unit { return e.unitsByModule }
+// Catalog returns the engine's unit catalog.
+func (e *Engine) Catalog() *Catalog { return e.catalog }
 
 func (e *Engine) Commands() map[string]*Command { return e.commands }
 func (e *Engine) ModuleInfo() *ModuleInfo       { return e.moduleInfo }

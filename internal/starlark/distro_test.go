@@ -41,9 +41,9 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 			p := &Project{
 				DefaultEnvironment:         Environment(tc.projectDistro),
 				DefaultEnvironmentOverride: Environment(tc.overrideDistro),
-				UnitsByModule: map[string]map[string]*Unit{"": {
+				Catalog: moduleCatalog(map[string]map[string]*Unit{"": {
 					"img": {Name: "img", Class: "image", Environment: TagEnvironment(tc.imageDistro)},
-				}},
+				}}),
 			}
 			got, err := targetEnvironment(p, "img")
 			if tc.wantErr {
@@ -67,9 +67,9 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 
 func TestEffectiveDistroForImage_NotAnImage(t *testing.T) {
 	p := &Project{
-		UnitsByModule: map[string]map[string]*Unit{"": {
+		Catalog: moduleCatalog(map[string]map[string]*Unit{"": {
 			"foo": {Environment: AnyEnvironment, Name: "foo", Class: "unit"},
-		}},
+		}}),
 	}
 	if _, err := targetEnvironment(p, "foo"); err == nil {
 		t.Fatal("expected error for non-image unit")
@@ -77,7 +77,7 @@ func TestEffectiveDistroForImage_NotAnImage(t *testing.T) {
 }
 
 func TestEffectiveDistroForImage_Missing(t *testing.T) {
-	p := &Project{UnitsByModule: map[string]map[string]*Unit{"": {}}}
+	p := &Project{Catalog: moduleCatalog(map[string]map[string]*Unit{"": {}})}
 	if _, err := targetEnvironment(p, "absent"); err == nil {
 		t.Fatal("expected error for missing image")
 	}
@@ -92,16 +92,15 @@ func TestEffectiveDistroForImage_Missing(t *testing.T) {
 func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 	p := &Project{
 		DefaultEnvironment: "alpine",
-		UnitsByModule: map[string]map[string]*Unit{
+		Catalog: moduleCatalog(map[string]map[string]*Unit{
 			"alpine.main": {
 				"dev-image": {Name: "dev-image", Class: "image", Environment: "alpine", Module: "alpine.main", ModuleIndex: 1},
 			},
 			"debian.main": {
 				"dev-image": {Name: "dev-image", Class: "image", Environment: "debian", Module: "debian.main", ModuleIndex: 2},
 			},
-		},
+		}),
 	}
-	p.DistroViews = buildDistroViews(p)
 	got, err := targetEnvironment(p, "dev-image")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -124,25 +123,24 @@ func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 
 // TestEffectiveDistroForImage_CrossDistroFallback: a project default
 // of "alpine" with no alpine variant of the named image (only debian
-// ships it) falls back to AnyUnit's pick. The user named a
+// ships it) falls back to the highest-priority image of that name. The user named a
 // debian-only image deliberately; the cascade should land on its
 // distro instead of erroring.
 func TestEffectiveDistroForImage_CrossDistroFallback(t *testing.T) {
 	p := &Project{
 		DefaultEnvironment: "alpine",
-		UnitsByModule: map[string]map[string]*Unit{
+		Catalog: moduleCatalog(map[string]map[string]*Unit{
 			"debian.main": {
 				"debian-only-image": {Name: "debian-only-image", Class: "image", Environment: "debian", Module: "debian.main", ModuleIndex: 2},
 			},
-		},
+		}),
 	}
-	p.DistroViews = buildDistroViews(p)
 	got, err := targetEnvironment(p, "debian-only-image")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got != "debian" {
-		t.Errorf("cross-distro image should resolve via AnyUnit fallback; got %q", got)
+		t.Errorf("cross-distro image should resolve to its own distro; got %q", got)
 	}
 }
 
@@ -155,18 +153,14 @@ func targetEnvironment(p *Project, name string) (Environment, error) {
 func targetTestProject() *Project {
 	p := &Project{
 		DefaultEnvironment: "debian",
-		UnitsByModule: map[string]map[string]*Unit{
+		Catalog: moduleCatalog(map[string]map[string]*Unit{
 			"core": {
 				"busybox":       {Name: "busybox", Class: "unit", Environment: AnyEnvironment, Module: "core", ModuleIndex: 3},
 				"yoe-initramfs": {Name: "yoe-initramfs", Class: "unit", Environment: "alpine", Module: "core", ModuleIndex: 3},
 				"edge-image":    {Name: "edge-image", Class: "image", Environment: "alpine", Module: "core", ModuleIndex: 3},
 				"dev-image":     {Name: "dev-image", Class: "image", Environment: AnyEnvironment, Module: "core", ModuleIndex: 3},
 			},
-		},
-	}
-	p.DistroViews = buildDistroViews(p)
-	if p.DistroViews["alpine"] == nil {
-		p.DistroViews["alpine"] = map[string]*Unit{}
+		}),
 	}
 	return p
 }

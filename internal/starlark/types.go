@@ -25,28 +25,10 @@ type Project struct {
 	// `yoe config show` came to read local.star from the wrong place.
 	Root string
 
-	// UnitsByModule is the primary unit storage: [moduleName][unitName]*Unit.
-	// Every unit registers under its declaring module's canonical name; same-
-	// named units from different modules (e.g. libcap2 from alpine.main and
-	// debian.main) coexist as separate entries here. Module name is the
-	// canonical name from module_info(name=...) for real modules or the
-	// synthetic module's Name (alpine.main, debian.main) for feed-materialized
-	// units. The project root's units register under the empty string "".
-	UnitsByModule map[string]map[string]*Unit
-
-	// DistroViews maps a consuming image's effective distro to a per-distro
-	// resolved view: [distro][unitName]*Unit. Precomputed at load time after
-	// all registrations and prefer_modules pins settle. Read-only after
-	// construction; LookupUnit consults this for O(1) per-distro lookup.
-	// A distro key is present whenever any unit is registered for it (either
-	// tagged or materialized), even if the view is sparse.
-	DistroViews map[Environment]map[string]*Unit
-
-	// ProvidesViews maps a distro to the virtual names units tagged for
-	// that distro declare: [distro][virtual]unitName. Built alongside
-	// DistroViews and read by ResolveProvidesForDistro, which otherwise
-	// scans every unit in every module per lookup.
-	ProvidesViews map[Environment]map[string]string
+	// Catalog holds every unit definition and resolves a (distro, name)
+	// key to one of them. The engine that loaded the project owns it;
+	// the project reads it through the methods below.
+	Catalog *Catalog
 
 	// DefaultEnvironment is the project-wide effective-distro fallback used by
 	// image units that don't set their own `distro` field. The cascade
@@ -74,10 +56,9 @@ type Project struct {
 	//
 	// A pin only fires for closures whose effective distro matches the
 	// outer key — pinning xz to alpine.main has no effect on a debian
-	// closure walk. Pins are consulted by lookupOrMaterialize before
-	// the default catalog lookup, so a pinned synthetic module wins
-	// even when a higher-priority real module would otherwise satisfy
-	// the name. Empty value (or missing key) leaves resolution to the
+	// closure walk. The catalog consults a pin before module
+	// priority, so a pinned feed wins even when a higher-priority
+	// module would otherwise satisfy the name. Empty value (or missing key) leaves resolution to the
 	// default module-priority order.
 	PreferModules map[Environment]map[string]string
 
@@ -277,174 +258,123 @@ type QEMUConfig struct {
 	Ports    []string // host:guest port mappings for user-mode networking
 }
 
-// SetFlatUnits is a test helper that registers a name→*Unit map under
-// the project-root module key in UnitsByModule. Production code never
-// calls this — the loader builds UnitsByModule through per-module
-// registration. Tests that hand-construct a Project use this to
-// populate the catalog without going through the loader.
-func (p *Project) SetFlatUnits(units map[string]*Unit) {
+// Lookup returns the unit key resolves to, or nil when the project has
+// none. A feed's unit is materialized when a feed is what satisfies the
+// key. The key's environment must be decided.
+func (p *Project) Lookup(key UnitKey) (*Unit, error) {
 	if p == nil {
-		return
+		return nil, nil
 	}
-	if p.UnitsByModule == nil {
-		p.UnitsByModule = make(map[string]map[string]*Unit, 1)
+	if !key.Environment.Decided() {
+		return nil, fmt.Errorf("looking up %q: no distro was decided for the lookup", key.Name)
 	}
-	// A unit literal that names no distro is one that serves every
-	// distro, which is what the `distro` kwarg records for a unit
-	// declared in Starlark.
-	for _, u := range units {
-		if u != nil && u.Environment == "" {
-			u.Environment = AnyEnvironment
-		}
-	}
-	p.UnitsByModule[""] = units
+	return p.Catalog.Lookup(key)
 }
 
-// LookupUnit returns the unit visible to a closure walk in the given
-// distro, or nil if no such unit exists. Consults the precomputed
-// DistroViews built at load time — O(1) per lookup, no module-priority
-// rescan, no synthetic walk. For callers without a distro context
-// (TUI list-all, single-unit CLI helpers), pass the project's
-// effective distro; for image-scoped consumers, pass
-// EffectiveEnvironmentForImage(imageName).
+// LookupUnit returns the unit a build for distro uses under name, among
+// the units the project has loaded, or nil. It never asks a feed, so it
+// cannot fail: it is the read for code that inspects a loaded project.
+// Code that follows a dependency, which may name a feed package nothing
+// has needed yet, uses Lookup.
 //
-// When DistroViews is entirely empty — hand-constructed test
-// fixtures skip the buildDistroViews pass that the loader runs —
-// LookupUnit falls through to AnyUnit so unit tests keep working
-// without per-test view wiring. Once a project has ANY DistroViews
-// entry the fallback turns off, so "unknown distro" returns nil
-// rather than silently matching some other distro's variant.
-//
-// DistroViews is a cache of resolveForDistro over UnitsByModule, so a
-// miss on a KNOWN distro must consult the catalog rather than return
-// nil: UnitsByModule shares the engine's live map, and any unit
-// materialized after buildDistroViews ran (lazy feed units pulled in
-// by a late closure walk) lands in the catalog but not the frozen
-// view. Returning nil there silently drops a legitimate unit from the
-// DAG, closure filters, and dependency trees. resolveForDistro applies
-// the same prefer_modules pin + module-priority + R21a visibility rules
-// buildDistroViews uses, so the fallthrough yields exactly what the
-// view would have held — self-healing without matching a wrong-distro
-// variant.
+// distro must be decided; passing an undecided one is a programming
+// error and panics.
 func (p *Project) LookupUnit(distro Environment, name string) *Unit {
 	if p == nil {
 		return nil
 	}
-	if view, ok := p.DistroViews[distro]; ok {
-		if u, ok := view[name]; ok {
-			return u
-		}
-		return resolveForDistro(p, distro, name)
-	}
-	if len(p.DistroViews) > 0 {
-		return nil
-	}
-	return p.AnyUnit(name)
+	return p.Catalog.Loaded(UnitKey{Environment: distro, Name: name})
 }
 
-// AnyUnit returns the unit registered under `name` from the highest-
-// priority module that has one, or nil if no module has one. Used by
-// callers that need to inspect a unit before knowing its consuming
-// distro — most notably EffectiveEnvironmentForImage, which reads the
-// image's own Distro field to compute the very distro a LookupUnit
-// call would need. Module priority (highest ModuleIndex wins;
-// project root is strictly above any declared module) mirrors the
-// shadow-resolution semantics of the legacy flat catalog so "the
-// unit named X" is unambiguous when modules overlap.
-func (p *Project) AnyUnit(name string) *Unit {
+// Definitions returns every definition of name the project holds, one
+// per module that has one. It is for the few places that must look at a
+// unit before any distro is decided, such as reading an image's own
+// distro; everything else looks a unit up by key.
+func (p *Project) Definitions(name string) []*Unit {
 	if p == nil {
 		return nil
 	}
-	var best *Unit
-	for _, byName := range p.UnitsByModule {
-		u, ok := byName[name]
-		if !ok {
-			continue
-		}
-		if best == nil || u.ModuleIndex > best.ModuleIndex {
-			best = u
-		}
-	}
-	return best
+	return p.Catalog.DefinitionsOf(name)
 }
 
-// AllUnits returns an iterator over every (name, *Unit) pair across
-// every module in UnitsByModule. Used by callers that need to enumerate
-// the catalog regardless of distro (TUI search, diagnostic dumps). The
-// same name may yield multiple times when different modules registered
-// it for different distros — consumers that want one entry per name
-// should deduplicate themselves or use DistroViews[distro] iteration.
+// Environments returns every distro the project knows of, sorted: its
+// default and override, and those a unit is tagged for, a feed serves,
+// or a prefer_modules pin names.
+func (p *Project) Environments() []Environment {
+	if p == nil {
+		return nil
+	}
+	set := map[Environment]bool{}
+	for _, env := range p.Catalog.Environments() {
+		set[env] = true
+	}
+	for _, env := range []Environment{p.DefaultEnvironment, p.DefaultEnvironmentOverride} {
+		if env.Decided() {
+			set[env] = true
+		}
+	}
+	out := make([]Environment, 0, len(set))
+	for env := range set {
+		out = append(out, env)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// VisibleUnits returns the unit each loaded name resolves to for distro,
+// sorted by name.
+func (p *Project) VisibleUnits(distro Environment) []*Unit {
+	if p == nil {
+		return nil
+	}
+	return p.Catalog.Visible(distro)
+}
+
+// AllUnits returns an iterator over every definition the project holds,
+// as (name, unit) pairs sorted by name. The same name yields more than
+// once when several modules define it; consumers that want one unit per
+// name for a distro use VisibleUnits.
 func (p *Project) AllUnits() iter.Seq2[string, *Unit] {
 	return func(yield func(string, *Unit) bool) {
 		if p == nil {
 			return
 		}
-		for _, byName := range p.UnitsByModule {
-			for name, u := range byName {
-				if !yield(name, u) {
-					return
-				}
+		for _, u := range p.Catalog.Definitions() {
+			if !yield(u.Name, u) {
+				return
 			}
 		}
 	}
 }
 
-// ResolveProvidesForDistro finds the unit that provides `virtual` whose
-// Distro matches `effectiveDistro`. When effectiveDistro is non-empty,
-// the fallback to the global proj.Provides table is FILTERED: a global
-// provider whose Distro tag conflicts with the walk's distro is treated
-// as a miss (untagged providers still satisfy the lookup since they're
-// distro-neutral).
+// ResolveProvidesForDistro returns the name of the unit that stands for
+// virtual in a build for distro, or "" when the name is not a virtual
+// there. In order:
 //
-// Used by the closure walker to dispatch a virtual reference like
-// Container="toolchain" to the concrete container unit matching the
-// consuming image's effective distro — R9 dispatch via the provides
-// table plus R21a's per-unit visibility filter.
+//   - a unit of that very name tagged for distro is its own answer;
+//   - a unit tagged for distro that declares the virtual;
+//   - the project-wide provides table, when the provider it names serves
+//     distro. A provider tagged for another distro is not an answer.
 //
-// Returns "" when no provider exists for the effective distro. Empty
-// effectiveDistro mirrors the global table (no distro filtering).
-func (p *Project) ResolveProvidesForDistro(virtual string, effectiveDistro Environment) string {
+// distro must be decided.
+func (p *Project) ResolveProvidesForDistro(virtual string, distro Environment) string {
 	if p == nil || virtual == "" {
 		return ""
 	}
-	// First: a unit with the same name visible in the per-distro view
-	// wins (R21a tagged-wins on direct name lookup). Untagged units
-	// satisfy every distro; tagged units only their own.
-	if effectiveDistro != "" {
-		if u := p.LookupUnit(effectiveDistro, virtual); u != nil && u.Environment.Serves(effectiveDistro) {
-			if u.Environment == effectiveDistro {
-				return u.Name
-			}
-		}
+	if u := p.Catalog.Loaded(UnitKey{Environment: distro, Name: virtual}); u != nil && u.Environment == distro {
+		return u.Name
 	}
-	// Second: a unit tagged for effectiveDistro that declares this
-	// virtual. ProvidesViews indexes exactly that; when it is not built
-	// yet (during loading, before the views are computed) fall back to
-	// the scan it replaces so the answer does not depend on timing.
-	if effectiveDistro != "" {
-		if view, ok := p.ProvidesViews[effectiveDistro]; ok {
-			if name, ok := view[virtual]; ok {
-				return name
-			}
-		} else if p.ProvidesViews == nil {
-			for _, byName := range p.UnitsByModule {
-				for _, u := range byName {
-					if u.Environment != effectiveDistro {
-						continue
-					}
-					for _, v := range u.Provides {
-						if v == virtual {
-							return u.Name
-						}
-					}
-				}
-			}
-		}
+	if name := p.Catalog.Provider(distro, virtual); name != "" {
+		return name
 	}
-	// Fall back to the global mapping. Untagged providers serve every
-	// distro; cross-distro tagged providers reach this fall-through
-	// when the closure walker has no per-distro alternative yet.
-	return p.Provides[virtual]
+	name := p.Provides[virtual]
+	if name == "" {
+		return ""
+	}
+	if defined, serves := p.Catalog.serves(distro, name); defined && !serves {
+		return ""
+	}
+	return name
 }
 
 // EffectiveDistro returns the project's effective distro without an

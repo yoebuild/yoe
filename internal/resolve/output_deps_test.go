@@ -5,12 +5,14 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // crossProject is a two-distro project in which the kernel embeds an
 // initramfs that only Alpine builds, and an image installs the kernel.
-// Both distros' kernels name the initramfs as an output dependency.
-func crossProject() *yoestar.Project {
+// Both distros' kernels name the initramfs as an output dependency. The
+// units named in without are left out of the project.
+func crossProject(without ...string) *yoestar.Project {
 	toolchain := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "toolchain", Version: "1", Class: "unit"}
 	busybox := &yoestar.Unit{Name: "busybox", Version: "1.37", Class: "unit", Environment: "alpine"}
 	initramfs := &yoestar.Unit{
@@ -33,14 +35,13 @@ func crossProject() *yoestar.Project {
 		"toolchain": toolchain, "busybox": busybox, "yoe-initramfs": initramfs,
 		"linux": linux, "zlib": zlib, "base-image": image,
 	}
+	for _, name := range without {
+		delete(all, name)
+	}
 	return &yoestar.Project{
 		Name:               "test",
 		DefaultEnvironment: "debian",
-		UnitsByModule:      map[string]map[string]*yoestar.Unit{"": all},
-		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
-			"alpine": all,
-			"debian": {"toolchain": toolchain, "linux": linux, "zlib": zlib, "base-image": image},
-		},
+		Catalog:            startest.Named(all),
 	}
 }
 
@@ -145,7 +146,7 @@ func TestBuildGraph_SameNameTwoDistros(t *testing.T) {
 // chain, to any depth, and not a cycle.
 func TestBuildGraph_ChainAcrossDistros(t *testing.T) {
 	proj := crossProject()
-	proj.DistroViews["alpine"]["busybox"].OutputDeps = map[string][]string{"debian": {"zlib"}}
+	proj.LookupUnit("alpine", "busybox").OutputDeps = map[string][]string{"debian": {"zlib"}}
 
 	dag := graphOf(t, proj, on("debian", "linux"))
 	order, err := dag.TopologicalSort()
@@ -177,7 +178,7 @@ func TestBuildGraph_ChainAcrossDistros(t *testing.T) {
 // A unit that ends up needing itself is a cycle, reported with its path.
 func TestBuildGraph_CycleAcrossDistros(t *testing.T) {
 	proj := crossProject()
-	proj.DistroViews["alpine"]["busybox"].OutputDeps = map[string][]string{"debian": {"linux"}}
+	proj.LookupUnit("alpine", "busybox").OutputDeps = map[string][]string{"debian": {"linux"}}
 
 	dag := graphOf(t, proj, on("debian", "linux"))
 	_, err := dag.TopologicalSort()
@@ -203,17 +204,17 @@ func TestComputeAllHashes_OutputDeps(t *testing.T) {
 	// A unit without the field hashes exactly as it does on its own: its
 	// hash is UnitHash over its own inputs.
 	proj := crossProject()
-	toolchain := UnitHash(proj.DistroViews["debian"]["toolchain"], "x86_64", nil, "", "debian", nil)
+	toolchain := UnitHash(proj.LookupUnit("debian", "toolchain"), "x86_64", nil, "", "debian", nil)
 	if base[on("debian", "toolchain")] != toolchain {
 		t.Errorf("toolchain hash changed by sharing a graph with another distro")
 	}
-	zlib := UnitHash(proj.DistroViews["debian"]["zlib"], "x86_64", map[string]string{"toolchain": toolchain}, "", "debian", nil)
+	zlib := UnitHash(proj.LookupUnit("debian", "zlib"), "x86_64", map[string]string{"toolchain": toolchain}, "", "debian", nil)
 	if base[on("debian", "zlib")] != zlib {
 		t.Errorf("zlib hash changed by sharing a graph with another distro")
 	}
 
 	changed := crossProject()
-	changed.DistroViews["alpine"]["busybox"].Version = "1.38"
+	changed.LookupUnit("alpine", "busybox").Version = "1.38"
 	got := hashesOf(t, graphOf(t, changed, image))
 	for _, k := range []yoestar.UnitKey{on("alpine", "busybox"), on("alpine", "yoe-initramfs"), on("debian", "linux"), image} {
 		if got[k] == base[k] {
@@ -233,7 +234,7 @@ func TestComputeAllHashes_OutputDeps(t *testing.T) {
 	if alone[initramfs] != base[initramfs] {
 		t.Errorf("the initramfs hashes differently when built for a consumer")
 	}
-	u := crossProject().DistroViews["debian"]["linux"]
+	u := crossProject().LookupUnit("debian", "linux")
 	want := unitHash(u, "x86_64:qemu", map[string]string{"toolchain": toolchain}, "", "debian",
 		map[yoestar.UnitKey]string{initramfs: alone[initramfs]}, nil, nil)
 	if base[on("debian", "linux")] != want {
@@ -275,27 +276,28 @@ func TestComputeAllHashes_SrcInputsPerDistro(t *testing.T) {
 // what to do about it is the build's decision.
 func TestUnbuildable_MissingDependencies(t *testing.T) {
 	cases := []struct {
-		name   string
-		mutate func(p *yoestar.Project)
-		cause  yoestar.UnitKey
-		want   []string
+		name    string
+		without []string
+		mutate  func(p *yoestar.Project)
+		cause   yoestar.UnitKey
+		want    []string
 	}{
 		{
-			name:   "output dependency names no unit",
-			mutate: func(p *yoestar.Project) { delete(p.DistroViews["alpine"], "yoe-initramfs") },
-			cause:  on("debian", "linux"),
-			want:   []string{"linux (debian) needs yoe-initramfs from alpine", "add module-alpine to the project"},
+			name:    "output dependency names no unit",
+			without: []string{"yoe-initramfs"},
+			cause:   on("debian", "linux"),
+			want:    []string{"linux (debian) needs yoe-initramfs from alpine", "add module-alpine to the project"},
 		},
 		{
-			name:   "dependency of the foreign unit names no unit",
-			mutate: func(p *yoestar.Project) { delete(p.DistroViews["alpine"], "busybox") },
-			cause:  on("alpine", "yoe-initramfs"),
-			want:   []string{"yoe-initramfs (alpine) depends on", `"busybox"`, "add module-alpine to the project"},
+			name:    "dependency of the foreign unit names no unit",
+			without: []string{"busybox"},
+			cause:   on("alpine", "yoe-initramfs"),
+			want:    []string{"yoe-initramfs (alpine) depends on", `"busybox"`, "add module-alpine to the project"},
 		},
 		{
 			name: "sysroot dependency names no unit",
 			mutate: func(p *yoestar.Project) {
-				p.DistroViews["debian"]["zlib"].Deps = []string{"toolchain", "busybox"}
+				p.LookupUnit("debian", "zlib").Deps = []string{"toolchain", "busybox"}
 			},
 			cause: on("debian", "zlib"),
 			want:  []string{"zlib (debian) depends on", `"busybox"`, "debian does not provide"},
@@ -303,8 +305,10 @@ func TestUnbuildable_MissingDependencies(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			proj := crossProject()
-			tc.mutate(proj)
+			proj := crossProject(tc.without...)
+			if tc.mutate != nil {
+				tc.mutate(proj)
+			}
 			image := on("debian", "base-image")
 			dag := graphOf(t, proj, image)
 			hashesOf(t, dag)

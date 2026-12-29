@@ -77,7 +77,7 @@ unit(name = "tagged", version = "1", distro = "alpine")
 	if err := eng.ExecString("units/u.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	units := eng.Units()
+	units := eng.testUnits()
 	if u := units["plain"]; u == nil || u.Environment != AnyEnvironment {
 		t.Errorf("plain: got %+v, want AnyEnvironment", u)
 	}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // A source command resolves the units it is given like a build target:
@@ -15,14 +16,10 @@ func TestFilterUnits_ResolvesTargets(t *testing.T) {
 	debian := &yoestar.Unit{Name: "busybox", Environment: "debian", Source: "https://example.com/debian.git"}
 	proj := &yoestar.Project{
 		DefaultEnvironment: "debian",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{
+		Catalog: startest.ByModule(map[string]map[string]*yoestar.Unit{
 			"alpine.main": {"busybox": alpine},
 			"debian.main": {"busybox": debian},
-		},
-		DistroViews: map[yoestar.Environment]map[string]*yoestar.Unit{
-			"alpine": {"busybox": alpine},
-			"debian": {"busybox": debian},
-		},
+		}),
 	}
 
 	for target, want := range map[string]*yoestar.Unit{

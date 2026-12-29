@@ -46,17 +46,24 @@ func (p *Project) PeekImageEnvironment(name string) (Environment, bool) {
 	if p == nil {
 		return "", false
 	}
-	var u *Unit
 	if env, err := p.EffectiveEnvironment(); err == nil {
-		u = p.LookupUnit(env, name)
+		if u := p.LookupUnit(env, name); u != nil && u.Class == "image" {
+			return u.Environment, true
+		}
 	}
-	if u == nil || u.Class != "image" {
-		u = p.AnyUnit(name)
+	var best *Unit
+	for _, u := range p.Definitions(name) {
+		if u.Class != "image" {
+			continue
+		}
+		if best == nil || u.ModuleIndex > best.ModuleIndex {
+			best = u
+		}
 	}
-	if u == nil || u.Class != "image" {
+	if best == nil {
 		return "", false
 	}
-	return u.Environment, true
+	return best.Environment, true
 }
 
 // ResolveTarget decides which distro a command-line target is built for.
@@ -88,7 +95,11 @@ func (p *Project) ResolveTarget(arg string) (UnitKey, error) {
 		return UnitKey{}, fmt.Errorf("target %q: %q is not a distro", arg, string(env))
 	}
 	key := UnitKey{Environment: env, Name: name}
-	if p.LookupUnit(env, name) == nil {
+	u, err := p.Lookup(key)
+	if err != nil {
+		return UnitKey{}, err
+	}
+	if u == nil {
 		return UnitKey{}, p.targetNotFound(key)
 	}
 	return key, nil
@@ -111,7 +122,7 @@ func (p *Project) ResolveTargets(args []string) ([]UnitKey, error) {
 // for each other distro that does have a unit of that name.
 func (p *Project) targetNotFound(key UnitKey) error {
 	var others []string
-	for env := range p.DistroViews {
+	for _, env := range p.Environments() {
 		if env == key.Environment {
 			continue
 		}

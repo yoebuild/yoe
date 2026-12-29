@@ -1287,7 +1287,7 @@ func dryRun(w io.Writer, order []yoestar.UnitKey, plans map[yoestar.UnitKey]unit
 // external reference, or a name this project does not define, is used
 // verbatim.
 func containerImageFor(proj *yoestar.Project, unit *yoestar.Unit, ref, targetArch string, effectiveDistro yoestar.Environment) string {
-	r := resolve.ResolveContainer(proj, unit, ref, effectiveDistro)
+	r := resolve.ResolveContainer(proj, ref, effectiveDistro)
 	if r.Name == "" || r.External || r.Unit == nil {
 		return r.Name
 	}
