@@ -269,7 +269,8 @@ build key already carries.
 **R16 — Tools act on the key.** The TUI and the `desc`, `refs`, `graph`, `log`,
 `dev`, `clean`, and `build --dry-run` commands accept and print distro-qualified
 names, and act on the build directory of the key that was selected. A name that
-exists in two distros in one build must not be ambiguous.
+exists in two distros in one build must not be ambiguous. The TUI can also list
+every unit of every distro the project's images use, one row per key.
 
 ## Key Decisions
 

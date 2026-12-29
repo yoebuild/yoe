@@ -380,13 +380,23 @@ makes more likely.
 - **TUI:** key rows and per-unit state by `UnitKey`, list foreign units that the
   selected image needs, and show a DISTRO column when more than one is present.
   Logs, details, source mode, clean, and build use the row's distro.
+- **TUI, all-distros view:** a toggle switches the unit list between the
+  selected image's closure and every unit of every distro the project's images
+  use. The same name appears once per distro it is built for, with its own
+  status, and the DISTRO column is always shown. The usual filter narrows the
+  list by distro as well as by name. Building from this view builds the selected
+  row's key, so it relies on step 7 when rows of two distros are chosen. The
+  view is for display and does not change the project's default distro. It
+  hashes one graph per distro, so compute the rows in the background and keep
+  the list responsive while they arrive.
 - **CLI:** `desc`, `refs`, `graph`, `log`, `dev`, `clean`, and `build --dry-run`
   accept and print distro-qualified names, using step 4's resolution. Print the
   qualified form only when the output holds more than one distro, so
   single-distro output is unchanged.
 
 Test with a name that exists in both distros, such as `busybox`: opening a log
-or cleaning a build must act on the row that was selected.
+or cleaning a build must act on the row that was selected. Run the same test in
+the all-distros view, where both rows are on screen at once.
 
 ### Keyed catalog
 
