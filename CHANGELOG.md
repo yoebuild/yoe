@@ -8,6 +8,9 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **The Raspberry Pi 5 uses an attached HDMI display.** It shows the `[yoe]`
+  splash screen, update progress, kernel messages, and a login prompt. The
+  serial console works as before.
 - **Debian and Ubuntu images update through yoe-init.** Images for a yoe-init
   machine now get a data partition and an update bundle on all three distros,
   and `qemu-x86_64-yoe-init` builds Debian and Ubuntu images. The machine's

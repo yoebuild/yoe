@@ -10,7 +10,7 @@ machine(
         unit = "linux-rpi5",
         provides = "linux",
         defconfig = "bcm2712_defconfig",
-        cmdline = "console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw",
+        cmdline = "console=tty1 console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw",
         initramfs = "yoe-initramfs",
     ),
     serial = serial_config(baud = 115200),
@@ -31,5 +31,6 @@ machine(
         # The microSD slot.
         disk = "mmcblk0",
         table = "mbr",
+        logo = "logo.png",
     ),
 )

@@ -1,3 +1,6 @@
+# Kernel messages go to the HDMI display (tty1) and the serial port. The
+# last console= is /dev/console, so init and the login stay on serial.
+#
 # On a yoe-init machine there is no root=: yoe-init, embedded in the kernel,
 # finds the root filesystem from its own configuration.
 _mc = getattr(ctx, "machine_config", None)
@@ -31,7 +34,7 @@ dtparam=nvme
 EOF
 """,
             "echo '%s' > $DESTDIR/boot/cmdline.txt" % (
-                "console=ttyAMA0,115200" if _yoe_init != None else "console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw"
+                "console=tty1 console=ttyAMA0,115200" if _yoe_init != None else "console=tty1 console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw"
             ),
         ]),
     ],

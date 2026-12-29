@@ -101,7 +101,8 @@ control, on three pins of the 40-pin header:
 The Linux device name differs between boards:
 
 - **RPi4** — mini-UART on `ttyS0` (cmdline.txt's `console=ttyS0,115200`)
-- **RPi5** — PL011 on `ttyAMA0` (cmdline.txt's `console=ttyAMA0,115200`)
+- **RPi5** — PL011 on `ttyAMA0` (cmdline.txt's `console=ttyAMA0,115200`). Kernel
+  messages and a login prompt also appear on an HDMI display
 
 Raspberry Pi boards do **not** have an on-board USB-to-serial bridge. The header
 is wired in the standard **Raspberry Pi USB-to-TTL serial cable** pinout, so
@@ -281,8 +282,7 @@ disable_splash=1
 
 ```
 RPi4:                 console=ttyS0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
-RPi5, Alpine:         console=ttyAMA0,115200
-RPi5, Debian/Ubuntu:  console=ttyAMA0,115200 root=/dev/mmcblk0p2 rootfstype=ext4 rootwait rw
+RPi5:                 console=tty1 console=ttyAMA0,115200
 ```
 
 - RPi4 uses the BCM2711 mini-UART, exposed as `ttyS0`.

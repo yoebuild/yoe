@@ -218,6 +218,10 @@ update media, and the reason when it enters rescue. It releases the display
 before the installed system starts. Units without a display use the console
 only.
 
+yoe-init loads no kernel modules, so it needs a display driver built into the
+kernel, or a framebuffer (`/dev/fb0`) set up by the board's firmware. The
+`raspberrypi5` kernel builds in the HDMI driver.
+
 ## Watchdog
 
 With `watchdog` set, yoe-init arms the device at the start of boot and services

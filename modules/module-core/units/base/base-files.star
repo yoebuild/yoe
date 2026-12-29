@@ -39,6 +39,18 @@ def _has_boot_partition():
             return True
     return False
 
+def _display_login_commands():
+    """Add a login on the display when the kernel console includes tty1.
+
+    systemd starts one on tty1 by itself; busybox init needs an entry.
+    """
+    mc = getattr(ctx, "machine_config", None)
+    kernel = getattr(mc, "kernel", None) if mc != None else None
+    cmdline = getattr(kernel, "cmdline", "") if kernel != None else ""
+    if "console=tty1" not in cmdline.split(" "):
+        return []
+    return ["echo 'tty1::respawn:/sbin/getty 38400 tty1 linux' >> $DESTDIR/etc/inittab"]
+
 def _watchdog_commands():
     """Hand the watchdog from yoe-init to systemd on Debian and Ubuntu.
 
@@ -177,6 +189,9 @@ def base_files(name = "base-files", users = None):
                     " sed -i '/^root:/ s#:/bin/sh$#:/bin/bash#'" +
                     " $DESTDIR/etc/passwd; fi",
                     install_template("inittab.tmpl", "$DESTDIR/etc/inittab"),
+                ]
+                + _display_login_commands()
+                + [
                     install_template("os-release.tmpl", "$DESTDIR/etc/os-release"),
                     # A machine with a boot partition loads the kernel
                     # from that partition's root and passes no root=.

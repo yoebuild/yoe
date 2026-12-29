@@ -7,6 +7,9 @@ _mc = getattr(ctx, "machine_config", None)
 _kernel = getattr(_mc, "kernel", None) if _mc != None else None
 _initramfs = getattr(_kernel, "initramfs", "") if _kernel != None else ""
 _zstd = ["zstd"] if _initramfs else []
+# Kconfig turns a =y into =m when a dependency is a module, and yoe-init
+# loads no modules, so the build checks that the display stayed built in.
+_builtin = "CONFIG_DRM CONFIG_DRM_VC4 CONFIG_I2C_BRCMSTB" if _initramfs else ""
 _fragments = ".yoe-container.cfg" + (" .yoe-init.cfg" if _initramfs else "")
 
 unit(
@@ -69,6 +72,16 @@ if [ -n "$missing" ]; then
 fi
 echo "container-config check passed"
 """,
+            """
+missing=""
+for opt in %s; do
+    grep -q "^${opt}=y" .config || missing="$missing $opt"
+done
+if [ -n "$missing" ]; then
+    echo "yoe-init config check FAILED — not built in:$missing" >&2
+    exit 1
+fi
+""" % _builtin,
             # HOSTCFLAGS/HOSTLDFLAGS carry the sysroot include/lib paths to the
             # kernel's host tools (e.g. certs/extract-cert, which #includes
             # <openssl/bio.h>). Host tools do not inherit CFLAGS/CPPFLAGS.
