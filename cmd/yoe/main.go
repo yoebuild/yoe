@@ -596,7 +596,21 @@ func cmdClean(args []string) {
 		dir = "."
 	}
 
-	if err := yoe.RunClean(dir, build.Arch(), *all, *force, fs.Args()); err != nil {
+	// Named units are resolved against the project, so a qualified name
+	// (alpine:busybox) cleans that distro's build and a bare name cleans
+	// the one `yoe build` would write. Cleaning everything needs no
+	// project, and so still works when the project does not load.
+	var keys []yoestar.UnitKey
+	if fs.NArg() > 0 {
+		proj, _, _, err := loadProjectForTargets(dir)
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		if keys, err = proj.ResolveTargets(fs.Args()); err != nil {
+			fail("Error: %v", err)
+		}
+	}
+	if err := yoe.RunClean(dir, *all, *force, keys); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -765,9 +779,52 @@ func readOverrides() yoestar.LocalOverrides {
 // log, and loading the project without projectLoadOpts() crashed with
 // "undefined: alpine_feed" on any project whose modules declare a feed.
 func unitBuildDirForCWD(dir, unitName string) (string, error) {
+	t, err := resolveUnitForCWD(dir, unitName)
+	if err != nil {
+		return "", err
+	}
+	return t.buildDir, nil
+}
+
+// unitTarget is a unit named on the command line, resolved against the
+// project: its key, the scope directory it builds in, and its build
+// directory.
+type unitTarget struct {
+	proj     *yoestar.Project
+	key      yoestar.UnitKey
+	scopeDir string
+	buildDir string
+}
+
+// resolveUnitForCWD loads the project in dir and resolves a command-line
+// target against it. The target may be qualified ("alpine:busybox"); a
+// bare name follows an image's own distro, or the project's effective
+// distro for anything else. Every subcommand that acts on one unit's
+// build directory resolves it here, so they all agree with `yoe build`
+// about which directory a name means.
+func resolveUnitForCWD(dir, target string) (unitTarget, error) {
+	proj, arch, machine, err := loadProjectForTargets(dir)
+	if err != nil {
+		return unitTarget{}, err
+	}
+	key, buildDir, err := build.TargetBuildDir(proj, dir, arch, machine, target)
+	if err != nil {
+		return unitTarget{}, err
+	}
+	return unitTarget{
+		proj:     proj,
+		key:      key,
+		scopeDir: build.KeyScopeDir(proj, key, arch, machine),
+		buildDir: buildDir,
+	}, nil
+}
+
+// loadProjectForTargets loads the project in dir the way `yoe build`
+// does — honoring the developer's local.star machine and distro
+// overrides — and returns it with the target arch and machine, which is
+// what resolving a unit's build directory needs.
+func loadProjectForTargets(dir string) (*yoestar.Project, string, string, error) {
 	opts := projectLoadOpts()
-	// Honor the developer's local.star machine/distro override so we navigate
-	// the same build/<distro>/<name>.<scope>/ subtree `yoe build` wrote to.
 	ov := readOverrides()
 	machine := ov.Machine
 	if machine != "" {
@@ -775,7 +832,7 @@ func unitBuildDirForCWD(dir, unitName string) (string, error) {
 	}
 	proj, err := yoestar.LoadProject(dir, opts...)
 	if err != nil {
-		return "", fmt.Errorf("loading project to resolve distro: %w", err)
+		return nil, "", "", fmt.Errorf("loading project to resolve distro: %w", err)
 	}
 	if ov.DefaultEnvironmentOverride != "" {
 		proj.DefaultEnvironmentOverride = ov.DefaultEnvironmentOverride
@@ -785,18 +842,9 @@ func unitBuildDirForCWD(dir, unitName string) (string, error) {
 	}
 	arch, err := resolveTargetArch(proj, machine)
 	if err != nil {
-		return "", err
+		return nil, "", "", err
 	}
-	key, err := proj.ResolveTarget(unitName)
-	if err != nil {
-		return "", err
-	}
-	distro, unitName := key.Environment, key.Name
-	scopeDir := arch
-	if u := proj.LookupUnit(distro, unitName); u != nil {
-		scopeDir = build.ScopeDir(u, arch, machine)
-	}
-	return build.UnitBuildDir(dir, scopeDir, unitName, distro), nil
+	return proj, arch, machine, nil
 }
 
 func defaultArch(proj *yoestar.Project) string {
@@ -888,14 +936,22 @@ func cmdDev(args []string) {
 		if len(args) < 2 {
 			fail("Usage: %s dev extract <unit>", os.Args[0])
 		}
-		if err := yoe.DevExtract(loadProject(), dir, args[1], os.Stdout); err != nil {
+		t, err := resolveUnitForCWD(dir, args[1])
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		if err := yoe.DevExtract(t.proj, dir, t.scopeDir, t.key, os.Stdout); err != nil {
 			fail("Error: %v", err)
 		}
 	case "diff":
 		if len(args) < 2 {
 			fail("Usage: %s dev diff <unit>", os.Args[0])
 		}
-		if err := yoe.DevDiff(dir, args[1], os.Stdout); err != nil {
+		t, err := resolveUnitForCWD(dir, args[1])
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		if err := yoe.DevDiff(dir, t.scopeDir, t.key, os.Stdout); err != nil {
 			fail("Error: %v", err)
 		}
 	case "status":

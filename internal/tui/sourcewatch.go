@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/yoebuild/yoe/internal/source"
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
 
 // sourceTarget distinguishes a unit-side dev clone from a module-side
@@ -24,10 +25,22 @@ const (
 // from dev → dev-mod). The model's Update handler invalidates the
 // cached state so the next render re-reads it.
 type sourceStateChangedMsg struct {
-	target sourceTarget
-	name   string
-	state  source.State
+	ref   sourceRef
+	state source.State
 }
+
+// sourceRef names one dev clone: a unit as built for one distro, or a
+// module. A unit built for two distros has two clones, one per build
+// directory, so a unit is named by its key and not by its name alone.
+type sourceRef struct {
+	target sourceTarget
+	unit   yoestar.UnitKey // set when target is targetUnit
+	module string          // set when target is targetModule
+}
+
+func unitRef(key yoestar.UnitKey) sourceRef { return sourceRef{target: targetUnit, unit: key} }
+
+func moduleRef(name string) sourceRef { return sourceRef{target: targetModule, module: name} }
 
 // watchedSource is one tracked dev* clone. `dir` is the directory
 // passed to source.DetectState; for units that's the unit's `src`
@@ -39,8 +52,7 @@ type sourceStateChangedMsg struct {
 // inside SrcHashInputs does. Comparing both lets the watcher catch
 // content drift within dev-dirty in addition to state transitions.
 type watchedSource struct {
-	target     sourceTarget
-	name       string
+	ref        sourceRef
 	dir        string
 	last       source.State
 	lastInputs string
@@ -57,7 +69,7 @@ type watchedSource struct {
 // call for.
 type sourceWatcher struct {
 	mu       sync.Mutex
-	items    map[string]*watchedSource
+	items    map[sourceRef]*watchedSource
 	stop     chan struct{}
 	interval time.Duration
 
@@ -72,7 +84,7 @@ type sourceWatcher struct {
 // arm / disarm calls take effect.
 func newSourceWatcher() *sourceWatcher {
 	return &sourceWatcher{
-		items:    make(map[string]*watchedSource),
+		items:    make(map[sourceRef]*watchedSource),
 		stop:     make(chan struct{}),
 		interval: 2 * time.Second,
 	}
@@ -144,13 +156,13 @@ func (w *sourceWatcher) tick() {
 			continue
 		}
 		w.mu.Lock()
-		if cached, ok := w.items[watcherKey(it.target, it.name)]; ok {
+		if cached, ok := w.items[it.ref]; ok {
 			cached.last = cur
 			cached.lastInputs = curInputs
 		}
 		w.mu.Unlock()
 		if send != nil {
-			send(sourceStateChangedMsg{target: it.target, name: it.name, state: cur})
+			send(sourceStateChangedMsg{ref: it.ref, state: cur})
 		}
 	}
 }
@@ -163,11 +175,10 @@ func (w *sourceWatcher) tick() {
 // baseline to diff against. Without this, the watcher would compute
 // the (non-empty) SrcHashInputs on the first poll, compare to the
 // zero-value "", and fire a spurious state-change event.
-func (w *sourceWatcher) Arm(target sourceTarget, name, dir string, current source.State) {
+func (w *sourceWatcher) Arm(ref sourceRef, dir string, current source.State) {
 	w.mu.Lock()
-	w.items[watcherKey(target, name)] = &watchedSource{
-		target:     target,
-		name:       name,
+	w.items[ref] = &watchedSource{
+		ref:        ref,
 		dir:        dir,
 		last:       current,
 		lastInputs: source.SrcHashInputs(dir, current),
@@ -176,27 +187,17 @@ func (w *sourceWatcher) Arm(target sourceTarget, name, dir string, current sourc
 }
 
 // Disarm stops watching a unit/module. No-op if not armed.
-func (w *sourceWatcher) Disarm(target sourceTarget, name string) {
+func (w *sourceWatcher) Disarm(ref sourceRef) {
 	w.mu.Lock()
-	delete(w.items, watcherKey(target, name))
+	delete(w.items, ref)
 	w.mu.Unlock()
 }
 
 // IsArmed returns true if the named target is currently being polled.
 // Used by tests; the TUI never has a reason to ask.
-func (w *sourceWatcher) IsArmed(target sourceTarget, name string) bool {
+func (w *sourceWatcher) IsArmed(ref sourceRef) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_, ok := w.items[watcherKey(target, name)]
+	_, ok := w.items[ref]
 	return ok
-}
-
-func watcherKey(target sourceTarget, name string) string {
-	switch target {
-	case targetUnit:
-		return "u:" + name
-	case targetModule:
-		return "m:" + name
-	}
-	return name
 }

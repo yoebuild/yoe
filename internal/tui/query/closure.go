@@ -5,87 +5,85 @@ import (
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
 
-// BuildInClosure returns the set of unit names reachable from root by
-// walking build-time deps (Unit.Deps), runtime deps (Unit.RuntimeDeps,
-// routed through proj.Provides), and — for image units — the artifact
-// list. The root is included.
+// BuildInClosure returns the units reachable from root, each named with
+// the distro it is built for. It walks build-time deps (Unit.Deps),
+// output dependencies (Unit.OutputDeps, which may name another distro),
+// runtime deps (routed through the distro's provides), and — for image
+// units — the artifact list. The root is included.
+//
+// An output dependency carries its own distro, so the closure of a
+// Debian image whose kernel embeds an Alpine initramfs holds Debian keys
+// and Alpine keys side by side. Everything else stays in the distro of
+// the unit that names it.
 //
 // Returns nil if root is not a unit in proj. Callers treat nil as "match
 // nothing", which matches the spec's `in:nonexistent` failure mode.
 //
-// Cycles and missing dependency names are tolerated silently: the walker
-// never recurses into a name it has already visited, and missing names
-// are skipped (the build planner is responsible for flagging them).
-func BuildInClosure(proj *yoestar.Project, root string) map[string]bool {
-	if proj == nil {
+// Cycles and missing dependency names are tolerated: the walker never
+// revisits a key, and missing names are skipped (the build planner is
+// responsible for reporting them).
+func BuildInClosure(proj *yoestar.Project, root yoestar.UnitKey) map[yoestar.UnitKey]bool {
+	if proj == nil || !root.Environment.Decided() {
 		return nil
 	}
-	// The TUI query has no image scope, so resolve through the
-	// project's effective distro. If neither default_distro nor an
-	// override is set, fall back to scanning any module for the root
-	// — search-as-you-type UX is best-effort.
-	distro, _ := proj.EffectiveEnvironment()
-	rootUnit := proj.LookupUnit(distro, root)
-	if rootUnit == nil {
-		rootUnit = proj.AnyUnit(root)
-	}
-	if rootUnit == nil {
+	if proj.LookupUnit(root.Environment, root.Name) == nil {
 		return nil
 	}
 
-	seen := map[string]bool{}
-	var walk func(name string)
-	walk = func(name string) {
-		// Distro-aware provides resolution so a virtual like
-		// "toolchain" routes to toolchain-musl in an alpine closure
-		// and toolchain-glibc in a debian closure. The global
-		// proj.Provides table has one winner per virtual and would
-		// silently drag the wrong-distro variant into the closure.
-		if distro != "" {
-			if real := proj.ResolveProvidesForDistro(name, distro); real != "" {
-				name = real
-			}
-		} else if real, ok := proj.Provides[name]; ok {
-			name = real
+	seen := map[yoestar.UnitKey]bool{}
+	// byEnv groups the walked names by distro, for the runtime closure
+	// below; queue holds the names that closure still has to be rooted at.
+	byEnv := map[yoestar.Environment][]string{}
+	var walk func(key yoestar.UnitKey)
+	walk = func(key yoestar.UnitKey) {
+		// Provides resolve per distro, so a virtual like "toolchain"
+		// routes to toolchain-musl in an Alpine closure and
+		// toolchain-glibc in a Debian one.
+		if real := proj.ResolveProvidesForDistro(key.Name, key.Environment); real != "" {
+			key.Name = real
 		}
-		u := proj.LookupUnit(distro, name)
-		if u == nil {
-			u = proj.AnyUnit(name)
-		}
-		if u == nil || seen[name] {
+		u := proj.LookupUnit(key.Environment, key.Name)
+		if u == nil || seen[key] {
 			return
 		}
-		seen[name] = true
-		for _, dep := range u.DepsForDistro(distro) {
-			walk(dep)
+		seen[key] = true
+		byEnv[key.Environment] = append(byEnv[key.Environment], key.Name)
+		for _, dep := range u.DepsForDistro(key.Environment) {
+			walk(yoestar.UnitKey{Environment: key.Environment, Name: dep})
 		}
-		// image units carry their package list in Artifacts; treat those
-		// as deps for closure purposes (resolve.BuildDAG does the same
-		// promotion when constructing the build graph).
+		for _, out := range u.OutputDepKeys() {
+			walk(out)
+		}
+		// Image units carry their package list in Artifacts; treat those
+		// as deps for closure purposes, as the build graph does.
 		if u.Class == "image" {
 			for _, a := range u.Artifacts {
-				walk(a)
+				walk(yoestar.UnitKey{Environment: key.Environment, Name: a})
 			}
 		}
 	}
 	walk(root)
 
 	// Union the runtime-dep closure rooted at every unit walked so far,
-	// not just `root`. An image's own RuntimeDeps are empty — its package
-	// set lives in Artifacts — so rooting only at `root` would expand
+	// not just root. An image's own RuntimeDeps are empty — its package
+	// set lives in Artifacts — so rooting only at root would expand
 	// nothing. Rooting at the whole walked set pulls in each member's
-	// transitive runtime deps (e.g. python3 → libexpat), so the closure
-	// is correct even when an artifact's runtime deps weren't already
-	// flattened into image.Artifacts. RuntimeClosure routes through
-	// proj.Provides and tolerates missing names. Empty distro
-	// short-circuits (the walker would panic on it).
-	if distro != "" {
-		roots := make([]string, 0, len(seen))
-		for name := range seen {
-			roots = append(roots, name)
-		}
-		for _, name := range resolve.RuntimeClosure(proj, roots, distro) {
-			seen[name] = true
+	// transitive runtime deps (e.g. python3 → libexpat). Each distro's
+	// names are closed within that distro. A runtime dep can itself have
+	// build and output deps, so those are walked too, until no distro
+	// gains a name.
+	done := map[yoestar.Environment]int{}
+	for changed := true; changed; {
+		changed = false
+		for env, names := range byEnv {
+			if done[env] == len(names) {
+				continue
+			}
+			done[env] = len(names)
+			changed = true
+			for _, name := range resolve.RuntimeClosure(proj, names, env) {
+				walk(yoestar.UnitKey{Environment: env, Name: name})
+			}
 		}
 	}
 	return seen

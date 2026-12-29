@@ -199,14 +199,13 @@ type sourcePromptOption struct {
 // view in `prevView` so cancelling the prompt restores it; the action
 // fires on Enter and clears the state.
 type sourcePrompt struct {
-	kind       sourcePromptKind
-	target     string // "unit" | "module"
-	targetName string
-	header     string
-	subheader  string // optional dim line under the title (e.g. "upstream: …")
-	options    []sourcePromptOption
-	cursor     int
-	prevView   viewKind
+	kind      sourcePromptKind
+	ref       sourceRef // the unit or module the prompt is about
+	header    string
+	subheader string // optional dim line under the title (e.g. "upstream: …")
+	options   []sourcePromptOption
+	cursor    int
+	prevView  viewKind
 
 	// Carried across multi-stage prompts. The pin → dev flow asks for
 	// the remote scheme first, then for the fetch depth — chosenSSH
@@ -219,9 +218,8 @@ type sourcePrompt struct {
 // git work. The spinner ticks autonomously via spinner.Tick; the
 // completion message arrives as sourceOpDoneMsg.
 type sourceOp struct {
-	target   sourceTarget // unit or module — drives cache invalidation on done
-	name     string
-	label    string // user-facing description ("fetching upstream history for foo")
+	ref      sourceRef // unit or module — drives cache invalidation on done
+	label    string    // user-facing description ("fetching upstream history for foo")
 	spinner  spinner.Model
 	prevView viewKind
 }
@@ -230,8 +228,7 @@ type sourceOp struct {
 // is nil on success; successMsg is set in that case for the status
 // strip ("foo switched to dev mode").
 type sourceOpDoneMsg struct {
-	target     sourceTarget
-	name       string
+	ref        sourceRef
 	err        error
 	successMsg string
 }
@@ -354,7 +351,7 @@ func statusKey(s unitStatus) string {
 type tickMsg time.Time
 
 type buildDoneMsg struct {
-	unit string
+	unit yoestar.UnitKey
 	err  error
 }
 
@@ -439,12 +436,21 @@ type model struct {
 	distro       yoestar.Environment
 	warning      string // persistent warning banner (e.g., binfmt missing)
 	notification string // transient global notification (e.g., container rebuild)
-	dag          *resolve.DAG
-	units        []string
-	hashes       map[yoestar.UnitKey]string
-	statuses     map[yoestar.UnitKey]unitStatus
-	// rowKeys caches the key of each listed unit; see key.
-	rowKeys           map[string]yoestar.UnitKey
+	// rows is the unit list: one entry per unit and the distro it is
+	// built for, so a name built for two distros is two rows. Every
+	// per-unit map below is keyed the same way, and every action on a row
+	// uses that row's key.
+	rows []yoestar.UnitKey
+	// allDistros is the list's mode: false lists the selected distro's
+	// units, true lists the units of every distro the project's images
+	// use. It is a view setting only and never changes the project's
+	// default distro. listLoading is set while a background load for a
+	// mode switch is in flight.
+	allDistros        bool
+	listLoading       bool
+	dags              map[yoestar.Environment]*resolve.DAG
+	hashes            map[yoestar.UnitKey]string
+	statuses          map[yoestar.UnitKey]unitStatus
 	cursor            int
 	view              viewKind
 	helpShowing       bool              // `?`-toggled keybinding overlay for the current page
@@ -453,7 +459,7 @@ type model struct {
 	modulesCursor     int               // cursor row in the Modules tab
 	diagnosticsCursor int               // cursor row in the Diagnostics tab
 	moduleStatus      map[string]string // module name -> "clean" / "dirty (N)" / "missing" / err; populated lazily
-	detailUnit        string
+	detailUnit        yoestar.UnitKey
 	outputLines       []string // executor output (executor.log)
 	logLines          []string // build log (build.log)
 	detailScroll      int      // scroll offset from top in detail view
@@ -463,18 +469,19 @@ type model struct {
 	width             int
 	height            int
 	message           string
-	building          map[string]bool
-	cancels           map[string]context.CancelFunc // cancel funcs for active builds
-	confirm           string                        // non-empty = waiting for y/n confirmation
-	queryEditing      bool                          // true while the user is typing in the query bar
-	queryInput        string                        // text in the query bar; live-parsed every keystroke
-	queryError        string                        // last parse error; rendered next to the query bar
-	queryCompletions  []string                      // tab-completion candidates, rendered under the bar
-	inSet             map[string]bool               // pre-computed in:X closure for the active query, nil if no in: filter
-	visible           []int                         // indexes into m.units after applying m.query
-	query             query.Query                   // active query, applied to m.units to produce visible
-	queryRevertTo     query.Query                   // snapshot taken when the user opens `/`
-	savedQuery        string                        // canonical form of the last user-saved query (or bootstrap)
+	building          map[yoestar.UnitKey]bool
+	cancels           map[yoestar.UnitKey]context.CancelFunc // cancel funcs for active builds
+	confirmKey        yoestar.UnitKey                        // the row a per-unit confirmation is about
+	confirm           string                                 // non-empty = waiting for y/n confirmation
+	queryEditing      bool                                   // true while the user is typing in the query bar
+	queryInput        string                                 // text in the query bar; live-parsed every keystroke
+	queryError        string                                 // last parse error; rendered next to the query bar
+	queryCompletions  []string                               // tab-completion candidates, rendered under the bar
+	inSet             map[yoestar.UnitKey]bool               // pre-computed in:X closure for the active query, nil if no in: filter
+	visible           []int                                  // indexes into m.rows after applying m.query
+	query             query.Query                            // active query, applied to m.rows to produce visible
+	queryRevertTo     query.Query                            // snapshot taken when the user opens `/`
+	savedQuery        string                                 // canonical form of the last user-saved query (or bootstrap)
 
 	// Detail log search
 	detailSearching  bool   // true = detail search input active
@@ -513,7 +520,7 @@ type model struct {
 	serialInit tea.Cmd // line pump for a session opened before Init ran
 
 	// Flash view
-	flashUnit       string
+	flashUnit       yoestar.UnitKey
 	flashCandidates []device.Candidate
 	flashCursor     int
 	flashStage      flashStage
@@ -531,7 +538,7 @@ type model struct {
 	flashIgnored map[string]bool
 
 	// Deploy view
-	deployUnit   string
+	deployUnit   yoestar.UnitKey
 	deployHost   string // text input buffer
 	deployStage  deployStage
 	deployOutput []string
@@ -549,18 +556,18 @@ type model struct {
 	buildProgress progress.Model
 	buildTotal    int
 	buildDone     int
-	buildPending  map[string]bool
+	buildPending  map[yoestar.UnitKey]bool
 
 	// Per-unit display metrics — recomputed on project reload and after
 	// builds so the unit table reflects fresh on-disk state.
-	unitSize map[string]int64 // installed bytes (image units: .img file size)
-	unitDeps map[string]int   // runtime closure size, excluding the unit itself
+	unitSize map[yoestar.UnitKey]int64 // installed bytes (image units: .img file size)
+	unitDeps map[yoestar.UnitKey]int   // runtime closure size, excluding the unit itself
 
 	// Source-state cache for the SRC column. Populated lazily from
 	// BuildMeta.SourceState (units) or module.ReadState (modules) on
 	// first render, then refreshed by U9's fsnotify watcher. Cleared
 	// on project reload so stale entries don't survive a restart.
-	unitSrcStates   map[string]source.State
+	unitSrcStates   map[yoestar.UnitKey]source.State
 	moduleSrcStates map[string]source.State
 
 	// Active dev-mode modal (SSH/HTTPS picker, promote-kind picker,
@@ -635,18 +642,10 @@ func newModel(proj *yoestar.Project, projectDir string, cfg Config) (model, erro
 	// Build the graph of the effective distro's units, matching the
 	// build executor and the in-app recompute path, so the hashes here
 	// are the ones builds are cached under.
-	dag, err := resolve.BuildDAG(proj, distro)
+	list, err := loadListing(proj, projectDir, arch, []yoestar.Environment{distro})
 	if err != nil {
-		return model{}, fmt.Errorf("building DAG: %w", err)
+		return model{}, err
 	}
-	hashes, err := resolve.ComputeAllHashes(dag, arch, proj.Defaults.Machine, build.SrcInputsFn(projectDir, arch, proj.Defaults.Machine))
-	if err != nil {
-		return model{}, fmt.Errorf("computing hashes: %w", err)
-	}
-
-	units := allUnits(proj)
-	statuses := scanStatuses(proj, projectDir, arch, proj.Defaults.Machine, distro, units, hashes)
-
 	machines := sortedKeys(proj.Machines)
 
 	// Read local.star once for both deploy-host prefill and query bootstrap.
@@ -662,20 +661,19 @@ func newModel(proj *yoestar.Project, projectDir string, cfg Config) (model, erro
 		projectDir:      projectDir,
 		arch:            arch,
 		distro:          distro,
-		dag:             dag,
-		units:           units,
-		hashes:          hashes,
-		statuses:        statuses,
-		rowKeys:         map[string]yoestar.UnitKey{},
-		building:        make(map[string]bool),
-		cancels:         make(map[string]context.CancelFunc),
-		unitSrcStates:   make(map[string]source.State),
+		rows:            list.rows,
+		hashes:          list.hashes,
+		statuses:        list.statuses,
+		dags:            list.dags,
+		building:        make(map[yoestar.UnitKey]bool),
+		cancels:         make(map[yoestar.UnitKey]context.CancelFunc),
+		unitSrcStates:   make(map[yoestar.UnitKey]source.State),
 		moduleSrcStates: make(map[string]source.State),
 		srcWatcher:      newSourceWatcher(),
 		machines:        machines,
 		flashProgress:   progress.New(progress.WithDefaultGradient()),
 		buildProgress:   progress.New(progress.WithDefaultGradient(), progress.WithoutPercentage()),
-		buildPending:    make(map[string]bool),
+		buildPending:    make(map[yoestar.UnitKey]bool),
 		deployHost:      ov.DeployHost,
 		parallelBuilds:  parallelBuilds,
 		qemuMemory:      ov.QEMUMemory,
@@ -830,16 +828,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.message = msg.successMsg
-		switch msg.target {
+		switch msg.ref.target {
 		case targetUnit:
-			m.invalidateUnitState(msg.name)
+			m.invalidateUnitState(msg.ref.unit)
 			// The previous build status reflected a different source
 			// state; toggling pin↔dev (or P-pinning) invalidates that
 			// — clear the cached/built status so the row doesn't
 			// misleadingly show a green check for the old build.
-			m.clearStatus(msg.name)
+			m.clearStatus(msg.ref.unit)
 		case targetModule:
-			m.invalidateModuleState(msg.name)
+			m.invalidateModuleState(msg.ref.module)
 		}
 		return m, nil
 
@@ -848,10 +846,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// dev clone outside the TUI). Update the cache directly so
 		// the next render shows the new token without forcing a full
 		// project reload.
-		switch msg.target {
+		switch msg.ref.target {
 		case targetUnit:
 			if m.unitSrcStates != nil {
-				m.unitSrcStates[msg.name] = msg.state
+				m.unitSrcStates[msg.ref.unit] = msg.state
 			}
 			// A state transition (dev → dev-mod, dev → dev-dirty,
 			// etc.) means the working tree no longer matches what
@@ -861,31 +859,26 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// folds HEAD sha + diff sha for dev-dirty), so the next
 			// build correctly cache-misses; this just makes the row
 			// reflect that immediately.
-			m.clearStatus(msg.name)
+			m.clearStatus(msg.ref.unit)
 		case targetModule:
 			if m.moduleSrcStates != nil {
-				m.moduleSrcStates[msg.name] = msg.state
+				m.moduleSrcStates[msg.ref.module] = msg.state
 			}
 		}
 		return m, nil
 
 	case buildEventMsg:
-		// Status is recorded for whichever distro's build reported it.
-		// The list shows one row per name, so the row-level effects
-		// below apply only when the event is about that row's build;
-		// a unit this build needs from another distro can share a name
-		// with a listed one (both builds have a "toolchain").
+		// Status is recorded under the key the build reported, so a
+		// unit needed from another distro updates its own row and never
+		// the row of a same-named unit (both builds have a "toolchain").
 		st, known := map[string]unitStatus{
 			"cached": statusCached, "done": statusCached,
 			"waiting": statusWaiting, "building": statusBuilding, "failed": statusFailed,
 		}[msg.status]
 		if known {
-			m.setStatusKey(msg.key, st)
+			m.setStatus(msg.key, st)
 		}
-		if m.key(msg.key.Name) != msg.key {
-			return m, nil
-		}
-		unit := msg.key.Name
+		unit := msg.key
 		switch msg.status {
 		case "done":
 			// Build just finished writing this unit's build.json (or
@@ -918,20 +911,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case allDistrosLoadedMsg:
+		return m.applyLoadedListing(msg)
+
 	case buildDoneMsg:
 		delete(m.building, msg.unit)
 		delete(m.cancels, msg.unit)
 		if msg.err != nil {
 			if msg.err.Error() == "build cancelled" || strings.Contains(msg.err.Error(), "signal: killed") {
 				m.setStatus(msg.unit, statusNone)
-				m.message = fmt.Sprintf("Build cancelled: %s", msg.unit)
+				m.message = fmt.Sprintf("Build cancelled: %s", m.label(msg.unit))
 			} else {
 				m.setStatus(msg.unit, statusFailed)
-				m.message = fmt.Sprintf("Build failed: %s", msg.unit)
+				m.message = fmt.Sprintf("Build failed: %s", m.label(msg.unit))
 			}
 		} else {
 			m.setStatus(msg.unit, statusCached)
-			m.message = fmt.Sprintf("Build complete: %s", msg.unit)
+			m.message = fmt.Sprintf("Build complete: %s", m.label(msg.unit))
 			m.recomputeMetrics()
 			// Re-sort so newly-known size/deps land in the right place
 			// when the user is sorted by one of those columns.
@@ -1211,8 +1207,8 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "enter":
-		if m.cursor < len(m.units) {
-			m.detailUnit = m.units[m.cursor]
+		if m.cursor < len(m.rows) {
+			m.detailUnit = m.rows[m.cursor]
 			m.view = viewDetail
 			m.detailTab = detailTabInfo
 			m.detailFiles = nil
@@ -1227,37 +1223,38 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "b":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
 			// Build is an action, not navigation: clear the idle timer
 			// so the upcoming cascade of "building" events can auto-
 			// follow the actively compiling unit into view.
 			m.lastKeypress = time.Time{}
-			return m, m.startBuild(name)
+			return m, m.startBuild(key)
 		}
 		return m, nil
 
 	case "x":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			if _, ok := m.cancels[name]; ok {
-				m.confirm = "cancel:" + name
-				m.message = fmt.Sprintf("Cancel build of %s? (y/n)", name)
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			if _, ok := m.cancels[key]; ok {
+				m.confirm = "cancel"
+				m.confirmKey = key
+				m.message = fmt.Sprintf("Cancel build of %s? (y/n)", m.label(key))
 			}
 		}
 		return m, nil
 
 	case "u":
-		if m.cursor < len(m.units) {
-			return m.openSourcePromptForUnit(m.units[m.cursor])
+		if m.cursor < len(m.rows) {
+			return m.openSourcePromptForUnit(m.rows[m.cursor])
 		}
 		return m, nil
 
 	case "B":
 		var cmds []tea.Cmd
-		for _, name := range m.units {
-			if m.status(name) != statusBuilding {
-				if cmd := m.startBuild(name); cmd != nil {
+		for _, key := range m.rows {
+			if m.status(key) != statusBuilding {
+				if cmd := m.startBuild(key); cmd != nil {
 					cmds = append(cmds, cmd)
 				}
 			}
@@ -1269,38 +1266,38 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(cmds...)
 
 	case "e":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
 			// Feed-materialized units (alpine_feed / apt_feed) have
 			// no .star file — the help bar already hides "e" for them,
 			// so swallow the keypress silently rather than printing a
 			// "could not find" message.
-			if m.unitFromFeed(name) {
+			if m.unitFromFeed(key) {
 				return m, nil
 			}
 			// Use the resolved unit's DefinedIn (= the winning module's
 			// .star directory after prefer_modules + last-module-wins
 			// shadowing) so editing opens the file yoe actually uses,
-			// not just the first `<name>.star` the filesystem walk hits.
-			if path := unitStarPath(m.proj.LookupUnit(m.distro, name)); path != "" {
+			// not just the first `<key>.star` the filesystem walk hits.
+			if path := unitStarPath(m.unit(key)); path != "" {
 				return m, m.execEditor(path)
 			}
 			// Fallback for derived units (e.g., base-files-dev defined
 			// via a helper inside another .star): scan the project for
-			// any file mentioning the name.
-			if path := findUnitFile(m.projectDir, name); path != "" {
+			// any file mentioning the key.
+			if path := findUnitFile(m.projectDir, key.Name); path != "" {
 				return m, m.execEditor(path)
 			}
-			m.message = fmt.Sprintf("Could not find .star file for %s", name)
+			m.message = fmt.Sprintf("Could not find .star file for %s", m.label(key))
 		}
 		return m, nil
 
 	case "$":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			srcDir := m.unitSrcDir(name)
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			srcDir := m.unitSrcDir(key)
 			if srcDir == "" {
-				m.message = fmt.Sprintf("No source for %s — build it first (b) or it has no source", name)
+				m.message = fmt.Sprintf("No source for %s — build it first (b) or it has no source", m.label(key))
 				return m, nil
 			}
 			return m, m.execShell(srcDir)
@@ -1308,20 +1305,20 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "l":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			logPath := filepath.Join(build.UnitBuildDir(m.projectDir, m.unitScopeDir(name), name, m.distro), "build.log")
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			logPath := filepath.Join(m.buildDir(key), "build.log")
 			if _, err := os.Stat(logPath); err == nil {
 				return m, m.execEditor(logPath)
 			}
-			m.message = fmt.Sprintf("No build log for %s", name)
+			m.message = fmt.Sprintf("No build log for %s", m.label(key))
 		}
 		return m, nil
 
 	case "d":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			logPath := filepath.Join(build.UnitBuildDir(m.projectDir, m.unitScopeDir(name), name, m.distro), "build.log")
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			logPath := filepath.Join(m.buildDir(key), "build.log")
 			c := exec.Command("claude", fmt.Sprintf("diagnose %s", logPath))
 			c.Dir = m.projectDir
 			return m, tea.ExecProcess(c, func(err error) tea.Msg {
@@ -1338,9 +1335,9 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 
 	case "r":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			if u := m.proj.LookupUnit(m.distro, name); u != nil && u.Class == "image" {
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			if u := m.unit(key); u != nil && u.Class == "image" {
 				// Catch "a guest is already running" before launching, so
 				// the reason shows in the TUI rather than scrolling past
 				// as an opaque subprocess exit code. Layer in the local.star
@@ -1355,7 +1352,7 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					}
 				}
 				args := append([]string{}, m.globalFlagArgs...)
-				args = append(args, "run", name, "--machine", m.proj.Defaults.Machine)
+				args = append(args, "run", key.String(), "--machine", m.proj.Defaults.Machine)
 				c := exec.Command(os.Args[0], args...)
 				c.Dir = m.projectDir
 				// Capture stderr (still shown live via the tee) so a
@@ -1368,20 +1365,20 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 					return execDoneMsg{err: err, stderr: errBuf.String()}
 				})
 			}
-			m.message = fmt.Sprintf("%s is not an image unit", name)
+			m.message = fmt.Sprintf("%s is not an image unit", m.label(key))
 		}
 		return m, nil
 
 	case "f":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			u := m.proj.LookupUnit(m.distro, name)
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			u := m.unit(key)
 			if u == nil || u.Class != "image" {
-				m.message = fmt.Sprintf("%s is not an image unit", name)
+				m.message = fmt.Sprintf("%s is not an image unit", m.label(key))
 				return m, nil
 			}
-			if m.status(name) != statusCached {
-				m.message = fmt.Sprintf("Build %s first before flashing", name)
+			if m.status(key) != statusCached {
+				m.message = fmt.Sprintf("Build %s first before flashing", m.label(key))
 				return m, nil
 			}
 			cands, err := device.ListCandidates()
@@ -1389,7 +1386,7 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.message = fmt.Sprintf("Listing devices: %v", err)
 				return m, nil
 			}
-			m.flashUnit = name
+			m.flashUnit = key
 			m.flashCandidates = cands
 			m.flashIgnored = map[string]bool{}
 			lastDevice := ""
@@ -1422,14 +1419,14 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "D":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			u := m.proj.LookupUnit(m.distro, name)
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			u := m.unit(key)
 			if u == nil || u.Class == "image" {
-				m.message = fmt.Sprintf("%s is an image unit; use `f` to flash, not deploy", name)
+				m.message = fmt.Sprintf("%s is an image unit; use `f` to flash, not deploy", m.label(key))
 				return m, nil
 			}
-			m.deployUnit = name
+			m.deployUnit = key
 			m.deployStage = deployHostInput
 			m.deployOutput = nil
 			m.deployErr = nil
@@ -1438,10 +1435,11 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "c":
-		if m.cursor < len(m.units) {
-			name := m.units[m.cursor]
-			m.confirm = "clean:" + name
-			m.message = fmt.Sprintf("Clean %s? All build artifacts will be removed. (y/n)", name)
+		if m.cursor < len(m.rows) {
+			key := m.rows[m.cursor]
+			m.confirm = "clean"
+			m.confirmKey = key
+			m.message = fmt.Sprintf("Clean %s? All build artifacts will be removed. (y/n)", m.label(key))
 		}
 		return m, nil
 
@@ -1481,6 +1479,9 @@ func (m model) updateUnits(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.queryError = ""
 		m.applyQuery()
 		return m, nil
+
+	case "A":
+		return m.toggleAllDistros()
 
 	case "S":
 		// Save the current active query to local.star as the new default.
@@ -1774,7 +1775,8 @@ func (m model) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "tab":
 		ctx := query.Context{
 			Modules: m.moduleNames(),
-			Units:   m.units, // already sorted
+			Units:   m.unitNames(),
+			Distros: m.distroNames(),
 		}
 		start, end, cands := query.Complete(m.queryInput, ctx)
 		switch len(cands) {
@@ -1855,15 +1857,15 @@ func (m *model) applyQuery() {
 func (m *model) refreshVisible() {
 	m.inSet = nil
 	if root := m.query.InRoot(); root != "" {
-		m.inSet = query.BuildInClosure(m.proj, root)
+		m.inSet = query.BuildInClosure(m.proj, m.inRootKey(root))
 	}
 	if cap(m.visible) > 0 {
 		m.visible = m.visible[:0]
 	} else {
-		m.visible = make([]int, 0, len(m.units))
+		m.visible = make([]int, 0, len(m.rows))
 	}
-	for i, name := range m.units {
-		u := m.proj.LookupUnit(m.distro, name)
+	for i, name := range m.rows {
+		u := m.unit(name)
 		if m.query.Matches(name, u, statusKey(m.status(name)), m.inSet) {
 			m.visible = append(m.visible, i)
 		}
@@ -1884,19 +1886,54 @@ func (m *model) refreshVisible() {
 	}
 }
 
+// inRootKey resolves the value of an in: filter to a row key. A
+// qualified value (in:alpine:busybox) names its distro; a bare one means
+// the unit as the selected distro's list shows it, so in:dev-image
+// follows an image into the distro the image declares.
+func (m *model) inRootKey(root string) yoestar.UnitKey {
+	if env, name := yoestar.ParseTarget(root); env != "" {
+		return yoestar.UnitKey{Environment: env, Name: name}
+	}
+	return rowKey(m.proj, m.distro, root)
+}
+
+// unitNames returns the names in the list, sorted, each once: the
+// candidates for completing an in: value.
+func (m model) unitNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, key := range m.rows {
+		if !seen[key.Name] {
+			seen[key.Name] = true
+			out = append(out, key.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// distroNames returns the distros in the list, sorted: the candidates
+// for completing a distro: value.
+func (m model) distroNames() []string {
+	seen := map[yoestar.Environment]bool{}
+	var out []string
+	for _, key := range m.rows {
+		if !seen[key.Environment] {
+			seen[key.Environment] = true
+			out = append(out, string(key.Environment))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // setStatus records a unit's build status and keeps the filtered row set in
 // agreement with it. Every status write goes through here: a live build
 // mutates statuses continuously, and a query like `status:building` has to
 // track those mutations or it shows whatever matched when the query was
 // last typed. The filter is only re-applied when the query actually
 // constrains status, so the common unfiltered case stays O(1).
-func (m *model) setStatus(name string, st unitStatus) {
-	m.setStatusKey(m.key(name), st)
-}
-
-// setStatusKey is setStatus for a unit named by key rather than by its
-// row in the list.
-func (m *model) setStatusKey(key yoestar.UnitKey, st unitStatus) {
+func (m *model) setStatus(key yoestar.UnitKey, st unitStatus) {
 	if m.statuses == nil {
 		m.statuses = map[yoestar.UnitKey]unitStatus{}
 	}
@@ -1909,36 +1946,60 @@ func (m *model) setStatusKey(key yoestar.UnitKey, st unitStatus) {
 	}
 }
 
-// key returns the key of the unit a row of the list stands for: the
-// unit as built for its own distro when it declares one, and for the
-// distro the list is showing otherwise. Per-unit build state (status,
-// hash) is stored by key, since one build can report the same name for
-// two distros.
-func (m *model) key(name string) yoestar.UnitKey {
-	if k, ok := m.rowKeys[name]; ok {
-		return k
+// unit returns the unit a row stands for: the definition its key
+// resolves to in the key's own distro.
+func (m model) unit(key yoestar.UnitKey) *yoestar.Unit {
+	if m.proj == nil || !key.Environment.Decided() {
+		return nil
 	}
-	k := rowKey(m.proj, m.distro, name)
-	if m.rowKeys != nil {
-		m.rowKeys[name] = k
-	}
-	return k
+	return m.proj.LookupUnit(key.Environment, key.Name)
 }
 
-func rowKey(proj *yoestar.Project, distro yoestar.Environment, name string) yoestar.UnitKey {
-	u := proj.LookupUnit(distro, name)
-	if u == nil {
-		u = proj.AnyUnit(name)
+// buildDir returns the build directory of a row's unit, in the build
+// tree of the distro the row is built for.
+func (m model) buildDir(key yoestar.UnitKey) string {
+	return build.UnitBuildDir(m.projectDir, m.unitScopeDir(key), key.Name, key.Environment)
+}
+
+// multiDistro reports whether the given rows cover more than one distro.
+func (m model) multiDistro(rows []int) bool {
+	var first yoestar.Environment
+	for _, i := range rows {
+		env := m.rows[i].Environment
+		if first == "" {
+			first = env
+		} else if env != first {
+			return true
+		}
 	}
-	if u != nil && u.Environment.Decided() {
-		return yoestar.UnitKey{Environment: u.Environment, Name: name}
+	return false
+}
+
+// showDistro reports whether rows are labelled with their distro: always
+// in the all-distros list, and otherwise when the visible rows cover
+// more than one.
+func (m model) showDistro() bool {
+	return m.allDistros || m.multiDistro(m.visible)
+}
+
+// label names a row's unit in messages: the bare name while the list
+// shows one distro, and distro:name when it shows more, so a message
+// about busybox says which busybox.
+func (m model) label(key yoestar.UnitKey) string {
+	return resolve.LabelFor(key, m.showDistro())
+}
+
+// refLabel names the unit or module a dev-mode action is about.
+func (m model) refLabel(ref sourceRef) string {
+	if ref.target == targetUnit {
+		return m.label(ref.unit)
 	}
-	return yoestar.UnitKey{Environment: distro, Name: name}
+	return ref.module
 }
 
 // status returns the recorded build status of a listed unit.
-func (m *model) status(name string) unitStatus {
-	return m.statuses[m.key(name)]
+func (m *model) status(key yoestar.UnitKey) unitStatus {
+	return m.statuses[key]
 }
 
 // mutateOverrides loads local.star, hands it to edit, and writes it
@@ -1959,8 +2020,7 @@ func (m *model) mutateOverrides(edit func(*yoestar.LocalOverrides)) string {
 
 // clearStatus drops a unit's recorded build status, keeping the filtered
 // row set in agreement the same way setStatus does.
-func (m *model) clearStatus(name string) {
-	key := m.key(name)
+func (m *model) clearStatus(key yoestar.UnitKey) {
 	if _, ok := m.statuses[key]; !ok {
 		return
 	}
@@ -2062,16 +2122,17 @@ func (m model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	switch msg.String() {
 	case "y", "Y":
-		if strings.HasPrefix(action, "cancel:") {
-			name := strings.TrimPrefix(action, "cancel:")
+		// Per-unit confirmations act on the row the prompt was raised
+		// for, by key, so the answer applies to that distro's build.
+		name := m.confirmKey
+		if action == "cancel" {
 			if cancel, ok := m.cancels[name]; ok {
 				cancel()
 				delete(m.cancels, name)
-				m.message = fmt.Sprintf("Cancelling build: %s", name)
+				m.message = fmt.Sprintf("Cancelling build: %s", m.label(name))
 			}
-		} else if strings.HasPrefix(action, "clean:") {
-			name := strings.TrimPrefix(action, "clean:")
-			buildDir := build.UnitBuildDir(m.projectDir, m.unitScopeDir(name), name, m.distro)
+		} else if action == "clean" {
+			buildDir := m.buildDir(name)
 			if err := container.RemoveDir(context.Background(), buildDir, m.projectDir, ""); err != nil {
 				m.message = fmt.Sprintf("Clean failed: %v", err)
 			} else {
@@ -2080,7 +2141,7 @@ func (m model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				// — BuildMeta.SourceState is gone, the next render
 				// shows the SRC column as blank (empty state).
 				m.invalidateUnitState(name)
-				m.message = fmt.Sprintf("Cleaned %s", name)
+				m.message = fmt.Sprintf("Cleaned %s", m.label(name))
 			}
 		} else if action == "quit" {
 			for name, cancel := range m.cancels {
@@ -2093,7 +2154,7 @@ func (m model) updateConfirm(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if err := container.RemoveDir(context.Background(), buildDir, m.projectDir, ""); err != nil {
 				m.message = fmt.Sprintf("Clean failed: %v", err)
 			} else {
-				for _, name := range m.units {
+				for _, name := range m.rows {
 					m.setStatus(name, statusNone)
 					m.invalidateUnitState(name)
 				}
@@ -2657,7 +2718,7 @@ func (m model) updateSetupImage(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.applyQuery()
 		m.setupField = ""
 		m.view = viewUnits
-		m.scrollUnitIntoView(picked)
+		m.scrollUnitIntoView(rowKey(m.proj, m.distro, picked))
 		return m, nil
 	}
 	return m, nil
@@ -2793,7 +2854,6 @@ func (m model) updateSetupDistro(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// so refresh the cached distro and re-walk statuses.
 		if d, derr := m.proj.EffectiveEnvironment(); derr == nil {
 			m.distro = d
-			m.rowKeys = map[string]yoestar.UnitKey{}
 		}
 		if saveWarn != "" {
 			m.message = fmt.Sprintf("Default Distro set to %s (warning: %s)", picked, saveWarn)
@@ -2843,7 +2903,7 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.view = viewUnits
-		m.detailUnit = ""
+		m.detailUnit = yoestar.UnitKey{}
 		m.outputLines = nil
 		m.logLines = nil
 		m.detailScroll = 0
@@ -2914,13 +2974,13 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "$":
 		srcDir := m.unitSrcDir(m.detailUnit)
 		if srcDir == "" {
-			m.message = fmt.Sprintf("No source for %s — build it first (b) or it has no source", m.detailUnit)
+			m.message = fmt.Sprintf("No source for %s — build it first (b) or it has no source", m.label(m.detailUnit))
 			return m, nil
 		}
 		return m, m.execShell(srcDir)
 
 	case "d":
-		logPath := filepath.Join(build.UnitBuildDir(m.projectDir, m.unitScopeDir(m.detailUnit), m.detailUnit, m.distro), "build.log")
+		logPath := filepath.Join(m.buildDir(m.detailUnit), "build.log")
 		c := exec.Command("claude", fmt.Sprintf("diagnose %s", logPath))
 		c.Dir = m.projectDir
 		return m, tea.ExecProcess(c, func(err error) tea.Msg {
@@ -2928,9 +2988,9 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		})
 
 	case "D":
-		u := m.proj.LookupUnit(m.distro, m.detailUnit)
+		u := m.unit(m.detailUnit)
 		if u == nil || u.Class == "image" {
-			m.message = fmt.Sprintf("%s is an image unit; use `f` to flash, not deploy", m.detailUnit)
+			m.message = fmt.Sprintf("%s is an image unit; use `f` to flash, not deploy", m.label(m.detailUnit))
 			return m, nil
 		}
 		m.deployUnit = m.detailUnit
@@ -2941,24 +3001,24 @@ func (m model) updateDetail(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "r":
-		if u := m.proj.LookupUnit(m.distro, m.detailUnit); u != nil && u.Class == "image" {
+		if u := m.unit(m.detailUnit); u != nil && u.Class == "image" {
 			args := append([]string{}, m.globalFlagArgs...)
-			args = append(args, "run", m.detailUnit, "--machine", m.proj.Defaults.Machine)
+			args = append(args, "run", m.detailUnit.String(), "--machine", m.proj.Defaults.Machine)
 			c := exec.Command(os.Args[0], args...)
 			c.Dir = m.projectDir
 			return m, tea.ExecProcess(c, func(err error) tea.Msg {
 				return execDoneMsg{err: err}
 			})
 		}
-		m.message = fmt.Sprintf("%s is not an image unit", m.detailUnit)
+		m.message = fmt.Sprintf("%s is not an image unit", m.label(m.detailUnit))
 		return m, nil
 
 	case "l":
-		logPath := filepath.Join(build.UnitBuildDir(m.projectDir, m.unitScopeDir(m.detailUnit), m.detailUnit, m.distro), "build.log")
+		logPath := filepath.Join(m.buildDir(m.detailUnit), "build.log")
 		if _, err := os.Stat(logPath); err == nil {
 			return m, m.execEditor(logPath)
 		}
-		m.message = fmt.Sprintf("No build log for %s", m.detailUnit)
+		m.message = fmt.Sprintf("No build log for %s", m.label(m.detailUnit))
 		return m, nil
 
 	case "/":
@@ -3182,7 +3242,10 @@ func (m model) viewUnitsTab() string {
 	// the query body in place rather than opening a separate input row at
 	// the bottom of the screen, so the eye stays on one Query: ... line.
 	counter := fieldLabelStyle.Render("Units: ") +
-		fieldValueStyle.Render(fmt.Sprintf("%d/%d", len(m.visible), len(m.units)))
+		fieldValueStyle.Render(fmt.Sprintf("%d/%d", len(m.visible), len(m.rows)))
+	if m.allDistros {
+		counter += fieldLabelStyle.Render("  all distros")
+	}
 	if m.queryEditing {
 		var body string
 		if m.queryError != "" {
@@ -3248,7 +3311,7 @@ func (m model) viewUnitsTab() string {
 	// labels when the list shows packages from a feed's pockets.
 	moduleW := 14
 	for _, i := range m.visible {
-		if u := m.proj.LookupUnit(m.distro, m.units[i]); u != nil {
+		if u := m.unit(m.rows[i]); u != nil {
 			if n := len(unitModuleLabel(u)); n > moduleW {
 				moduleW = n
 			}
@@ -3257,8 +3320,17 @@ func (m model) viewUnitsTab() string {
 	if moduleW > 30 {
 		moduleW = 30
 	}
-	b.WriteString(fmt.Sprintf("  %s %s %s %s %s %s %s %s\n",
+	// The DISTRO column appears only when it tells rows apart: when the
+	// visible rows cover more than one distro, and always in the
+	// all-distros list.
+	showDistro := m.showDistro()
+	distroHeader := ""
+	if showDistro {
+		distroHeader = headerStyle.Render(fmt.Sprintf("%-*s", distroColumnWidth, "DISTRO")) + " "
+	}
+	b.WriteString(fmt.Sprintf("  %s %s%s %s %s %s %s %s %s\n",
 		headerStyle.Render(headerLabel(sortByName, "NAME", 28, false)),
+		distroHeader,
 		headerStyle.Render(headerLabel(sortByClass, "CLASS", 9, false)),
 		headerStyle.Render(headerLabel(sortByModule, "MODULE", moduleW, false)),
 		headerStyle.Render(headerLabel(sortByVersion, "VERSION", 11, false)),
@@ -3286,7 +3358,7 @@ func (m model) viewUnitsTab() string {
 	b.WriteString("\n")
 
 	for _, i := range visible[m.listOffset:end] {
-		name := m.units[i]
+		name := m.rows[i]
 		cursor := "  "
 		nameStyle := dimStyle
 		classStyle := dimStyle
@@ -3299,7 +3371,7 @@ func (m model) viewUnitsTab() string {
 		class := ""
 		module := ""
 		version := ""
-		if u := m.proj.LookupUnit(m.distro, name); u != nil {
+		if u := m.unit(name); u != nil {
 			class = u.Class
 			module = unitModuleLabel(u)
 			version = u.Version
@@ -3325,16 +3397,21 @@ func (m model) viewUnitsTab() string {
 			depsStr = fmt.Sprintf("%d", d)
 		}
 
-		paddedName := clipFixed(name, 28)
+		paddedName := clipFixed(name.Name, 28)
+		distroCell := ""
+		if showDistro {
+			distroCell = classStyle.Render(clipFixed(string(name.Environment), distroColumnWidth)) + " "
+		}
 		paddedClass := clipFixed(class, 9)
 		paddedModule := clipFixed(module, moduleW)
 		paddedVersion := clipFixed(version, 11)
 		paddedSize := fmt.Sprintf("%6s", size)
 		paddedDeps := fmt.Sprintf("%5s", depsStr)
 		srcCell := m.renderSrcCell(name)
-		b.WriteString(fmt.Sprintf("%s%s %s %s %s %s %s %s %s\n",
+		b.WriteString(fmt.Sprintf("%s%s %s%s %s %s %s %s %s %s\n",
 			cursor,
 			m.renderName(paddedName, nameStyle),
+			distroCell,
 			classStyle.Render(paddedClass),
 			classStyle.Render(paddedModule),
 			classStyle.Render(paddedVersion),
@@ -3363,8 +3440,8 @@ func (m model) viewUnitsTab() string {
 	// the cursor's unit in a faded version of the cursor green. Useful
 	// when the name is longer than the NAME column, and a quiet
 	// confirmation of which unit the cursor is on the rest of the time.
-	if m.cursor < len(m.units) {
-		b.WriteString(cursorNameStyle.Render("  " + m.units[m.cursor]))
+	if m.cursor < len(m.rows) {
+		b.WriteString(cursorNameStyle.Render("  " + m.label(m.rows[m.cursor])))
 	}
 	b.WriteString("\n")
 	if m.message != "" {
@@ -3387,9 +3464,9 @@ func (m model) viewUnitsTab() string {
 			items = searchEditHelpItems
 		default:
 			items = defaultHelpItems
-			if m.cursor < len(m.units) {
-				name := m.units[m.cursor]
-				if u := m.proj.LookupUnit(m.distro, name); u != nil && u.Class == "image" {
+			if m.cursor < len(m.rows) {
+				name := m.rows[m.cursor]
+				if u := m.unit(name); u != nil && u.Class == "image" {
 					if m.status(name) == statusCached {
 						items = imageCachedHelpItems
 					} else {
@@ -3411,6 +3488,9 @@ func (m model) viewUnitsTab() string {
 
 	return b.String()
 }
+
+// distroColumnWidth is the width of the DISTRO column in the unit list.
+const distroColumnWidth = 7
 
 // helpItem is one keyboard shortcut + its label, rendered as
 // "<amber key> <gray label>" in the bottom help bar.
@@ -3723,6 +3803,7 @@ func (m model) helpSections() (string, []helpSection) {
 					{`\`, "reset the query to the saved default"},
 					{"S", "save the current query as the default"},
 					{"o  ·  O", "cycle sort column / reverse direction"},
+					{"A", "toggle the all-distros list"},
 					{"s", "open Setup (machine / image)"},
 				}},
 				helpGeneral(true),
@@ -4501,7 +4582,7 @@ func (m model) detailAllLines() []string {
 	// artifact list and empty trees below are consequences of it, and
 	// without this line they read as a broken image rather than one this
 	// machine simply can't boot.
-	if u := m.proj.LookupUnit(m.distro, m.detailUnit); u.NotBuildable() {
+	if u := m.unit(m.detailUnit); u.NotBuildable() {
 		allLines = append(allLines, headerStyle.Render("  NOT BUILDABLE"))
 		allLines = append(allLines, m.wrapLine("  on "+u.UnbuildableMachineClause())...)
 		allLines = append(allLines, "")
@@ -4556,16 +4637,25 @@ func (m model) upstreamLines() []string {
 	if imgName == "" {
 		return []string{dimStyle.Render("    (no default image set)")}
 	}
-	img := m.proj.LookupUnit(m.distro, imgName)
+	// The image is read as the selected distro's list shows it, and its
+	// package list is in the image's own distro. A unit built for
+	// another distro is never one of its packages, even when the image's
+	// build reaches it through an output dependency.
+	imgKey := rowKey(m.proj, m.distro, imgName)
+	img := m.unit(imgKey)
 	if img == nil || img.Class != "image" {
 		return []string{dimStyle.Render("    (default image " + imgName + " not found)")}
 	}
+	if imgKey.Environment != m.detailUnit.Environment {
+		return []string{dimStyle.Render("    (not in " + imgName + ")")}
+	}
+	env, detail := m.detailUnit.Environment, m.detailUnit.Name
 	if len(img.ArtifactsExplicit) == 0 {
 		// Older image() output without artifacts_explicit. We can't
 		// distinguish explicit from transitive — report rootfs
 		// membership only, without claiming "explicit".
 		for _, a := range img.Artifacts {
-			if a == m.detailUnit {
+			if a == detail {
 				return []string{"  └── " + imgName + dimStyle.Render(" (image)")}
 			}
 		}
@@ -4574,7 +4664,7 @@ func (m model) upstreamLines() []string {
 
 	// Direct: unit is itself an explicit pick.
 	for _, a := range img.ArtifactsExplicit {
-		if a == m.detailUnit {
+		if a == detail {
 			return []string{"  └── " + imgName + dimStyle.Render(" (image, explicit)")}
 		}
 	}
@@ -4587,7 +4677,7 @@ func (m model) upstreamLines() []string {
 	}
 	var chains []chain
 	for _, pick := range img.ArtifactsExplicit {
-		if path := m.findRuntimePath(pick, m.detailUnit); path != nil {
+		if path := m.findRuntimePath(env, pick, detail); path != nil {
 			chains = append(chains, chain{pick, path})
 		}
 	}
@@ -4610,7 +4700,8 @@ func (m model) upstreamLines() []string {
 // findRuntimePath returns the shortest chain from->...->to via
 // runtime_deps (with provides routing), or nil if `to` isn't
 // reachable from `from`. The returned slice includes both endpoints.
-func (m model) findRuntimePath(from, to string) []string {
+// Runtime deps stay within one distro, so the walk does too.
+func (m model) findRuntimePath(env yoestar.Environment, from, to string) []string {
 	if from == to {
 		return []string{from}
 	}
@@ -4623,12 +4714,12 @@ func (m model) findRuntimePath(from, to string) []string {
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
-		u := m.proj.LookupUnit(m.distro, cur.name)
+		u := m.unit(yoestar.UnitKey{Environment: env, Name: cur.name})
 		if u == nil {
 			continue
 		}
-		for _, dep := range u.RuntimeDeps {
-			if real, ok := m.proj.Provides[dep]; ok {
+		for _, dep := range u.RuntimeDepsForDistro(env) {
+			if real := m.proj.ResolveProvidesForDistro(dep, env); real != "" {
 				dep = real
 			}
 			if visited[dep] {
@@ -4652,12 +4743,13 @@ func (m model) findRuntimePath(from, to string) []string {
 // expansion) takes the place of runtime_deps, so the top of the tree
 // matches what the user actually wrote in image() rather than the
 // fully flattened runtime closure.
-func (m model) downstreamChildren(name string) []string {
-	u := m.proj.LookupUnit(m.distro, name)
+func (m model) downstreamChildren(key yoestar.UnitKey) []yoestar.UnitKey {
+	u := m.unit(key)
 	if u == nil {
 		return nil
 	}
-	deps := u.RuntimeDeps
+	env := key.Environment
+	deps := u.RuntimeDepsForDistro(env)
 	if u.Class == "image" {
 		deps = u.ArtifactsExplicit
 		if len(deps) == 0 {
@@ -4667,13 +4759,14 @@ func (m model) downstreamChildren(name string) []string {
 			deps = u.Artifacts
 		}
 	}
-	var out []string
+	var out []yoestar.UnitKey
 	for _, dep := range deps {
-		if real, ok := m.proj.Provides[dep]; ok {
+		if real := m.proj.ResolveProvidesForDistro(dep, env); real != "" {
 			dep = real
 		}
-		if m.proj.LookupUnit(m.distro, dep) != nil {
-			out = append(out, dep)
+		child := yoestar.UnitKey{Environment: env, Name: dep}
+		if m.unit(child) != nil {
+			out = append(out, child)
 		}
 	}
 	return out
@@ -4683,21 +4776,21 @@ func (m model) downstreamChildren(name string) []string {
 // formatted with ├── / └── connectors. Repeated nodes are listed but
 // not re-expanded so trees with shared subtrees (musl is everywhere)
 // stay readable. Walking stops at maxDepth and at image-class leaves.
-func (m model) renderUnitTree(root string, getChildren func(string) []string, maxDepth int) []string {
+func (m model) renderUnitTree(root yoestar.UnitKey, getChildren func(yoestar.UnitKey) []yoestar.UnitKey, maxDepth int) []string {
 	children := getChildren(root)
 	if len(children) == 0 {
 		return []string{dimStyle.Render("    (none)")}
 	}
-	seen := map[string]bool{}
+	seen := map[yoestar.UnitKey]bool{}
 	var out []string
-	var walk func(name, prefix string, isLast bool, depth int)
-	walk = func(name, prefix string, isLast bool, depth int) {
+	var walk func(name yoestar.UnitKey, prefix string, isLast bool, depth int)
+	walk = func(name yoestar.UnitKey, prefix string, isLast bool, depth int) {
 		connector := "├── "
 		if isLast {
 			connector = "└── "
 		}
-		label := name
-		if u := m.proj.LookupUnit(m.distro, name); u != nil {
+		label := name.Name
+		if u := m.unit(name); u != nil {
 			switch u.Class {
 			case "image":
 				label += dimStyle.Render(" (image)")
@@ -4786,19 +4879,19 @@ func (m model) viewDetail() string {
 
 	status := m.renderStatus(m.detailUnit)
 	titleVersion := ""
-	if u := m.proj.LookupUnit(m.distro, m.detailUnit); u != nil && u.Version != "" {
+	if u := m.unit(m.detailUnit); u != nil && u.Version != "" {
 		titleVersion = " " + lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Render(u.Version)
 	}
 	b.WriteString(fmt.Sprintf("  ← %s%s %s\n",
-		titleStyle.Render(m.detailUnit),
+		titleStyle.Render(m.label(m.detailUnit)),
 		titleVersion,
 		status))
 
 	// Show build metadata if available
-	if u := m.proj.LookupUnit(m.distro, m.detailUnit); u != nil {
+	if u := m.unit(m.detailUnit); u != nil {
 		sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
-		buildDir := build.UnitBuildDir(m.projectDir, sd, m.detailUnit, m.distro)
-		currentHash := m.hashes[m.key(m.detailUnit)]
+		buildDir := build.UnitBuildDir(m.projectDir, sd, m.detailUnit.Name, m.detailUnit.Environment)
+		currentHash := m.hashes[m.detailUnit]
 		if meta := build.ReadMeta(buildDir); meta != nil && meta.Hash == currentHash {
 			info := fmt.Sprintf("  %s", meta.Status)
 			// While the unit is building, build.json holds only a start
@@ -4945,7 +5038,7 @@ func (m model) viewDetail() string {
 		b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("11")).Render("  " + m.message))
 	} else {
 		items := detailHelpItems
-		if u := m.proj.LookupUnit(m.distro, m.detailUnit); u != nil && u.Class == "image" {
+		if u := m.unit(m.detailUnit); u != nil && u.Class == "image" {
 			items = detailImageHelpItems
 		}
 		b.WriteString(renderHelp(items))
@@ -5055,14 +5148,14 @@ func (m model) viewDetailFilesBody() string {
 // alternates with.
 const buildingLabel = "▌building..."
 
-func (m model) renderStatus(name string) string {
+func (m model) renderStatus(key yoestar.UnitKey) string {
 	// An image the selected machine's kernel can't boot never builds, so
 	// it has no build status to report — say why instead of leaving the
 	// column blank. Checked first: the unit can't be in any other state.
-	if u := m.proj.LookupUnit(m.distro, name); u.NotBuildable() {
+	if u := m.unit(key); u.NotBuildable() {
 		return unbuildableStyle.Render("⊘ n/a")
 	}
-	switch m.status(name) {
+	switch m.status(key) {
 	case statusCached:
 		return cachedStyle.Render("● cached")
 	case statusWaiting:
@@ -5137,14 +5230,14 @@ func (m model) buildSessionActive() bool {
 // markBuildUnitWaiting records a "waiting" event from the executor's
 // pre-scan. Each unit only counts once per session even if multiple
 // concurrent BuildUnits invocations both schedule it.
-func (m *model) markBuildUnitWaiting(unit string) {
+func (m *model) markBuildUnitWaiting(key yoestar.UnitKey) {
 	if m.buildPending == nil {
-		m.buildPending = make(map[string]bool)
+		m.buildPending = make(map[yoestar.UnitKey]bool)
 	}
-	if m.buildPending[unit] {
+	if m.buildPending[key] {
 		return
 	}
-	m.buildPending[unit] = true
+	m.buildPending[key] = true
 	m.buildTotal++
 }
 
@@ -5152,11 +5245,11 @@ func (m *model) markBuildUnitWaiting(unit string) {
 // a command that animates the progress bar to its new percentage. Only
 // units that were previously announced as "waiting" count — a "done"
 // for a cached unit is a no-op as far as the bar is concerned.
-func (m *model) markBuildUnitFinished(unit string) tea.Cmd {
-	if !m.buildPending[unit] {
+func (m *model) markBuildUnitFinished(key yoestar.UnitKey) tea.Cmd {
+	if !m.buildPending[key] {
 		return nil
 	}
-	delete(m.buildPending, unit)
+	delete(m.buildPending, key)
 	m.buildDone++
 	return m.buildProgress.SetPercent(m.buildPercent())
 }
@@ -5176,25 +5269,24 @@ func (m model) buildPercent() float64 {
 func (m *model) resetBuildProgress() {
 	m.buildTotal = 0
 	m.buildDone = 0
-	m.buildPending = make(map[string]bool)
+	m.buildPending = make(map[yoestar.UnitKey]bool)
 	m.buildProgress.SetPercent(0)
 }
 
-func (m *model) startBuild(name string) tea.Cmd {
-	if m.status(name) == statusBuilding || m.status(name) == statusWaiting {
+func (m *model) startBuild(key yoestar.UnitKey) tea.Cmd {
+	if m.status(key) == statusBuilding || m.status(key) == statusWaiting {
 		return nil
 	}
-	m.setStatus(name, statusWaiting)
-	m.building[name] = true
+	m.setStatus(key, statusWaiting)
+	m.building[key] = true
 
 	ctx, cancel := context.WithCancel(context.Background())
-	m.cancels[name] = cancel
+	m.cancels[key] = cancel
 
 	proj := m.proj
 	projectDir := m.projectDir
 	arch := m.arch
 	machine := m.proj.Defaults.Machine
-	unitName := name
 	loadOpts := append([]yoestar.LoadOption{}, m.loadOpts...)
 
 	return func() tea.Msg {
@@ -5208,15 +5300,10 @@ func (m *model) startBuild(name string) tea.Cmd {
 			freshProj = proj
 		}
 
-		// Image units carry their own distro tag — debian-tagged
-		// dev-image must build into build/debian/, not whatever the
-		// project default happens to be. Mirrors cmdBuild's per-target
-		// derivation so TUI and CLI agree on which dev-image is
-		// "the" dev-image when both alpine.dev-image and
-		// debian.dev-image are registered.
-		key, derr := freshProj.ResolveTarget(unitName)
-		if derr != nil {
-			return buildDoneMsg{unit: unitName, err: fmt.Errorf("resolve effective distro: %w", derr)}
+		// The row's key says which distro to build for; the build never
+		// re-derives it from the project default.
+		if freshProj.LookupUnit(key.Environment, key.Name) == nil {
+			return buildDoneMsg{unit: key, err: fmt.Errorf("unit %s no longer exists", key)}
 		}
 
 		// The executor writes each unit's own executor.log under that
@@ -5237,7 +5324,7 @@ func (m *model) startBuild(name string) tea.Cmd {
 				}
 			},
 		}, io.Discard)
-		return buildDoneMsg{unit: unitName, err: err}
+		return buildDoneMsg{unit: key, err: err}
 	}
 }
 
@@ -5272,11 +5359,11 @@ func (m model) execShell(dir string) tea.Cmd {
 // unitSrcDir returns the per-unit checked-out source directory under
 // build/, or "" if the unit hasn't been fetched yet (so the caller can
 // surface a helpful message instead of dropping into a phantom path).
-func (m model) unitSrcDir(name string) string {
-	if m.proj.LookupUnit(m.distro, name) == nil {
+func (m model) unitSrcDir(key yoestar.UnitKey) string {
+	if m.unit(key) == nil {
 		return ""
 	}
-	srcDir := filepath.Join(build.UnitBuildDir(m.projectDir, m.unitScopeDir(name), name, m.distro), "src")
+	srcDir := filepath.Join(m.buildDir(key), "src")
 	if _, err := os.Stat(srcDir); err != nil {
 		return ""
 	}
@@ -5284,7 +5371,7 @@ func (m model) unitSrcDir(name string) string {
 }
 
 func (m *model) refreshDetail() {
-	unitDir := build.UnitBuildDir(m.projectDir, m.unitScopeDir(m.detailUnit), m.detailUnit, m.distro)
+	unitDir := m.buildDir(m.detailUnit)
 	outputPath := filepath.Join(unitDir, "executor.log")
 	m.outputLines = readFileAll(outputPath)
 	logPath := filepath.Join(unitDir, "build.log")
@@ -5311,8 +5398,8 @@ func (m *model) refreshDetail() {
 func (m *model) refreshDetailFiles() {
 	m.detailFiles = nil
 	m.detailFilesScroll = 0
-	walkRoot := filepath.Join(build.UnitBuildDir(m.projectDir, m.unitScopeDir(m.detailUnit), m.detailUnit, m.distro), "destdir")
-	if u := m.proj.LookupUnit(m.distro, m.detailUnit); u != nil && u.Class == "image" {
+	walkRoot := filepath.Join(m.buildDir(m.detailUnit), "destdir")
+	if u := m.unit(m.detailUnit); u != nil && u.Class == "image" {
 		walkRoot = filepath.Join(walkRoot, "rootfs")
 	}
 	filepath.Walk(walkRoot, func(path string, info os.FileInfo, err error) error {
@@ -5381,7 +5468,7 @@ func (m model) updateDetailFiles(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.view = viewUnits
-		m.detailUnit = ""
+		m.detailUnit = yoestar.UnitKey{}
 		m.outputLines = nil
 		m.logLines = nil
 		m.detailScroll = 0
@@ -5569,14 +5656,14 @@ func (m *model) focusDefaultImage() {
 	if m.proj.Defaults.Image == "" {
 		return
 	}
-	m.scrollUnitIntoView(m.proj.Defaults.Image)
+	m.scrollUnitIntoView(rowKey(m.proj, m.distro, m.proj.Defaults.Image))
 }
 
-func (m *model) scrollUnitIntoView(name string) {
+func (m *model) scrollUnitIntoView(key yoestar.UnitKey) {
 	visible := m.visibleIndices()
 	idx := -1
 	for _, i := range visible {
-		if m.units[i] == name {
+		if m.rows[i] == key {
 			idx = i
 			break
 		}
@@ -5600,15 +5687,15 @@ func (m *model) sortVisible() {
 	col := m.sortColumn
 	desc := m.sortDesc
 
-	keyName := func(i int) string { return m.units[i] }
+	keyName := func(i int) string { return m.rows[i].Name }
 	keyClass := func(i int) string {
-		if u := m.proj.LookupUnit(m.distro, m.units[i]); u != nil {
+		if u := m.unit(m.rows[i]); u != nil {
 			return u.Class
 		}
 		return ""
 	}
 	keyModule := func(i int) string {
-		if u := m.proj.LookupUnit(m.distro, m.units[i]); u != nil {
+		if u := m.unit(m.rows[i]); u != nil {
 			if u.Module == "" {
 				return "(local)"
 			}
@@ -5617,12 +5704,12 @@ func (m *model) sortVisible() {
 		return ""
 	}
 	keyVersion := func(i int) string {
-		if u := m.proj.LookupUnit(m.distro, m.units[i]); u != nil {
+		if u := m.unit(m.rows[i]); u != nil {
 			return u.Version
 		}
 		return ""
 	}
-	keyStatus := func(i int) string { return statusKey(m.status(m.units[i])) }
+	keyStatus := func(i int) string { return statusKey(m.status(m.rows[i])) }
 
 	cmpString := func(a, b string) int {
 		switch {
@@ -5666,7 +5753,7 @@ func (m *model) sortVisible() {
 				c = cmpString(a, b)
 			}
 		case sortBySize:
-			a, b := m.unitSize[m.units[i]], m.unitSize[m.units[j]]
+			a, b := m.unitSize[m.rows[i]], m.unitSize[m.rows[j]]
 			// Push zero (unbuilt) values to the bottom in both directions
 			// so the column always reads "real numbers, then blanks".
 			switch {
@@ -5680,7 +5767,7 @@ func (m *model) sortVisible() {
 				c = cmpInt64(a, b)
 			}
 		case sortByDeps:
-			a, b := m.unitDeps[m.units[i]], m.unitDeps[m.units[j]]
+			a, b := m.unitDeps[m.rows[i]], m.unitDeps[m.rows[j]]
 			switch {
 			case a == 0 && b == 0:
 				c = 0
@@ -5699,6 +5786,10 @@ func (m *model) sortVisible() {
 		if c == 0 {
 			c = cmpString(keyName(i), keyName(j))
 		}
+		if c == 0 {
+			// Two rows of one name differ only in distro.
+			c = cmpString(string(m.rows[i].Environment), string(m.rows[j].Environment))
+		}
 		if desc {
 			return c > 0
 		}
@@ -5711,46 +5802,7 @@ func (m *model) sortVisible() {
 // or build completion: each unit walks its own runtime closure once and
 // stats one or two files.
 func (m *model) recomputeMetrics() {
-	size := make(map[string]int64, len(m.units))
-	deps := make(map[string]int, len(m.units))
-	for _, name := range m.units {
-		u := m.proj.LookupUnit(m.distro, name)
-		if u == nil {
-			continue
-		}
-		sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
-		buildDir := build.UnitBuildDir(m.projectDir, sd, name, m.distro)
-		size[name] = installedSize(buildDir)
-
-		// Runtime closure of what the unit pulls in. For image units the
-		// package list lives in Artifacts (image.RuntimeDeps is empty
-		// by convention), so walk from the artifact roots instead — the
-		// number then reflects what actually ships on the device.
-		var roots []string
-		if u.Class == "image" {
-			roots = u.Artifacts
-		} else {
-			roots = []string{name}
-		}
-		// For image units use the image's own effective distro; for
-		// non-image units (single deploy contexts) fall back to the
-		// project default.
-		var distro yoestar.Environment
-		{
-			key, err := m.proj.ResolveTarget(name)
-			if err != nil {
-				deps[name] = 0
-				continue
-			}
-			distro = key.Environment
-		}
-		closure := resolve.RuntimeClosure(m.proj, roots, distro)
-		count := len(closure)
-		if u.Class != "image" && count > 0 {
-			count-- // don't count the unit itself for non-image units
-		}
-		deps[name] = count
-	}
+	size, deps := unitMetrics(m.proj, m.projectDir, m.arch, m.rows)
 	m.unitSize = size
 	m.unitDeps = deps
 	// Note: the source-state cache deliberately survives this call.
@@ -5765,22 +5817,53 @@ func (m *model) recomputeMetrics() {
 	// explicitly because the DAG and arch may have changed.
 }
 
+// unitMetrics computes the SIZE and DEPS columns for rows. It reads only
+// its arguments, so a background load can run it off the update loop.
+func unitMetrics(proj *yoestar.Project, projectDir, arch string, rows []yoestar.UnitKey) (map[yoestar.UnitKey]int64, map[yoestar.UnitKey]int) {
+	size := make(map[yoestar.UnitKey]int64, len(rows))
+	deps := make(map[yoestar.UnitKey]int, len(rows))
+	for _, key := range rows {
+		u := proj.LookupUnit(key.Environment, key.Name)
+		if u == nil {
+			continue
+		}
+		sd := build.ScopeDir(u, arch, proj.Defaults.Machine)
+		size[key] = installedSize(build.UnitBuildDir(projectDir, sd, key.Name, key.Environment))
+
+		// Runtime closure of what the unit pulls in, in the distro the
+		// row is built for. For image units the package list lives in
+		// Artifacts (image.RuntimeDeps is empty by convention), so walk
+		// from the artifact roots instead — the number then reflects
+		// what actually ships on the device.
+		roots := []string{key.Name}
+		if u.Class == "image" {
+			roots = u.Artifacts
+		}
+		count := len(resolve.RuntimeClosure(proj, roots, key.Environment))
+		if u.Class != "image" && count > 0 {
+			count-- // don't count the unit itself for non-image units
+		}
+		deps[key] = count
+	}
+	return size, deps
+}
+
 // refreshUnitSize re-reads a single unit's installed size from disk.
 // Called when a unit's build just finished, so the SIZE column updates
 // incrementally during a multi-unit build instead of waiting for the
 // final recomputeMetrics. Skips the runtime-closure walk because deps
 // don't change just because the unit got built.
-func (m *model) refreshUnitSize(name string) {
-	u := m.proj.LookupUnit(m.distro, name)
+func (m *model) refreshUnitSize(key yoestar.UnitKey) {
+	u := m.unit(key)
 	if u == nil {
 		return
 	}
 	sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
-	buildDir := build.UnitBuildDir(m.projectDir, sd, name, m.distro)
+	buildDir := build.UnitBuildDir(m.projectDir, sd, key.Name, key.Environment)
 	if m.unitSize == nil {
-		m.unitSize = make(map[string]int64)
+		m.unitSize = make(map[yoestar.UnitKey]int64)
 	}
-	m.unitSize[name] = installedSize(buildDir)
+	m.unitSize[key] = installedSize(buildDir)
 }
 
 // installedSize returns the on-disk size for a built unit. For image
@@ -5828,7 +5911,7 @@ func clipFixed(s string, w int) string {
 // "v3.4.1-3-gabc1234-dirty"). Returns "" when the unit has no source
 // dir (image/container) so the caller can skip the line entirely.
 func (m model) detailSourceLine() string {
-	u := m.proj.LookupUnit(m.distro, m.detailUnit)
+	u := m.unit(m.detailUnit)
 	if u == nil || u.Class == "image" || u.Class == "container" {
 		return ""
 	}
@@ -5846,7 +5929,7 @@ func (m model) detailSourceLine() string {
 	// rewritten origin (HTTPS↔SSH), surface the live remote instead.
 	url := u.Source
 	sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
-	buildDir := build.UnitBuildDir(m.projectDir, sd, m.detailUnit, m.distro)
+	buildDir := build.UnitBuildDir(m.projectDir, sd, m.detailUnit.Name, m.detailUnit.Environment)
 	srcDir := filepath.Join(buildDir, "src")
 	if source.IsDev(state) {
 		if live := remoteOriginURL(srcDir); live != "" {
@@ -5960,13 +6043,13 @@ func srcStateStyle(s source.State) lipgloss.Style {
 // to track). The state value is taken from m.unitSrcStates if cached,
 // otherwise from BuildMeta.SourceState; if neither is set, the unit
 // is assumed pin (it has never been toggled to dev).
-func (m model) renderSrcCell(name string) string {
+func (m model) renderSrcCell(key yoestar.UnitKey) string {
 	const w = 9
-	u := m.proj.LookupUnit(m.distro, name)
+	u := m.unit(key)
 	if u == nil || u.Class == "image" || u.Class == "container" {
 		return clipFixed("", w)
 	}
-	state := m.unitSourceState(name)
+	state := m.unitSourceState(key)
 	tok := srcStateToken(state)
 	return srcStateStyle(state).Render(clipFixed(tok, w))
 }
@@ -5975,24 +6058,24 @@ func (m model) renderSrcCell(name string) string {
 // back to BuildMeta.SourceState on the disk and finally to "empty"
 // (which the renderer displays as blank). Caches the answer so a
 // long unit list doesn't trigger N disk reads per render.
-func (m model) unitSourceState(name string) source.State {
+func (m model) unitSourceState(key yoestar.UnitKey) source.State {
 	if m.unitSrcStates == nil {
 		// In production newModel always initialises this, but tests
 		// build models directly via &model{} — bail rather than panic.
 		return source.StateEmpty
 	}
-	if s, ok := m.unitSrcStates[name]; ok {
+	if s, ok := m.unitSrcStates[key]; ok {
 		return s
 	}
 	state := source.StateEmpty
-	if u := m.proj.LookupUnit(m.distro, name); u != nil {
+	if u := m.unit(key); u != nil {
 		sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
-		buildDir := build.UnitBuildDir(m.projectDir, sd, name, m.distro)
+		buildDir := build.UnitBuildDir(m.projectDir, sd, key.Name, key.Environment)
 		if meta := build.ReadMeta(buildDir); meta != nil {
 			state = source.State(meta.SourceState)
 		}
 	}
-	m.unitSrcStates[name] = state
+	m.unitSrcStates[key] = state
 	return state
 }
 
@@ -6051,8 +6134,8 @@ func formatSize(b int64) string {
 }
 
 // unitScopeDir returns the scope directory for a unit (arch, machine name, or noarch).
-func (m model) unitScopeDir(name string) string {
-	if u := m.proj.LookupUnit(m.distro, name); u != nil {
+func (m model) unitScopeDir(key yoestar.UnitKey) string {
+	if u := m.unit(key); u != nil {
 		return build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
 	}
 	return m.arch
@@ -6066,40 +6149,28 @@ func (m *model) recomputeStatuses() {
 	// are correct for image definitions.
 	freshProj, err := yoestar.LoadProject(m.projectDir,
 		append(m.loadOpts, yoestar.WithMachine(m.proj.Defaults.Machine))...)
-	if err == nil {
+	if err != nil {
+		m.message = fmt.Sprintf("Reloading project: %v", err)
+	} else {
 		m.proj = freshProj
-		m.rowKeys = map[string]yoestar.UnitKey{}
-		// Rebuild DAG and unit list from fresh project
-		if dag, err := resolve.BuildDAG(freshProj, m.distro); err == nil {
-			m.dag = dag
-			m.units = allUnits(freshProj)
-			m.cursor = 0
-			m.listOffset = 0
-		}
 	}
 
-	// Rebuild visible list to reflect the new unit set before any early
-	// return. m.units may already have been replaced above; without this,
-	// m.visible would carry stale indices into the old slice.
-	m.applyQuery()
-
-	hashes, err := resolve.ComputeAllHashes(m.dag, m.arch, m.proj.Defaults.Machine, build.SrcInputsFn(m.projectDir, m.arch, m.proj.Defaults.Machine))
+	// Rebuild the rows, hashes and statuses from the project. When that
+	// fails the list keeps what it showed, and the reason is reported.
+	list, err := loadListing(m.proj, m.projectDir, m.arch, m.listEnvironments())
 	if err != nil {
+		m.message = fmt.Sprintf("Recomputing build status: %v", err)
+		m.applyQuery()
 		return
 	}
-	m.hashes = hashes
-	fresh := scanStatuses(m.proj, m.projectDir, m.arch, m.proj.Defaults.Machine, m.distro, m.units, hashes)
-	for _, name := range m.units {
-		if m.building[name] {
-			continue // don't override in-progress builds
-		}
-		m.setStatus(name, fresh[m.key(name)])
-	}
+	m.setListing(list)
+	m.listOffset = 0
+	m.applyQuery()
 	m.recomputeMetrics()
 	// Project actually reloaded — DAG, arch, machine may all be
 	// different — so the runtime source-state cache is genuinely
 	// stale and should be re-derived from scratch on the next render.
-	m.unitSrcStates = make(map[string]source.State)
+	m.unitSrcStates = make(map[yoestar.UnitKey]source.State)
 	m.moduleSrcStates = make(map[string]source.State)
 }
 
@@ -6203,11 +6274,11 @@ func (m model) renderBuildProgress() string {
 // a .star file. Feed-origin units have no source file to open, so the
 // editor / shell paths short-circuit on them and the help bar omits
 // their keybindings.
-func (m model) unitFromFeed(name string) bool {
+func (m model) unitFromFeed(key yoestar.UnitKey) bool {
 	if m.proj == nil {
 		return false
 	}
-	u := m.proj.LookupUnit(m.distro, name)
+	u := m.unit(key)
 	if u == nil || u.Module == "" {
 		return false
 	}
@@ -6361,11 +6432,10 @@ func readFileAll(path string) []string {
 // marker can outlive the package it stands for. Reporting "cached" for a
 // unit the next build rebuilds is the kind of disagreement that sends
 // people looking for a caching bug that isn't there.
-func scanStatuses(proj *yoestar.Project, projectDir, arch, machine string, distro yoestar.Environment, units []string, hashes map[yoestar.UnitKey]string) map[yoestar.UnitKey]unitStatus {
-	statuses := make(map[yoestar.UnitKey]unitStatus, len(units))
-	for _, name := range units {
-		key := rowKey(proj, distro, name)
-		distro := key.Environment
+func scanStatuses(proj *yoestar.Project, projectDir, arch, machine string, rows []yoestar.UnitKey, hashes map[yoestar.UnitKey]string) map[yoestar.UnitKey]unitStatus {
+	statuses := make(map[yoestar.UnitKey]unitStatus, len(rows))
+	for _, key := range rows {
+		name, distro := key.Name, key.Environment
 		hash := hashes[key]
 		u := proj.LookupUnit(distro, name)
 		sd := arch
@@ -6565,7 +6635,7 @@ func (m model) flashWriteCmd(imagePath, devicePath string) tea.Cmd {
 
 func (m model) viewFlash() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(fmt.Sprintf(" yoe flash — %s ", m.flashUnit)))
+	b.WriteString(titleStyle.Render(fmt.Sprintf(" yoe flash — %s ", m.label(m.flashUnit))))
 	b.WriteString("\n\n")
 
 	switch m.flashStage {
@@ -6603,7 +6673,7 @@ func (m model) viewFlash() string {
 	case flashConfirm:
 		c := m.flashCandidates[m.flashCursor]
 		b.WriteString(fmt.Sprintf("Flash %s → %s (%s, %s %s)?\n",
-			m.flashUnit, c.Path, device.FormatSize(c.Size), c.Vendor, c.Model))
+			m.label(m.flashUnit), c.Path, device.FormatSize(c.Size), c.Vendor, c.Model))
 		b.WriteString(failedStyle.Render(fmt.Sprintf("This will erase all data on %s.", c.Path)))
 		b.WriteString("\n\n")
 		b.WriteString(helpStyle.Render("y to confirm • n/esc to cancel • ? help"))
@@ -6650,20 +6720,15 @@ func flashChownUser() string {
 // findImageForFlash locates the built image for an image unit at the
 // project's default machine. Mirrors the resolution done in device.Flash
 // without requiring the rest of the orchestration.
-func findImageForFlash(proj *yoestar.Project, unitName, projectDir string) (string, int64, error) {
+func findImageForFlash(proj *yoestar.Project, key yoestar.UnitKey, projectDir string) (string, int64, error) {
 	machine, ok := proj.Machines[proj.Defaults.Machine]
 	if !ok {
 		return "", 0, fmt.Errorf("default machine %q not found", proj.Defaults.Machine)
 	}
-	key, err := proj.ResolveTarget(unitName)
-	if err != nil {
-		return "", 0, err
-	}
-	distro := key.Environment
-	imgPath := filepath.Join(projectDir, "build", string(distro), unitName+"."+machine.Name, "destdir", unitName+".img")
+	imgPath := filepath.Join(build.UnitBuildDir(projectDir, machine.Name, key.Name, key.Environment), "destdir", key.Name+".img")
 	info, err := os.Stat(imgPath)
 	if err != nil {
-		return "", 0, fmt.Errorf("no built image found — run yoe build %s first", unitName)
+		return "", 0, fmt.Errorf("no built image found — run yoe build %s first", key)
 	}
 	return imgPath, info.Size(), nil
 }

@@ -6,11 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/yoebuild/yoe/internal/build"
 	"github.com/yoebuild/yoe/internal/gitutil"
+	"github.com/yoebuild/yoe/internal/resolve"
 	"github.com/yoebuild/yoe/internal/source"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
@@ -19,16 +20,17 @@ import (
 // files and updates the unit's patches list. Patches land in <unitDir>/<unit>/
 // — alongside the unit's .star file — so the patch paths in `patches = [...]`
 // stay relative to the unit and ship with the module that defines it.
-func DevExtract(proj *yoestar.Project, projectDir, unitName string, w io.Writer) error {
-	// DevExtract operates on the unit's source-control state, not
-	// its distro-specific build artifact, so AnyUnit is enough — the
-	// patch list and source URL it reads are distro-neutral fields.
-	unit := proj.AnyUnit(unitName)
+//
+// key says which distro's build of the unit to read: each distro has its
+// own build directory and so its own checkout and local commits.
+func DevExtract(proj *yoestar.Project, projectDir, scopeDir string, key yoestar.UnitKey, w io.Writer) error {
+	unitName := key.Name
+	unit := proj.LookupUnit(key.Environment, unitName)
 	if unit == nil {
-		return fmt.Errorf("unit %q not found", unitName)
+		return fmt.Errorf("unit %q not found for %s", unitName, key.Environment)
 	}
 
-	srcDir, err := findUnitSrcDir(projectDir, unitName)
+	srcDir, err := builtSrcDir(projectDir, scopeDir, key)
 	if err != nil {
 		return err
 	}
@@ -106,9 +108,11 @@ func DevExtract(proj *yoestar.Project, projectDir, unitName string, w io.Writer)
 	return nil
 }
 
-// DevDiff shows local commits beyond upstream in a unit's build directory.
-func DevDiff(projectDir, unitName string, w io.Writer) error {
-	srcDir, err := findUnitSrcDir(projectDir, unitName)
+// DevDiff shows local commits beyond upstream in the build directory of
+// the unit key names.
+func DevDiff(projectDir, scopeDir string, key yoestar.UnitKey, w io.Writer) error {
+	unitName := key.Name
+	srcDir, err := builtSrcDir(projectDir, scopeDir, key)
 	if err != nil {
 		return err
 	}
@@ -137,83 +141,68 @@ func DevDiff(projectDir, unitName string, w io.Writer) error {
 // often exactly when you want to know which units have uncommitted local
 // work waiting to be extracted.
 //
-// Walks every build/<distro>/<name>.<scope>/src/ subtree so units that
-// only built under one consuming distro still surface.
+// Walks every build/<distro>/<name>.<scope>/src/ subtree and reports
+// each distro's checkout on its own line: a unit built for two distros
+// has two checkouts, and local commits in one are not in the other.
 func DevStatus(projectDir string, w io.Writer) error {
 	// glob: build/<distro>/<name>.<scope>/src/.git
 	matches, err := filepath.Glob(filepath.Join(projectDir, "build", "*", "*.*", "src", ".git"))
 	if err != nil {
 		return err
 	}
-	if len(matches) == 0 {
-		if _, statErr := os.Stat(filepath.Join(projectDir, "build")); os.IsNotExist(statErr) {
-			fmt.Fprintln(w, "No units with local modifications")
-			return nil
-		}
-	}
 
-	// Deduplicate by unit name so a unit built under both alpine and
-	// debian only prints once. If both copies have local commits, use
-	// whichever has more.
-	type entry struct {
-		count  string
-		distro yoestar.Environment
-	}
-	byUnit := map[string]entry{}
+	// A unit built in more than one scope of a distro (two machines)
+	// reports the checkout with the most local commits.
+	ahead := map[yoestar.UnitKey]int{}
 	for _, gitPath := range matches {
 		srcDir := filepath.Dir(gitPath)
 		unitDir := filepath.Dir(srcDir)
 		base := filepath.Base(unitDir) // <name>.<scope>
-		distroDir := filepath.Base(filepath.Dir(unitDir))
 		name := base
-		if dot := strings.Index(base, "."); dot > 0 {
+		if dot := strings.LastIndex(base, "."); dot > 0 {
 			name = base[:dot]
+		}
+		key := yoestar.UnitKey{
+			Environment: yoestar.Environment(filepath.Base(filepath.Dir(unitDir))),
+			Name:        name,
 		}
 		out, err := gitutil.Run(srcDir, "rev-list", "--count", source.PinTag+"..HEAD")
 		if err != nil {
-			continue
+			continue // no pin tag: not a checkout yoe fetched
 		}
-		count := strings.TrimSpace(out)
-		if count == "0" {
-			continue
+		count, err := strconv.Atoi(strings.TrimSpace(out))
+		if err != nil {
+			return fmt.Errorf("reading commit count for %s: %w", key, err)
 		}
-		if prev, ok := byUnit[name]; !ok || count > prev.count {
-			byUnit[name] = entry{count: count, distro: yoestar.Environment(distroDir)}
+		if count > ahead[key] {
+			ahead[key] = count
 		}
 	}
 
-	if len(byUnit) == 0 {
+	if len(ahead) == 0 {
 		fmt.Fprintln(w, "No units with local modifications")
 		return nil
 	}
-	names := make([]string, 0, len(byUnit))
-	for n := range byUnit {
-		names = append(names, n)
+	keys := make([]yoestar.UnitKey, 0, len(ahead))
+	for k := range ahead {
+		keys = append(keys, k)
 	}
-	sort.Strings(names)
-	for _, n := range names {
-		e := byUnit[n]
-		fmt.Fprintf(w, "%-20s %s commit(s) ahead of upstream (%s)\n", n, e.count, e.distro)
+	resolve.SortKeys(keys)
+	qualified := spansEnvironments(keys)
+	for _, k := range keys {
+		fmt.Fprintf(w, "%-20s %d commit(s) ahead of upstream\n", resolve.LabelFor(k, qualified), ahead[k])
 	}
 	return nil
 }
 
-// findUnitSrcDir locates a unit's src/ directory under build/<distro>/
-// without requiring the caller to know which distro or scope the unit
-// landed under. If the unit has built under multiple distros, it
-// returns the first match (sorted) — sufficient for read-only ops
-// like DevExtract/DevDiff/DevStatus which present the same local-
-// modifications view regardless of consuming distro.
-func findUnitSrcDir(projectDir, unitName string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(projectDir, "build", "*", unitName+".*", "src"))
-	if err != nil {
-		return "", fmt.Errorf("locating src dir for %s: %w", unitName, err)
+// builtSrcDir returns the src/ directory of the unit key names, or an
+// error that says to build it first when the directory is not there.
+func builtSrcDir(projectDir, scopeDir string, key yoestar.UnitKey) (string, error) {
+	srcDir := devSrcDir(projectDir, scopeDir, key.Name, key.Environment)
+	if _, err := os.Stat(srcDir); err != nil {
+		return "", fmt.Errorf("no build directory for %s at %s — build the unit first", key, filepath.Dir(srcDir))
 	}
-	if len(matches) == 0 {
-		return "", fmt.Errorf("no build directory for %s — build the recipe first", unitName)
-	}
-	sort.Strings(matches)
-	return matches[0], nil
+	return srcDir, nil
 }
 
 // devSrcDir returns the src/ path inside a unit's build dir. An empty

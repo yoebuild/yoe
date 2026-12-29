@@ -9,12 +9,13 @@ import (
 type Context struct {
 	Modules []string
 	Units   []string
+	Distros []string
 }
 
 // fieldCompletions and shortcutCompletions are the candidates suggested
 // when the token has no `:`. They overlap intentionally: typing "im"
 // completes "images" (shortcut), typing "mo" completes "module:".
-var fieldCompletions = []string{"in:", "module:", "status:", "type:"}
+var fieldCompletions = []string{"distro:", "in:", "module:", "status:", "type:"}
 var shortcutCompletions = []string{"building", "containers", "failed", "images"}
 
 var typeValues = []string{"container", "image", "unit"}
@@ -45,6 +46,8 @@ func Complete(input string, ctx Context) (start, end int, candidates []string) {
 			return start, end, prefixMatch(ctx.Modules, val)
 		case "in":
 			return start, end, prefixMatch(ctx.Units, val)
+		case "distro":
+			return start, end, prefixMatch(ctx.Distros, val)
 		}
 		return start, end, nil
 	}

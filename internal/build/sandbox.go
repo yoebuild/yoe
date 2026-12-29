@@ -341,3 +341,27 @@ func UnitBuildDir(projectDir, scopeDir, unitName string, distro yoestar.Environm
 	}
 	return filepath.Join(projectDir, "build", string(distro), unitName+"."+scopeDir)
 }
+
+// TargetBuildDir resolves a unit named on the command line to its key
+// and that key's build directory. The target is resolved the way a build
+// resolves it: "alpine:busybox" names the distro outright, an image name
+// follows the image's own distro, and any other bare name is the
+// project's effective distro. Commands that read or remove a unit's
+// build state go through here, so a qualified name reaches the named
+// distro's directory and nothing derives a distro on its own.
+func TargetBuildDir(proj *yoestar.Project, projectDir, arch, machine, target string) (yoestar.UnitKey, string, error) {
+	key, err := proj.ResolveTarget(target)
+	if err != nil {
+		return yoestar.UnitKey{}, "", err
+	}
+	return key, UnitBuildDir(projectDir, KeyScopeDir(proj, key, arch, machine), key.Name, key.Environment), nil
+}
+
+// KeyScopeDir returns the scope directory of the unit key names: the
+// arch for an arch-scoped unit, the machine for a machine-scoped one.
+func KeyScopeDir(proj *yoestar.Project, key yoestar.UnitKey, arch, machine string) string {
+	if u := proj.LookupUnit(key.Environment, key.Name); u != nil {
+		return ScopeDir(u, arch, machine)
+	}
+	return arch
+}

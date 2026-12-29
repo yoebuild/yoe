@@ -378,7 +378,7 @@ the same files at once, and builds for two distros do not wait on each other.
 Index files are replaced atomically, and the end of a build regenerates the
 index of any repo that received a package after its last regeneration.
 
-#### Step 8: Show every distro in the tools
+#### Step 8: Show every distro in the tools (done)
 
 - **TUI:** key rows and per-unit state by `UnitKey`, list foreign units that the
   selected image needs, and show a DISTRO column when more than one is present.

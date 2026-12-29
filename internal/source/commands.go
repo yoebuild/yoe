@@ -13,7 +13,10 @@ import (
 
 // FetchAll downloads sources for all units (or specific ones).
 func FetchAll(proj *yoestar.Project, unitNames []string, w io.Writer) error {
-	units := filterUnits(proj, unitNames)
+	units, err := filterUnits(proj, unitNames)
+	if err != nil {
+		return err
+	}
 	for _, unit := range units {
 		if unit.Source == "" {
 			continue
@@ -112,11 +115,13 @@ func CleanSources(w io.Writer) error {
 	return nil
 }
 
-func filterUnits(proj *yoestar.Project, names []string) []*yoestar.Unit {
-	// Use AnyUnit lookups across modules so source operations work
-	// regardless of which distro registered the named unit. Dedup
-	// by name when no filter is given so the result mirrors the
-	// project's effective catalog of distinct unit names.
+// filterUnits returns the units a source command applies to: every unit
+// when no names are given, and otherwise the units the names resolve to.
+// A name is resolved like a build target, so "alpine:busybox" selects
+// the Alpine definition, and a name with no unit is an error.
+func filterUnits(proj *yoestar.Project, names []string) ([]*yoestar.Unit, error) {
+	// With no filter, dedup by name so the result mirrors the project's
+	// catalog of distinct unit names.
 	if len(names) == 0 {
 		seen := map[string]bool{}
 		var result []*yoestar.Unit
@@ -127,16 +132,18 @@ func filterUnits(proj *yoestar.Project, names []string) []*yoestar.Unit {
 			seen[name] = true
 			result = append(result, r)
 		}
-		return result
+		return result, nil
 	}
 
-	result := make([]*yoestar.Unit, 0, len(names))
-	for _, name := range names {
-		if r := proj.AnyUnit(name); r != nil {
-			result = append(result, r)
-		}
+	keys, err := proj.ResolveTargets(names)
+	if err != nil {
+		return nil, err
 	}
-	return result
+	result := make([]*yoestar.Unit, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, proj.LookupUnit(key.Environment, key.Name))
+	}
+	return result, nil
 }
 
 func isCached(cacheDir string, unit *yoestar.Unit) bool {

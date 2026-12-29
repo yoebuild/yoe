@@ -69,7 +69,8 @@ func (m model) startDeployCmd() tea.Cmd {
 	proj := m.proj
 	projectDir := m.projectDir
 	machine := proj.Defaults.Machine
-	unitName := m.deployUnit
+	key := m.deployUnit
+	unitName := key.Name
 	hostSpec := strings.TrimSpace(m.deployHost)
 	arch := m.arch
 
@@ -86,10 +87,9 @@ func (m model) startDeployCmd() tea.Cmd {
 		defer cancel()
 		// Build the runtime closure, not just the leaf unit, so the device's
 		// apk add can resolve every dep against the feed.
-		distro, err := proj.EffectiveEnvironment()
-		if err != nil {
-			return deployDoneMsg{err: fmt.Errorf("deploy: %w", err)}
-		}
+		// The row being deployed says which distro's package goes to the
+		// device.
+		distro := key.Environment
 		closure := resolve.RuntimeClosure(proj, []string{unitName}, distro)
 		if err := build.BuildUnits(proj, yoestar.KeysFor(distro, closure), build.Options{
 			Ctx:        ctx,
@@ -186,7 +186,7 @@ func (w lineWriter) Write(p []byte) (int, error) {
 // viewDeploy renders the deploy view.
 func (m model) viewDeploy() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(fmt.Sprintf(" yoe deploy — %s ", m.deployUnit)))
+	b.WriteString(titleStyle.Render(fmt.Sprintf(" yoe deploy — %s ", m.label(m.deployUnit))))
 	b.WriteString("\n\n")
 
 	switch m.deployStage {
@@ -196,7 +196,7 @@ func (m model) viewDeploy() string {
 		b.WriteString("\n\n")
 		b.WriteString(helpStyle.Render("enter: deploy • esc: cancel • ctrl+u: clear"))
 	case deployRunning:
-		b.WriteString(buildingStyle.Render(fmt.Sprintf("Deploying %s → %s", m.deployUnit, m.deployHost)))
+		b.WriteString(buildingStyle.Render(fmt.Sprintf("Deploying %s → %s", m.label(m.deployUnit), m.deployHost)))
 		b.WriteString("\n\n")
 		// Show the last N output lines so the view doesn't scroll
 		// indefinitely.

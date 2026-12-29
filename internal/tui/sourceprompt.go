@@ -20,36 +20,36 @@ import (
 // keypress on a unit's detail page, based on the unit's current source
 // state. Returns the updated model and a command (always nil today —
 // network operations live in the post-confirmation handler).
-func (m model) openSourcePromptForUnit(unitName string) (tea.Model, tea.Cmd) {
-	u := m.proj.LookupUnit(m.distro, unitName)
+func (m model) openSourcePromptForUnit(key yoestar.UnitKey) (tea.Model, tea.Cmd) {
+	unitName := m.label(key)
+	u := m.unit(key)
 	if u == nil || u.Class == "image" || u.Class == "container" {
 		m.message = fmt.Sprintf("%s has no source dir to toggle", unitName)
 		return m, nil
 	}
-	state := m.unitSourceState(unitName)
+	state := m.unitSourceState(key)
 	switch state {
 	case source.StatePin, source.StateEmpty:
 		// Pin → dev: ask user whether to use SSH or HTTPS for origin.
 		// Show the upstream URL each option resolves to so the user can
 		// see what the resulting `origin` will point at.
 		m.sourcePrompt = &sourcePrompt{
-			kind:       promptSSHHTTPS,
-			target:     "unit",
-			targetName: unitName,
-			header:     fmt.Sprintf("Switch %s to dev mode", unitName),
-			subheader:  "upstream: " + u.Source,
-			options:    schemePromptOptions(u.Source),
-			prevView:   m.view,
+			kind:      promptSSHHTTPS,
+			ref:       unitRef(key),
+			header:    fmt.Sprintf("Switch %s to dev mode", unitName),
+			subheader: "upstream: " + u.Source,
+			options:   schemePromptOptions(u.Source),
+			prevView:  m.view,
 		}
 		m.view = viewSourcePrompt
 		return m, nil
 	case source.StateDev:
 		// Already dev, clean: pin straight away (no work to discard).
-		return m.runDevToPin(unitName, false)
+		return m.runDevToPin(key, false)
 	case source.StateDevMod, source.StateDevDirty:
 		// Dirty or has commits beyond upstream — confirm before
 		// discarding so the user doesn't lose work to a stray keypress.
-		count := m.modifiedCount(unitName)
+		count := m.modifiedCount(key)
 		var summary string
 		if state == source.StateDevDirty {
 			summary = fmt.Sprintf("%d uncommitted change(s)", count)
@@ -57,10 +57,9 @@ func (m model) openSourcePromptForUnit(unitName string) (tea.Model, tea.Cmd) {
 			summary = fmt.Sprintf("%d commit(s) beyond upstream", count)
 		}
 		m.sourcePrompt = &sourcePrompt{
-			kind:       promptDiscardDev,
-			target:     "unit",
-			targetName: unitName,
-			header:     fmt.Sprintf("Discard %s and reset %s to its declared ref?", summary, unitName),
+			kind:   promptDiscardDev,
+			ref:    unitRef(key),
+			header: fmt.Sprintf("Discard %s and reset %s to its declared ref?", summary, unitName),
 			options: []sourcePromptOption{
 				{label: "cancel", desc: "keep dev work", value: "cancel"},
 				{label: "discard", desc: "lose uncommitted/un-pushed changes", value: "discard"},
@@ -96,13 +95,12 @@ func (m model) openSourcePromptForModule(rmName string) (tea.Model, tea.Cmd) {
 			upstream = rm.URL
 		}
 		m.sourcePrompt = &sourcePrompt{
-			kind:       promptSSHHTTPS,
-			target:     "module",
-			targetName: rmName,
-			header:     fmt.Sprintf("Switch module %s to dev mode", rmName),
-			subheader:  "upstream: " + upstream,
-			options:    schemePromptOptions(upstream),
-			prevView:   m.view,
+			kind:      promptSSHHTTPS,
+			ref:       moduleRef(rmName),
+			header:    fmt.Sprintf("Switch module %s to dev mode", rmName),
+			subheader: "upstream: " + upstream,
+			options:   schemePromptOptions(upstream),
+			prevView:  m.view,
 		}
 		m.view = viewSourcePrompt
 		return m, nil
@@ -110,10 +108,9 @@ func (m model) openSourcePromptForModule(rmName string) (tea.Model, tea.Cmd) {
 		return m.runModuleToPin(rmName, false)
 	case source.StateDevMod, source.StateDevDirty:
 		m.sourcePrompt = &sourcePrompt{
-			kind:       promptDiscardDev,
-			target:     "module",
-			targetName: rmName,
-			header:     fmt.Sprintf("Discard local work and reset module %s?", rmName),
+			kind:   promptDiscardDev,
+			ref:    moduleRef(rmName),
+			header: fmt.Sprintf("Discard local work and reset module %s?", rmName),
 			options: []sourcePromptOption{
 				{label: "cancel", desc: "keep dev work", value: "cancel"},
 				{label: "discard", desc: "lose uncommitted/un-pushed changes", value: "discard"},
@@ -135,16 +132,17 @@ func (m model) openSourcePromptForModule(rmName string) (tea.Model, tea.Cmd) {
 // first; pin and empty are no-ops. No modal — the action writes HEAD's
 // tag name (when one exists) or 40-char SHA directly to the unit's .star
 // `tag` field.
-func (m model) openPromotePrompt(unitName string) (tea.Model, tea.Cmd) {
-	u := m.proj.LookupUnit(m.distro, unitName)
+func (m model) openPromotePrompt(key yoestar.UnitKey) (tea.Model, tea.Cmd) {
+	unitName := m.label(key)
+	u := m.unit(key)
 	if u == nil || u.Class == "image" || u.Class == "container" {
 		m.message = fmt.Sprintf("%s has no source dir to pin", unitName)
 		return m, nil
 	}
-	state := m.unitSourceState(unitName)
+	state := m.unitSourceState(key)
 	switch state {
 	case source.StateDev, source.StateDevMod:
-		return m.runDevPromote(unitName)
+		return m.runDevPromote(key)
 	case source.StateDevDirty:
 		m.message = fmt.Sprintf("%s has uncommitted edits — commit or stash first to pin current state", unitName)
 		return m, nil
@@ -219,8 +217,7 @@ func (m model) applySourcePromptChoice(value string) (tea.Model, tea.Cmd) {
 		m.view = prev
 		return m, nil
 	}
-	target := m.sourcePrompt.target
-	name := m.sourcePrompt.targetName
+	ref := m.sourcePrompt.ref
 	kind := m.sourcePrompt.kind
 
 	switch kind {
@@ -231,7 +228,7 @@ func (m model) applySourcePromptChoice(value string) (tea.Model, tea.Cmd) {
 		m.sourcePrompt.kind = promptHistoryDepth
 		m.sourcePrompt.chosenSSH = ssh
 		m.sourcePrompt.header = fmt.Sprintf(
-			"How much history should we fetch for %s?", name)
+			"How much history should we fetch for %s?", m.refLabel(ref))
 		m.sourcePrompt.options = depthPromptOptions()
 		m.sourcePrompt.cursor = 0 // default to "all history"
 		return m, nil
@@ -243,20 +240,20 @@ func (m model) applySourcePromptChoice(value string) (tea.Model, tea.Cmd) {
 		prevView := m.sourcePrompt.prevView
 		m.sourcePrompt = nil
 		m.view = prevView
-		if target == "unit" {
-			return m.runDevToUpstream(name, ssh, opts)
+		if ref.target == targetUnit {
+			return m.runDevToUpstream(ref.unit, ssh, opts)
 		}
-		return m.runModuleToUpstream(name, ssh, opts)
+		return m.runModuleToUpstream(ref.module, ssh, opts)
 
 	case promptDiscardDev:
 		prevView := m.sourcePrompt.prevView
 		m.sourcePrompt = nil
 		m.view = prevView
 		// Only "discard" lands here (cancel returned above).
-		if target == "unit" {
-			return m.runDevToPin(name, true)
+		if ref.target == targetUnit {
+			return m.runDevToPin(ref.unit, true)
 		}
-		return m.runModuleToPin(name, true)
+		return m.runModuleToPin(ref.module, true)
 
 	}
 	return m, nil
@@ -358,8 +355,9 @@ func depthOptionToFetch(value string) depthFetchSpec {
 // the TUI in viewSourceProgress with a spinner. The op is potentially
 // slow — `git fetch --unshallow` against a multi-GB repo can run for
 // tens of seconds — so blocking the Update loop would freeze the UI.
-func (m model) runDevToUpstream(unitName string, ssh bool, depth depthFetchSpec) (tea.Model, tea.Cmd) {
-	u := m.proj.LookupUnit(m.distro, unitName)
+func (m model) runDevToUpstream(key yoestar.UnitKey, ssh bool, depth depthFetchSpec) (tea.Model, tea.Cmd) {
+	unitName := m.label(key)
+	u := m.unit(key)
 	if u == nil {
 		m.message = fmt.Sprintf("unit %s not found", unitName)
 		return m, nil
@@ -367,15 +365,14 @@ func (m model) runDevToUpstream(unitName string, ssh bool, depth depthFetchSpec)
 	scope := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
 	prevView := m.view
 	m.view = viewSourceProgress
-	m.sourceOp = newSourceOp(targetUnit, unitName,
+	m.sourceOp = newSourceOp(unitRef(key),
 		fmt.Sprintf("Fetching %s for %s", depthLabel(depth), unitName),
 		prevView)
 	opts := yoe.DevUpstreamOpts{SSH: ssh, FetchDepth: depth.FetchDepth}
 	cmd := func() tea.Msg {
-		err := yoe.DevToUpstream(m.projectDir, scope, m.distro, u, opts)
+		err := yoe.DevToUpstream(m.projectDir, scope, key.Environment, u, opts)
 		return sourceOpDoneMsg{
-			target:     targetUnit,
-			name:       unitName,
+			ref:        unitRef(key),
 			err:        wrapDevErr(err, "dev mode"),
 			successMsg: fmt.Sprintf("%s switched to dev mode", unitName),
 		}
@@ -397,8 +394,9 @@ func depthLabel(d depthFetchSpec) string {
 // usually quick (rm -rf the src dir) but big workspaces can take a
 // few seconds, so we keep the same spinner machinery for parity with
 // the upstream toggle.
-func (m model) runDevToPin(unitName string, force bool) (tea.Model, tea.Cmd) {
-	u := m.proj.LookupUnit(m.distro, unitName)
+func (m model) runDevToPin(key yoestar.UnitKey, force bool) (tea.Model, tea.Cmd) {
+	unitName := m.label(key)
+	u := m.unit(key)
 	if u == nil {
 		m.message = fmt.Sprintf("unit %s not found", unitName)
 		return m, nil
@@ -406,13 +404,12 @@ func (m model) runDevToPin(unitName string, force bool) (tea.Model, tea.Cmd) {
 	scope := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
 	prevView := m.view
 	m.view = viewSourceProgress
-	m.sourceOp = newSourceOp(targetUnit, unitName,
+	m.sourceOp = newSourceOp(unitRef(key),
 		fmt.Sprintf("Resetting %s to its pinned ref", unitName), prevView)
 	cmd := func() tea.Msg {
-		err := yoe.DevToPin(m.projectDir, scope, m.distro, u, force)
+		err := yoe.DevToPin(m.projectDir, scope, key.Environment, u, force)
 		return sourceOpDoneMsg{
-			target:     targetUnit,
-			name:       unitName,
+			ref:        unitRef(key),
 			err:        wrapDevErr(err, "pin"),
 			successMsg: fmt.Sprintf("%s switched back to pin", unitName),
 		}
@@ -423,8 +420,9 @@ func (m model) runDevToPin(unitName string, force bool) (tea.Model, tea.Cmd) {
 // runDevPromote rewrites the .star pin from HEAD. Local-only, fast,
 // but routed through the same background path so the user always sees
 // a "working…" hint instead of a frozen screen.
-func (m model) runDevPromote(unitName string) (tea.Model, tea.Cmd) {
-	u := m.proj.LookupUnit(m.distro, unitName)
+func (m model) runDevPromote(key yoestar.UnitKey) (tea.Model, tea.Cmd) {
+	unitName := m.label(key)
+	u := m.unit(key)
 	if u == nil {
 		m.message = fmt.Sprintf("unit %s not found", unitName)
 		return m, nil
@@ -432,13 +430,12 @@ func (m model) runDevPromote(unitName string) (tea.Model, tea.Cmd) {
 	scope := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
 	prevView := m.view
 	m.view = viewSourceProgress
-	m.sourceOp = newSourceOp(targetUnit, unitName,
+	m.sourceOp = newSourceOp(unitRef(key),
 		fmt.Sprintf("Pinning %s to current HEAD", unitName), prevView)
 	cmd := func() tea.Msg {
-		err := yoe.DevPromoteToPin(m.projectDir, scope, m.distro, u)
+		err := yoe.DevPromoteToPin(m.projectDir, scope, key.Environment, u)
 		return sourceOpDoneMsg{
-			target:     targetUnit,
-			name:       unitName,
+			ref:        unitRef(key),
 			err:        wrapDevErr(err, "pin"),
 			successMsg: fmt.Sprintf("%s pinned to current HEAD", unitName),
 		}
@@ -458,15 +455,14 @@ func (m model) runModuleToUpstream(rmName string, ssh bool, depth depthFetchSpec
 	}
 	prevView := m.view
 	m.view = viewSourceProgress
-	m.sourceOp = newSourceOp(targetModule, rmName,
+	m.sourceOp = newSourceOp(moduleRef(rmName),
 		fmt.Sprintf("Fetching %s for module %s", depthLabel(depth), rmName),
 		prevView)
 	opts := module.ModuleUpstreamOpts{SSH: ssh, FetchDepth: depth.FetchDepth}
 	cmd := func() tea.Msg {
 		err := module.ModuleToUpstream(rm, opts)
 		return sourceOpDoneMsg{
-			target:     targetModule,
-			name:       rmName,
+			ref:        moduleRef(rmName),
 			err:        wrapDevErr(err, "module dev"),
 			successMsg: fmt.Sprintf("module %s switched to dev mode", rmName),
 		}
@@ -497,13 +493,12 @@ func (m model) runModulePull(rmName string) (tea.Model, tea.Cmd) {
 	}
 	prevView := m.view
 	m.view = viewSourceProgress
-	m.sourceOp = newSourceOp(targetModule, rmName,
+	m.sourceOp = newSourceOp(moduleRef(rmName),
 		fmt.Sprintf("Pulling module %s", rmName), prevView)
 	cmd := func() tea.Msg {
 		summary, err := module.PullDev(rm)
 		return sourceOpDoneMsg{
-			target:     targetModule,
-			name:       rmName,
+			ref:        moduleRef(rmName),
 			err:        wrapDevErr(err, "module pull"),
 			successMsg: fmt.Sprintf("module %s: %s", rmName, summary),
 		}
@@ -519,13 +514,12 @@ func (m model) runModuleToPin(rmName string, force bool) (tea.Model, tea.Cmd) {
 	}
 	prevView := m.view
 	m.view = viewSourceProgress
-	m.sourceOp = newSourceOp(targetModule, rmName,
+	m.sourceOp = newSourceOp(moduleRef(rmName),
 		fmt.Sprintf("Resetting module %s to its declared ref", rmName), prevView)
 	cmd := func() tea.Msg {
 		err := module.ModuleToPin(rm, force)
 		return sourceOpDoneMsg{
-			target:     targetModule,
-			name:       rmName,
+			ref:        moduleRef(rmName),
 			err:        wrapDevErr(err, "module pin"),
 			successMsg: fmt.Sprintf("module %s switched back to pin", rmName),
 		}
@@ -536,13 +530,12 @@ func (m model) runModuleToPin(rmName string, force bool) (tea.Model, tea.Cmd) {
 // newSourceOp constructs a sourceOp with a freshly initialized
 // spinner. Caller is responsible for kicking off the first tick via
 // op.spinner.Tick — usually batched with the work goroutine cmd.
-func newSourceOp(target sourceTarget, name, label string, prevView viewKind) *sourceOp {
+func newSourceOp(ref sourceRef, label string, prevView viewKind) *sourceOp {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("#e8863a")) // amber, matches yoe logo
 	return &sourceOp{
-		target:   target,
-		name:     name,
+		ref:      ref,
 		label:    label,
 		spinner:  s,
 		prevView: prevView,
@@ -601,10 +594,9 @@ func (m *model) armWatcherFromInitialStates() {
 	if m.srcWatcher == nil {
 		return
 	}
-	// Iterate the project's effective-distro view so dev-state
-	// detection runs once per visible unit; cross-distro siblings
-	// of the same name share src state per persistedUnitSourceState.
-	for name := range m.proj.DistroViews[m.distro] {
+	// Every row has its own build directory and so its own clone; the
+	// same name built for two distros is checked once per distro.
+	for _, name := range m.rows {
 		persisted := m.persistedUnitSourceState(name)
 		if !source.IsDev(persisted) {
 			continue // pin/empty — BuildMeta is the truth, no scan needed
@@ -614,12 +606,12 @@ func (m *model) armWatcherFromInitialStates() {
 		if m.unitSrcStates != nil {
 			m.unitSrcStates[name] = live
 		}
-		m.srcWatcher.Arm(targetUnit, name, srcDir, live)
+		m.srcWatcher.Arm(unitRef(name), srcDir, live)
 	}
 	for _, rm := range m.proj.ResolvedModules {
 		state := m.moduleSourceState(rm)
 		if source.IsDev(state) {
-			m.srcWatcher.Arm(targetModule, rm.Name, rm.CloneDir, state)
+			m.srcWatcher.Arm(moduleRef(rm.Name), rm.CloneDir, state)
 		}
 	}
 }
@@ -647,7 +639,7 @@ func (m model) findModule(name string) (yoestar.ResolvedModule, bool) {
 // For dev units we DO need DetectState because the SRC column wants
 // to distinguish dev from dev-mod from dev-dirty — those refinements
 // aren't persisted in BuildMeta.
-func (m model) invalidateUnitState(name string) {
+func (m model) invalidateUnitState(name yoestar.UnitKey) {
 	if m.unitSrcStates != nil {
 		delete(m.unitSrcStates, name)
 	}
@@ -657,7 +649,7 @@ func (m model) invalidateUnitState(name string) {
 	if m.proj == nil {
 		return
 	}
-	if m.proj.LookupUnit(m.distro, name) == nil {
+	if m.unit(name) == nil {
 		return
 	}
 	persisted := m.persistedUnitSourceState(name)
@@ -667,7 +659,7 @@ func (m model) invalidateUnitState(name string) {
 			m.unitSrcStates[name] = persisted
 		}
 		if m.srcWatcher != nil {
-			m.srcWatcher.Disarm(targetUnit, name)
+			m.srcWatcher.Disarm(unitRef(name))
 		}
 		return
 	}
@@ -680,9 +672,9 @@ func (m model) invalidateUnitState(name string) {
 		return
 	}
 	if source.IsDev(live) {
-		m.srcWatcher.Arm(targetUnit, name, srcDir, live)
+		m.srcWatcher.Arm(unitRef(name), srcDir, live)
 	} else {
-		m.srcWatcher.Disarm(targetUnit, name)
+		m.srcWatcher.Disarm(unitRef(name))
 	}
 }
 
@@ -690,13 +682,13 @@ func (m model) invalidateUnitState(name string) {
 // decision for a unit ("pin" / "dev" / empty). Used as the `cached`
 // argument to DetectState so a clean checkout is disambiguated
 // correctly.
-func (m model) persistedUnitSourceState(name string) source.State {
-	u := m.proj.LookupUnit(m.distro, name)
+func (m model) persistedUnitSourceState(name yoestar.UnitKey) source.State {
+	u := m.unit(name)
 	if u == nil {
 		return source.StateEmpty
 	}
 	sd := build.ScopeDir(u, m.arch, m.proj.Defaults.Machine)
-	buildDir := build.UnitBuildDir(m.projectDir, sd, name, m.distro)
+	buildDir := build.UnitBuildDir(m.projectDir, sd, name.Name, name.Environment)
 	if meta := build.ReadMeta(buildDir); meta != nil {
 		return source.State(meta.SourceState)
 	}
@@ -718,9 +710,9 @@ func (m model) invalidateModuleState(name string) {
 	}
 	state := m.moduleSourceState(rm)
 	if source.IsDev(state) {
-		m.srcWatcher.Arm(targetModule, name, rm.CloneDir, state)
+		m.srcWatcher.Arm(moduleRef(name), rm.CloneDir, state)
 	} else {
-		m.srcWatcher.Disarm(targetModule, name)
+		m.srcWatcher.Disarm(moduleRef(name))
 	}
 }
 
@@ -729,12 +721,12 @@ func (m model) invalidateModuleState(name string) {
 // porcelain entries (untracked + modified). For dev-mod it's the
 // number of commits beyond upstream. Returns 0 on any git error so
 // the prompt still shows even if we can't sharpen the wording.
-func (m model) modifiedCount(unitName string) int {
-	srcDir := m.unitSrcDir(unitName)
+func (m model) modifiedCount(key yoestar.UnitKey) int {
+	srcDir := m.unitSrcDir(key)
 	if srcDir == "" {
 		return 0
 	}
-	state := m.unitSourceState(unitName)
+	state := m.unitSourceState(key)
 	switch state {
 	case source.StateDevDirty:
 		out, err := runGit(srcDir, "status", "--porcelain")

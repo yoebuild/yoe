@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **See every distro's units in the TUI.** Units a build needs from another
+  distro are listed, a DISTRO column tells the rows apart, `A` shows every
+  distro at once, and `distro:` filters the list.
+- **Name a distro in more commands.** `log`, `dev`, `clean`, `deploy`, and
+  `source fetch` accept names such as `alpine:busybox`. `yoe clean <unit>` now
+  removes only that distro's build.
 - **Images always pick up changed packages.** Building a package on its own and
   then building an image could leave the old package in the image. Every image
   rebuilds once after this update.

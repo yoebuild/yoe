@@ -180,8 +180,11 @@ another distro's build. Images built together this way each set their own
 distro only, so it cannot be named for another distro (`alpine:dev-image` in a
 Debian project) and needs a separate command with `--distro`. They share one
 graph and one `-j` limit, and `--dry-run` lists them together, printing
-qualified names when more than one distro is present. `desc`, `refs`, `graph`,
-`log`, `dev`, and `clean` accept and print names the same way.
+qualified names when more than one distro is present. Every command that names a
+unit accepts names the same way: `desc`, `refs`, `graph`, `log`, `diagnose`,
+`dev`, `clean`, `source fetch`, `deploy`, `run`, and `flash`. Each acts on the
+build directory of the distro the name resolves to, and a listing such as
+`yoe dev status` prints qualified names when it covers more than one distro.
 
 **What happens during a build:**
 
@@ -934,7 +937,7 @@ package from the release's security or updates suite shows that suite in
 parentheses, e.g. `debian.main (security)`, so you can see which packages carry
 fixes released after the distro release.
 
-A DISTRO column appears when the list holds units of more than one distro, for
+A DISTRO column appears when the rows shown cover more than one distro, for
 example a Debian image whose kernel embeds the Alpine-built initramfs. Each row
 is one distro's build of a unit, so a name such as `busybox` can appear once per
 distro, and every action (build, log, clean, source mode, detail) applies to the
@@ -1205,16 +1208,17 @@ character.
 
 Press `/` to edit the active query. The query bar accepts plain substrings plus
 field filters: `type:image`, `module:rpi`, `distro:alpine`, `status:failed`, and
-`in:<unit>` — the last expands to the runtime closure of that unit, so
-`in:dev-image` shows only what your image needs. When the active query is
-non-empty, `/` opens the bar with a trailing space so you can immediately type
-an additional term. `Tab` completes field names and values; when there are
-multiple equally-good matches the candidate list renders as a vertical column
-directly under the query bar so you can see the next character to type. Press
-`Ctrl+U` to clear the input back to a blank bar in one keystroke. Press Enter to
-accept, Esc to revert. The TUI starts filtered to your default image's closure;
-press `\` to snap back to the saved default and `S` to save the current query as
-the new default.
+`in:<unit>` — the last expands to the closure of that unit, so `in:dev-image`
+shows only what your image needs, including units of another distro that its
+build embeds. A qualified value such as `in:alpine:busybox` names the distro.
+When the active query is non-empty, `/` opens the bar with a trailing space so
+you can immediately type an additional term. `Tab` completes field names and
+values; when there are multiple equally-good matches the candidate list renders
+as a vertical column directly under the query bar so you can see the next
+character to type. Press `Ctrl+U` to clear the input back to a blank bar in one
+keystroke. Press Enter to accept, Esc to revert. The TUI starts filtered to your
+default image's closure; press `\` to snap back to the saved default and `S` to
+save the current query as the new default.
 
 Builds call `build.BuildUnits()` directly (in-process, no subprocess). The
 executor sends events to the TUI as each unit starts and finishes building.
@@ -1421,6 +1425,10 @@ yoe dev status
 | `yoe dev diff <unit>`    | Show `git log upstream..HEAD` — your local commits                                                                               |
 | `yoe dev status`         | List all units with commits beyond upstream                                                                                      |
 
+A unit built for two distros has a checkout in each distro's build tree.
+`yoe dev diff alpine:busybox` reads the Alpine one, and `yoe dev status` lists
+each checkout, naming the distro when the list covers more than one.
+
 **Rebasing on upstream updates:**
 
 ```sh
@@ -1519,9 +1527,16 @@ yoe clean
 # Remove everything (build dirs, packages, sources)
 yoe clean --all
 
-# Remove only packages for a specific unit
+# Remove the build of a specific unit
 yoe clean mdnsd
+
+# Remove the Alpine build of a unit, whatever the project's distro is
+yoe clean alpine:busybox
 ```
+
+A unit name is resolved like a build target, so `yoe clean mdnsd` removes the
+build `yoe build mdnsd` writes and leaves another distro's build of the same
+name in place.
 
 Image rootfs builds deliberately leave per-file ownership (e.g.
 `/var/lib/navidrome:navidrome:navidrome`) on disk so that

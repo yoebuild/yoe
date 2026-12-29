@@ -37,7 +37,7 @@ func TestComplete_EmptyInput(t *testing.T) {
 	// the candidates are still returned so a future ghost-line UI can
 	// render them.
 	_, _, got := Complete("", ctxFixture())
-	want := []string{"building", "containers", "failed", "images", "in:", "module:", "status:", "type:"}
+	want := []string{"building", "containers", "distro:", "failed", "images", "in:", "module:", "status:", "type:"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
@@ -100,5 +100,15 @@ func TestComplete_NoCandidates(t *testing.T) {
 	_, _, got := Complete("xyzzy", ctxFixture())
 	if got != nil {
 		t.Fatalf("expected no candidates, got %v", got)
+	}
+}
+
+func TestComplete_Distro(t *testing.T) {
+	ctx := Context{Distros: []string{"alpine", "debian", "ubuntu"}}
+	if _, _, got := Complete("di", ctx); len(got) != 1 || got[0] != "distro:" {
+		t.Fatalf("field completion for di: %v", got)
+	}
+	if _, _, got := Complete("distro:d", ctx); len(got) != 1 || got[0] != "debian" {
+		t.Fatalf("value completion for distro:d: %v", got)
 	}
 }

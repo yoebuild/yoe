@@ -8,21 +8,23 @@ import (
 
 // Matches reports whether the given unit satisfies every term in q.
 //
-// `name` is the unit's name (matched case-insensitively against bare
-// terms). `unit` supplies the type (Class) and module fields. `status` is
+// `key` names the unit and the distro it is built for: the name is
+// matched case-insensitively against bare terms, and the distro against
+// a `distro:` filter. `unit` supplies the type (Class) and module fields. `status` is
 // the per-unit TUI status string ("cached"/"building"/"failed"/"" for
 // none); the matcher takes a string instead of the TUI's enum so this
 // package stays free of tui imports. `inSet` is the pre-computed closure
 // of `in:X` for whichever X (if any) is in the query — nil when no in:
-// filter is active.
+// filter is active. It is keyed like the rows, so a closure that reaches
+// into another distro matches that distro's rows and no others.
 //
 // An in: filter with a nil inSet matches NO units (caller bug rather
 // than "matches everything"). An empty query matches every unit.
-func (q Query) Matches(name string, unit *yoestar.Unit, status string, inSet map[string]bool) bool {
+func (q Query) Matches(key yoestar.UnitKey, unit *yoestar.Unit, status string, inSet map[yoestar.UnitKey]bool) bool {
 	if q.IsEmpty() {
 		return true
 	}
-	lname := strings.ToLower(name)
+	lname := strings.ToLower(key.Name)
 	for _, term := range q.bareTerms {
 		if !strings.Contains(lname, term) {
 			return false
@@ -46,6 +48,8 @@ func (q Query) Matches(name string, unit *yoestar.Unit, status string, inSet map
 			}
 		case "status":
 			got = strings.ToLower(status)
+		case "distro":
+			got = strings.ToLower(string(key.Environment))
 		case "in":
 			// in: only ever takes a single value (one closure root). If
 			// the parser ever lets multiple `in:` slip through, we OR
@@ -54,7 +58,7 @@ func (q Query) Matches(name string, unit *yoestar.Unit, status string, inSet map
 			if inSet == nil {
 				return false
 			}
-			if !inSet[name] {
+			if !inSet[key] {
 				return false
 			}
 			continue
