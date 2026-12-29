@@ -216,7 +216,8 @@ On a unit with a display, yoe-init shows the logo on the configured background,
 with a progress bar and a short message during an update, a prompt to remove the
 update media, and the reason when it enters rescue. It releases the display
 before the installed system starts. Units without a display use the console
-only.
+only. To see it in QEMU, run an image for `qemu-x86_64-yoe-init` with
+`yoe run --display`.
 
 yoe-init loads no kernel modules, so it needs a display driver built into the
 kernel, or a framebuffer (`/dev/fb0`) set up by the board's firmware. The

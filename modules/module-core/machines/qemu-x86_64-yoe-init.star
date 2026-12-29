@@ -38,6 +38,7 @@ machine(
     yoe_init = yoe_init_config(
         disk = "vda",
         table = "mbr",
+        logo = "logo.png",
         # A virtual USB drive cannot be pulled, so do not wait for it.
         wait_for_removal_s = 0,
     ),
