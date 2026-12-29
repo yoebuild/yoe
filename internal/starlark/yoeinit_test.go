@@ -1,10 +1,16 @@
 package starlark
 
 import (
+	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"go.starlark.net/starlark"
 	"go.starlark.net/starlarkstruct"
 )
 
@@ -150,5 +156,138 @@ func TestMachineConfigYoeInit(t *testing.T) {
 	plain := buildMachineConfigStruct(&Machine{Name: "plain", Arch: "x86_64"})
 	if _, err := plain.Attr("yoe_init"); err == nil {
 		t.Errorf("machine without yoe_init exposes a yoe_init attr")
+	}
+}
+
+func yoeInitStruct(fields starlark.StringDict) *starlarkstruct.Struct {
+	return starlarkstruct.FromStringDict(starlark.String("yoe_init_config"), fields)
+}
+
+func TestParseYoeInitOptions(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "hooks"), 0o755)
+	os.WriteFile(filepath.Join(dir, "hooks", "20-leds.sh"), []byte("#!/bin/sh\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "hooks", "10-gpio.sh"), []byte("#!/bin/sh\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "logo.png"), []byte("png"), 0o644)
+
+	hooks := starlark.NewDict(1)
+	hooks.SetKey(starlark.String("early"), starlark.NewList([]starlark.Value{
+		starlark.String("hooks/20-leds.sh"), starlark.String("hooks/10-gpio.sh"),
+	}))
+	fields := starlark.StringDict{
+		"disk":               starlark.String("mmcblk0"),
+		"table":              starlark.String("gpt"),
+		"console":            starlark.String("ttyS2"),
+		"watchdog":           starlark.String("/dev/watchdog0"),
+		"watchdog_timeout_s": starlark.MakeInt(30),
+		"splash":             starlark.False,
+		"splash_background":  starlark.String("#1c1e2e"),
+		"splash_rotation":    starlark.MakeInt(90),
+		"hooks":              hooks,
+		"logo":               starlark.String("logo.png"),
+	}
+	c, err := parseYoeInitConfig(yoeInitStruct(fields), dir)
+	if err != nil {
+		t.Fatalf("parseYoeInitConfig: %v", err)
+	}
+	// A stage's scripts are kept in the order yoe-init runs them.
+	want := []string{filepath.Join(dir, "hooks", "10-gpio.sh"), filepath.Join(dir, "hooks", "20-leds.sh")}
+	if got := c.Hooks["early"]; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("early hooks = %v, want %v", got, want)
+	}
+	if c.Logo != filepath.Join(dir, "logo.png") || c.AssetsHash == "" {
+		t.Errorf("logo = %q, assets hash = %q", c.Logo, c.AssetsHash)
+	}
+
+	m := yoeInitMachine()
+	m.YoeInit = c
+	if err := m.validateYoeInit(); err != nil {
+		t.Fatalf("validateYoeInit: %v", err)
+	}
+	var doc struct {
+		Console  string
+		Watchdog struct {
+			Device    string
+			Timeout_s int
+		}
+		Splash struct {
+			Enabled    *bool
+			Background string
+			Rotation   int
+		}
+	}
+	if err := json.Unmarshal([]byte(m.YoeInitJSON()), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Console != "ttyS2" || doc.Watchdog.Device != "/dev/watchdog0" || doc.Watchdog.Timeout_s != 30 {
+		t.Errorf("console/watchdog = %+v", doc)
+	}
+	if doc.Splash.Enabled == nil || *doc.Splash.Enabled || doc.Splash.Background != "#1c1e2e" || doc.Splash.Rotation != 90 {
+		t.Errorf("splash = %+v", doc.Splash)
+	}
+
+	// The hash follows file contents, so an edited script rebuilds the initramfs.
+	os.WriteFile(filepath.Join(dir, "hooks", "10-gpio.sh"), []byte("#!/bin/sh\necho changed\n"), 0o644)
+	c2, err := parseYoeInitConfig(yoeInitStruct(fields), dir)
+	if err != nil || c2.AssetsHash == c.AssetsHash {
+		t.Errorf("assets hash did not follow a script change (err %v)", err)
+	}
+
+	// Machines that set none of these write none of them.
+	plain := yoeInitMachine().YoeInitJSON()
+	for _, key := range []string{"console", "watchdog", "splash"} {
+		if strings.Contains(plain, `"`+key+`"`) {
+			t.Errorf("unset %s was written: %s", key, plain)
+		}
+	}
+}
+
+func TestParseYoeInitRejects(t *testing.T) {
+	dir := t.TempDir()
+	hooks := func(stage, file string) *starlark.Dict {
+		d := starlark.NewDict(1)
+		d.SetKey(starlark.String(stage), starlark.NewList([]starlark.Value{starlark.String(file)}))
+		return d
+	}
+	for name, fields := range map[string]starlark.StringDict{
+		"unknown stage":  {"hooks": hooks("late", "a.sh")},
+		"missing script": {"hooks": hooks("early", "a.sh")},
+		"path escape":    {"hooks": hooks("early", "../a.sh")},
+		"missing logo":   {"logo": starlark.String("logo.png")},
+		"splash type":    {"splash": starlark.String("yes")},
+	} {
+		if _, err := parseYoeInitConfig(yoeInitStruct(fields), dir); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, edit := range map[string]func(*YoeInitConfig){
+		"background": func(c *YoeInitConfig) { c.SplashBackground = "blue" },
+		"rotation":   func(c *YoeInitConfig) { c.SplashRotation = 45 },
+		"timeout":    func(c *YoeInitConfig) { c.WatchdogTimeoutS = 30 },
+	} {
+		m := yoeInitMachine()
+		edit(m.YoeInit)
+		if err := m.validateYoeInit(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestUpdateKeyID(t *testing.T) {
+	dir := t.TempDir()
+	_, priv, _ := ed25519.GenerateKey(nil)
+	der, _ := x509.MarshalPKCS8PrivateKey(priv)
+	os.WriteFile(filepath.Join(dir, "update.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
+
+	id := updateKeyID(dir, "update.pem")
+	if len(id) != 16 || id != updateKeyID(dir, filepath.Join(dir, "update.pem")) {
+		t.Errorf("key id = %q", id)
+	}
+	if updateKeyID(dir, "absent.pem") != "" {
+		t.Error("a missing key produced an id")
+	}
+	os.WriteFile(filepath.Join(dir, "rsa.pem"), []byte("not a key"), 0o600)
+	if _, err := LoadUpdateSigningKey(filepath.Join(dir, "rsa.pem")); err == nil {
+		t.Error("a non-PEM file was accepted")
 	}
 }

@@ -220,10 +220,14 @@ These return a struct for use as an argument to one of the declarations above.
 
 ### Build steps and task-time helpers
 
-| Builtin                                  | Purpose                                                                                                |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `install_file(src, dest, mode=...)`      | Install a static file into the destdir during a build task.                                            |
-| `install_template(src, dest, mode=...)`  | Render a Go-template file and install the result.                                                      |
-| `run(command)`                           | Execute a shell command; callable only inside a task function.                                         |
-| `dir_size_mb(path)`                      | Measure a destdir subdirectory's size in MB; callable only inside a task function.                     |
-| `resolve_closure(artifacts, distro=...)` | Walk the runtime-dependency graph and return the topologically ordered closure; used by image classes. |
+| Builtin                                  | Purpose                                                                                                   |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `install_file(src, dest, mode=...)`      | Install a static file into the destdir during a build task.                                               |
+| `install_template(src, dest, mode=...)`  | Render a Go-template file and install the result.                                                         |
+| `run(command)`                           | Execute a shell command; callable only inside a task function.                                            |
+| `dir_size_mb(path)`                      | Measure a destdir subdirectory's size in MB; callable only inside a task function.                        |
+| `package_update(...)`                    | Write a yoe-init update bundle, signed when `signing_key` is given; callable only inside a task function. |
+| `install_host_file(src, dest, mode)`     | Copy a host file, named by absolute path, into the destdir; callable only inside a task function.         |
+| `splash_logo(src, dest)`                 | Convert a PNG file to yoe-init's splash logo format; callable only inside a task function.                |
+| `update_public_key(signing_key, dest)`   | Write the public half of the update signing key for yoe-init; callable only inside a task function.       |
+| `resolve_closure(artifacts, distro=...)` | Walk the runtime-dependency graph and return the topologically ordered closure; used by image classes.    |

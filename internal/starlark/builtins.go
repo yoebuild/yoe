@@ -14,30 +14,33 @@ import (
 // builtins returns the predeclared names available in all .star files.
 func (e *Engine) builtins() starlark.StringDict {
 	d := starlark.StringDict{
-		"project":          starlark.NewBuiltin("project", e.fnProject),
-		"defaults":         starlark.NewBuiltin("defaults", fnDefaults),
-		"cache":            starlark.NewBuiltin("cache", fnCache),
-		"module":           starlark.NewBuiltin("module", fnModule),
-		"module_info":      starlark.NewBuiltin("module_info", e.fnModuleInfo),
-		"machine":          starlark.NewBuiltin("machine", e.fnMachine),
-		"kernel":           starlark.NewBuiltin("kernel", fnKernel),
-		"qemu_config":      starlark.NewBuiltin("qemu_config", fnQEMUConfig),
-		"serial_config":    starlark.NewBuiltin("serial_config", fnSerialConfig),
-		"yoe_init_config":  starlark.NewBuiltin("yoe_init_config", fnYoeInitConfig),
-		"unit":             starlark.NewBuiltin("unit", e.fnUnit),
-		"image":            starlark.NewBuiltin("image", e.fnImage),
-		"partition":        starlark.NewBuiltin("partition", fnPartition),
-		"task":             starlark.NewBuiltin("task", fnTask),
-		"command":          starlark.NewBuiltin("command", e.fnCommand),
-		"arg":              starlark.NewBuiltin("arg", fnArg),
-		"run":              starlark.NewBuiltin("run", fnRunPlaceholder),
-		"dir_size_mb":      starlark.NewBuiltin("dir_size_mb", fnDirSizeMBPlaceholder),
-		"package_update":   starlark.NewBuiltin("package_update", fnPackageUpdatePlaceholder),
-		"install_file":     starlark.NewBuiltin("install_file", fnInstallFile),
-		"install_template": starlark.NewBuiltin("install_template", fnInstallTemplate),
-		"resolve_closure":  starlark.NewBuiltin("resolve_closure", e.fnResolveClosure),
-		"True":             starlark.True,
-		"False":            starlark.False,
+		"project":           starlark.NewBuiltin("project", e.fnProject),
+		"defaults":          starlark.NewBuiltin("defaults", fnDefaults),
+		"cache":             starlark.NewBuiltin("cache", fnCache),
+		"module":            starlark.NewBuiltin("module", fnModule),
+		"module_info":       starlark.NewBuiltin("module_info", e.fnModuleInfo),
+		"machine":           starlark.NewBuiltin("machine", e.fnMachine),
+		"kernel":            starlark.NewBuiltin("kernel", fnKernel),
+		"qemu_config":       starlark.NewBuiltin("qemu_config", fnQEMUConfig),
+		"serial_config":     starlark.NewBuiltin("serial_config", fnSerialConfig),
+		"yoe_init_config":   starlark.NewBuiltin("yoe_init_config", fnYoeInitConfig),
+		"unit":              starlark.NewBuiltin("unit", e.fnUnit),
+		"image":             starlark.NewBuiltin("image", e.fnImage),
+		"partition":         starlark.NewBuiltin("partition", fnPartition),
+		"task":              starlark.NewBuiltin("task", fnTask),
+		"command":           starlark.NewBuiltin("command", e.fnCommand),
+		"arg":               starlark.NewBuiltin("arg", fnArg),
+		"run":               starlark.NewBuiltin("run", fnRunPlaceholder),
+		"dir_size_mb":       starlark.NewBuiltin("dir_size_mb", fnDirSizeMBPlaceholder),
+		"package_update":    starlark.NewBuiltin("package_update", fnPackageUpdatePlaceholder),
+		"install_host_file": starlark.NewBuiltin("install_host_file", buildTimePlaceholder("install_host_file")),
+		"splash_logo":       starlark.NewBuiltin("splash_logo", buildTimePlaceholder("splash_logo")),
+		"update_public_key": starlark.NewBuiltin("update_public_key", buildTimePlaceholder("update_public_key")),
+		"install_file":      starlark.NewBuiltin("install_file", fnInstallFile),
+		"install_template":  starlark.NewBuiltin("install_template", fnInstallTemplate),
+		"resolve_closure":   starlark.NewBuiltin("resolve_closure", e.fnResolveClosure),
+		"True":              starlark.True,
+		"False":             starlark.False,
 	}
 
 	// Merge engine variables (e.g., ARCH set after machine loading).
@@ -99,6 +102,22 @@ func fnPackageUpdatePlaceholder(thread *starlark.Thread, b *starlark.Builtin, ar
 		}
 	}
 	return nil, fmt.Errorf("package_update() can only be called at build time (inside a task function)")
+}
+
+// buildTimePlaceholder returns the load-time stand-in for a builtin that
+// only works inside a task function. The build package stores the real
+// implementation on the build thread under "yoe.<name>".
+func buildTimePlaceholder(name string) func(*starlark.Thread, *starlark.Builtin, starlark.Tuple, []starlark.Tuple) (starlark.Value, error) {
+	return func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if thread.Local("yoe.sandbox") != nil {
+			if fn := thread.Local("yoe." + name); fn != nil {
+				if callable, ok := fn.(starlark.Callable); ok {
+					return starlark.Call(thread, callable, args, kwargs)
+				}
+			}
+		}
+		return nil, fmt.Errorf("%s() can only be called at build time (inside a task function)", name)
+	}
 }
 
 // --- Helper: extract keyword args ---
@@ -646,8 +665,9 @@ func (e *Engine) fnProject(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 		Cache: CacheConfig{
 			Path: structString(cacheS, "path"),
 		},
-		SigningKey:    kwString(kwargs, "signing_key"),
-		DefaultDistro: structString(defs, "distro"),
+		SigningKey:       kwString(kwargs, "signing_key"),
+		UpdateSigningKey: kwString(kwargs, "update_signing_key"),
+		DefaultDistro:    structString(defs, "distro"),
 	}
 
 	// Parse modules list
@@ -746,7 +766,7 @@ func (e *Engine) fnProject(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 	return starlark.None, nil
 }
 
-func (e *Engine) fnMachine(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (e *Engine) fnMachine(thread *starlark.Thread, _ *starlark.Builtin, _ starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	name := kwString(kwargs, "name")
 	arch := kwString(kwargs, "arch")
 
@@ -824,7 +844,13 @@ func (e *Engine) fnMachine(_ *starlark.Thread, _ *starlark.Builtin, _ starlark.T
 			if !ok {
 				return nil, fmt.Errorf("machine %q: yoe_init must be yoe_init_config(...)", name)
 			}
-			m.YoeInit = parseYoeInitConfig(s)
+			// Hook scripts and the splash logo sit beside the machine
+			// file, in a directory named after it, as unit files do.
+			yi, err := parseYoeInitConfig(s, callerBaseDir(thread))
+			if err != nil {
+				return nil, fmt.Errorf("machine %q: %w", name, err)
+			}
+			m.YoeInit = yi
 		}
 	}
 	if m.YoeInit != nil {

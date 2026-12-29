@@ -3,9 +3,14 @@ package build
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"image"
+	"image/color"
 	"io"
 	"os"
 	"path/filepath"
@@ -153,5 +158,86 @@ func TestWriteUpdateBundleRejectsBadInput(t *testing.T) {
 		if err := WriteUpdateBundle(bad); err == nil || !strings.Contains(err.Error(), "must be relative") {
 			t.Errorf("boot file %q: error = %v", name, err)
 		}
+	}
+}
+
+func writeTestKey(t *testing.T, dir string) (string, ed25519.PublicKey) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "update.pem")
+	if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, pub
+}
+
+func TestWriteUpdateBundleSigned(t *testing.T) {
+	dir := t.TempDir()
+	b, _ := writeTestBundle(t, dir)
+	key, pub := writeTestKey(t, dir)
+	b.SigningKey = key
+	if err := WriteUpdateBundle(b); err != nil {
+		t.Fatalf("WriteUpdateBundle: %v", err)
+	}
+
+	f, err := os.Open(b.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	var names []string
+	var manifest, sig []byte
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, h.Name)
+		switch h.Name {
+		case "manifest.json":
+			manifest, _ = io.ReadAll(tr)
+		case "manifest.sig":
+			sig, _ = io.ReadAll(tr)
+		}
+	}
+	// yoe-init reads the signature before any image, so it comes second.
+	if len(names) < 2 || names[0] != "manifest.json" || names[1] != "manifest.sig" {
+		t.Fatalf("entries = %v, want manifest.json then manifest.sig first", names)
+	}
+	if len(sig) != ed25519.SignatureSize || !ed25519.Verify(pub, manifest, sig) {
+		t.Errorf("manifest.sig does not verify against the manifest")
+	}
+
+	b.SigningKey = filepath.Join(dir, "absent.pem")
+	if err := WriteUpdateBundle(b); err == nil {
+		t.Error("a missing signing key was accepted")
+	}
+}
+
+func TestEncodeSplashLogo(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 1, G: 2, B: 3, A: 255})
+	img.SetNRGBA(1, 0, color.NRGBA{R: 10, G: 20, B: 30, A: 128})
+	got, err := EncodeSplashLogo(img)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]byte("YLG1"), 2, 0, 1, 0, 3, 2, 1, 255, 30, 20, 10, 128)
+	if !bytes.Equal(got, want) {
+		t.Errorf("logo = %v, want %v", got, want)
+	}
+	if _, err := EncodeSplashLogo(image.NewNRGBA(image.Rect(0, 0, 0, 0))); err == nil {
+		t.Error("an empty image was accepted")
 	}
 }

@@ -1,6 +1,8 @@
 # yoe-initramfs: the initramfs that boots a machine through yoe-init. It
-# holds yoe-init as /init, busybox for the rescue shell, e2fsprogs for
-# checking and formatting partitions, and the machine's /etc/yoe-init.json.
+# holds yoe-init as /init, busybox for the rescue shell and hook scripts,
+# e2fsprogs and dosfstools for checking and formatting partitions, and the
+# machine's files under /etc: yoe-init.json, hook scripts, the splash logo,
+# and the project's update public key.
 #
 # The output is one uncompressed cpio archive. The machine's kernel embeds
 # it (kernel(initramfs = "yoe-initramfs")) and compresses it as part of the
@@ -12,9 +14,35 @@
 _mc = getattr(ctx, "machine_config", None)
 _yoe_init = getattr(_mc, "yoe_init", None) if _mc != None else None
 
-_PACKAGES = ["busybox", "e2fsprogs", "yoe-init"]
+_signing_key = getattr(ctx, "update_signing_key", "")
 
-def _build_initramfs(config_json):
+_PACKAGES = ["busybox", "e2fsprogs", "dosfstools", "yoe-init"]
+
+def _stage_machine_files(signing_key):
+    """Stage the machine's hooks, logo, and public key under $DESTDIR/stage.
+
+    These run on the host as the build user; the privileged step below
+    copies the tree into the initramfs and removes it.
+    """
+    for stage, files in _yoe_init.hooks.items():
+        for f in files:
+            install_host_file(
+                src = f,
+                dest = "stage/etc/yoe-init/hooks/%s/%s" % (stage, f.split("/")[-1]),
+                mode = 0o755,
+            )
+    if _yoe_init.logo:
+        splash_logo(src = _yoe_init.logo, dest = "stage/etc/yoe-init/logo")
+
+    # With a key in place yoe-init requires a signed bundle. Without one
+    # the directory stays empty and unsigned bundles are accepted.
+    if signing_key:
+        update_public_key(signing_key = signing_key, dest = "stage/etc/yoe-init/keys/update.pub")
+
+def _build_initramfs(config_json, signing_key):
+    run("rm -rf $DESTDIR/stage && mkdir -p $DESTDIR/stage")
+    _stage_machine_files(signing_key)
+
     # One privileged step: apk needs root to chroot into the staging tree
     # for busybox's install script, and the tree lives in the container's
     # /tmp so root-owned files never land in the unit's destdir. Only the
@@ -34,6 +62,9 @@ apk add --root $root --initdb --no-network --no-cache -X $REPO %s
 rm -rf $root/etc/apk $root/lib/apk $root/usr/lib/apk $root/var/cache
 mkdir -p $root/dev $root/proc $root/sys $root/run $root/newroot
 mkdir -p $root/etc/yoe-init/keys $root/etc/yoe-init/hooks
+cp -r $DESTDIR/stage/. $root/
+rm -rf $DESTDIR/stage
+chown -R 0:0 $root/etc/yoe-init
 ln -sf usr/sbin/yoe-init $root/init
 cat > $root/etc/yoe-init.json <<'YOE_INIT_EOF'
 %sYOE_INIT_EOF
@@ -56,7 +87,7 @@ def _register():
         description = "Initramfs that boots the machine through yoe-init",
         deps = ["toolchain", "yoe-init"],
         distro_deps = {
-            "alpine": ["busybox", "e2fsprogs", "cpio"],
+            "alpine": ["busybox", "e2fsprogs", "dosfstools", "cpio"],
         },
         container = "toolchain",
         container_arch = "target",
@@ -65,8 +96,13 @@ def _register():
         # The configuration is passed as a unit field so a change to the
         # machine's layout or yoe_init settings changes this unit's hash.
         yoe_init_config = _yoe_init.config_json,
+        # The same holds for the contents of the hook scripts and the logo,
+        # and for the choice of signing key.
+        yoe_init_assets = _yoe_init.assets_hash,
+        update_signing_key = _signing_key,
+        update_key_id = getattr(ctx, "update_key_id", ""),
         tasks = [
-            task("build", fn = lambda: _build_initramfs(_yoe_init.config_json)),
+            task("build", fn = lambda: _build_initramfs(_yoe_init.config_json, _signing_key)),
         ],
     )
 

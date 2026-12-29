@@ -700,16 +700,31 @@ def _create_disk_image(name, partitions):
     # the container, is the authoritative fit check.
     rootfs_mb = dir_size_mb("rootfs")
 
-    total_mb = 1
+    # A yoe-init machine names its partition table type. GPT keeps a backup
+    # table in the last sectors of the disk, which needs room after the
+    # last partition.
+    gpt = getattr(getattr(ctx.machine_config, "yoe_init", None), "table", "mbr") == "gpt"
+    if gpt and ctx.arch == "x86_64":
+        fail("image %s: syslinux on a GPT disk is not supported; use table = \"mbr\" on x86_64" % name)
+
+    total_mb = 2 if gpt else 1
     for p in partitions:
         total_mb += _parse_size_mb(p.size)
 
     img = "$DESTDIR/%s.img" % name
     run("dd if=/dev/zero of=%s bs=1M count=0 seek=%d" % (img, total_mb))
 
-    sfdisk_lines = "label: dos\\n"
+    sfdisk_lines = "label: gpt\\n" if gpt else "label: dos\\n"
+    start_mb = 1
     for i, p in enumerate(partitions):
         size_mb = _parse_size_mb(p.size)
+        if gpt:
+            # yoe-init matches GPT partitions by name, so every partition
+            # carries its label and an explicit position.
+            ptype = "uefi" if p.type == "vfat" else "linux"
+            sfdisk_lines += "start=%dMiB, size=%dMiB, type=%s, name=%s\\n" % (start_mb, size_mb, ptype, p.label)
+            start_mb += size_mb
+            continue
         ptype = "c" if p.type == "vfat" else "83"
         # Only specify size for non-last partitions; last gets remaining space
         size_spec = "size=%dMiB, " % size_mb if i < len(partitions) - 1 else ""
@@ -727,6 +742,15 @@ def _create_disk_image(name, partitions):
     # from each apk's tar headers (apk add ran with privileged = True, and
     # nothing has touched the tree since). mkfs.ext4 -d reads stat()
     # ownership verbatim into the ext4 inodes, which is what we want.
+
+    # A project that signs its update bundles puts the public key in the
+    # rootfs too, so `yoe-init verify` on the running system applies the
+    # same check the initramfs does.
+    signing_key = getattr(ctx, "update_signing_key", "")
+    if has_roles and signing_key:
+        update_public_key(signing_key = signing_key, dest = "update.pub")
+        run("install -D -m 0644 $DESTDIR/update.pub $DESTDIR/rootfs/etc/yoe-init/keys/update.pub" +
+            " && rm $DESTDIR/update.pub", privileged = True)
 
     offset = 1
     for p in partitions:
@@ -895,6 +919,8 @@ def _package_update(name, version, partitions, layout):
         rootfs = name + ".rootfs.ext4",
         rootfs_partition = rootfs_label,
         boot_files = boot_files,
+        # Empty leaves the bundle unsigned.
+        signing_key = getattr(ctx, "update_signing_key", ""),
     )
     run("rm -f $DESTDIR/%s.rootfs.ext4" % name)
 

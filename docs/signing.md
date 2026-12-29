@@ -21,6 +21,10 @@ mechanism follows the package format of the target:
   project's `sources.list.d` entry. See [module-debian.md](module-debian.md) and
   [module-ubuntu.md](module-ubuntu.md) for the full trust chain.
 
+Update bundles for machines that boot through yoe-init are signed separately,
+with an Ed25519 key the project names in `update_signing_key`. See
+[Signed bundles](updates.md#signed-bundles).
+
 The remainder of this page covers the apk signing chain in detail.
 
 ![apk signing trust chain](assets/apk-signing-trust-chain.png)

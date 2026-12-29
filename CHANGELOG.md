@@ -18,6 +18,12 @@ and this project adheres to
   the card and survives updates. Reflash existing cards to move to the new
   layout, and see [Booting from NVMe](docs/machine-rpi.md#booting-from-nvme) if
   you boot from an SSD. Debian and Ubuntu images boot as before.
+- **Signed updates, blank-unit provisioning, and a splash screen for yoe-init
+  machines.** A project can sign its update bundles with `update_signing_key`,
+  and units built with the key install only signed bundles. A blank unit
+  partitions and installs itself from removable media. Machines can also set a
+  splash logo, boot-stage hooks, a watchdog, and GPT disks; see
+  [Image Updates with yoe-init](docs/updates.md).
 - **Alpine images build for 32-bit Arm (armv7).** Machines can set
   `arch = "armv7"` for Cortex-A7 and similar boards, and the new `qemu-armv7`
   machine runs them under QEMU. Debian and Ubuntu images are not available on

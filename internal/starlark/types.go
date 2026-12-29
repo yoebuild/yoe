@@ -108,6 +108,12 @@ type Project struct {
 	// /etc/apk/keys/ so apk verifies signatures without --allow-untrusted.
 	SigningKey string
 
+	// UpdateSigningKey is the path to an Ed25519 private key (PEM, PKCS #8)
+	// that signs yoe-init update bundles. A relative path is taken from the
+	// project directory. Empty leaves bundles unsigned, and units then
+	// accept unsigned bundles.
+	UpdateSigningKey string
+
 	// ResolvedModules is the list of modules from PROJECT.star after the
 	// loader has resolved each ModuleRef to a canonical name and on-disk
 	// path. Populated in declaration order. Modules that failed to locate

@@ -408,10 +408,12 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 	var (
 		defaultDistro         string
 		defaultDistroOverride string
+		updateSigningKey      string
 	)
 	if proj := eng.Project(); proj != nil {
 		defaultDistro = proj.DefaultDistro
 		defaultDistroOverride = proj.DefaultDistroOverride
+		updateSigningKey = proj.UpdateSigningKey
 	}
 	ctxFields := starlark.StringDict{
 		"arch":                    starlark.String(arch),
@@ -420,6 +422,12 @@ func LoadProjectFromRoot(root string, opts ...LoadOption) (*Project, error) {
 		"provides":                provides,
 		"default_distro":          starlark.String(defaultDistro),
 		"default_distro_override": starlark.String(defaultDistroOverride),
+	}
+	// Present only when the project signs update bundles, so units test for
+	// it with getattr(ctx, "update_signing_key", "").
+	if updateSigningKey != "" {
+		ctxFields["update_signing_key"] = starlark.String(updateSigningKey)
+		ctxFields["update_key_id"] = starlark.String(updateKeyID(root, updateSigningKey))
 	}
 	if activeMachine != nil {
 		ctxFields["machine_config"] = buildMachineConfigStruct(activeMachine)
@@ -1295,9 +1303,27 @@ func buildMachineConfigStruct(m *Machine) *starlarkstruct.Struct {
 	// layout hash are computed here, once, so the initramfs and the update
 	// bundle cannot disagree.
 	if m.YoeInit != nil {
+		hooks := starlark.NewDict(len(m.YoeInit.Hooks))
+		for _, stage := range YoeInitHookStages {
+			files := m.YoeInit.Hooks[stage]
+			if len(files) == 0 {
+				continue
+			}
+			list := make([]starlark.Value, len(files))
+			for i, f := range files {
+				list[i] = starlark.String(f)
+			}
+			_ = hooks.SetKey(starlark.String(stage), starlark.NewList(list))
+		}
 		machineDict["yoe_init"] = starlarkstruct.FromStringDict(starlark.String("yoe_init"), starlark.StringDict{
 			"config_json": starlark.String(m.YoeInitJSON()),
 			"layout":      starlark.String(m.LayoutHash()),
+			"table":       starlark.String(m.YoeInit.Table),
+			// Absolute host paths, with one hash over their contents so
+			// the initramfs unit rebuilds when a script or the logo changes.
+			"hooks":       hooks,
+			"logo":        starlark.String(m.YoeInit.Logo),
+			"assets_hash": starlark.String(m.YoeInit.AssetsHash),
 		})
 	}
 	return starlarkstruct.FromStringDict(starlark.String("machine_config"), machineDict)

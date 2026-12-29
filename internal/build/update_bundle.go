@@ -2,6 +2,7 @@ package build
 
 import (
 	"archive/tar"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 	"go.starlark.net/starlark"
 )
 
@@ -34,6 +36,9 @@ type UpdateBundle struct {
 	RootfsPartition string
 	// BootFiles maps a path on the boot partition to the source file.
 	BootFiles map[string]string
+	// SigningKey is the Ed25519 private key file that signs the manifest.
+	// Empty writes an unsigned bundle.
+	SigningKey string
 }
 
 type bundleImage struct {
@@ -127,6 +132,17 @@ func WriteUpdateBundle(b UpdateBundle) error {
 
 	if err := writeTarBytes(tw, "manifest.json", manifest); err != nil {
 		return fail(err)
+	}
+	// The signature covers the exact manifest bytes, and the manifest holds
+	// the hash of every image, so one signature covers the bundle.
+	if b.SigningKey != "" {
+		key, err := yoestar.LoadUpdateSigningKey(b.SigningKey)
+		if err != nil {
+			return fail(err)
+		}
+		if err := writeTarBytes(tw, "manifest.sig", ed25519.Sign(key, manifest)); err != nil {
+			return fail(err)
+		}
 	}
 	if err := writeTarFile(tw, "rootfs.ext4.zst", zpath, zsize); err != nil {
 		return fail(err)
@@ -236,13 +252,14 @@ func (c *countWriter) Write(p []byte) (int, error) {
 // fnPackageUpdate implements the package_update() Starlark builtin.
 //
 //	package_update(output, machine, version, layout, rootfs,
-//	               rootfs_partition, boot_files = {})
+//	               rootfs_partition, boot_files = {}, signing_key = "")
 //
 // output, rootfs, and the boot_files values are paths relative to $DESTDIR.
 // It runs on the host: the bundle is assembled from files the earlier image
 // tasks left in the destdir.
 func fnPackageUpdate(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var output, machine, version, layout, rootfs, rootfsPartition string
+	var signingKey string
 	bootFiles := &starlark.Dict{}
 	if err := starlark.UnpackArgs("package_update", args, kwargs,
 		"output", &output,
@@ -252,6 +269,7 @@ func fnPackageUpdate(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 		"rootfs", &rootfs,
 		"rootfs_partition", &rootfsPartition,
 		"boot_files?", &bootFiles,
+		"signing_key?", &signingKey,
 	); err != nil {
 		return nil, err
 	}
@@ -276,6 +294,9 @@ func fnPackageUpdate(thread *starlark.Thread, _ *starlark.Builtin, args starlark
 		Machine: machine, Version: version, Layout: layout,
 		RootfsPartition: rootfsPartition,
 		BootFiles:       map[string]string{},
+	}
+	if signingKey != "" {
+		b.SigningKey = projectPath(cfg, signingKey)
 	}
 	var err error
 	if b.Output, err = inDest(output); err != nil {
