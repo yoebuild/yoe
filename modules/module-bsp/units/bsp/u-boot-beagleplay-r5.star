@@ -14,7 +14,7 @@ unit(
     # The R5 SPL targets Cortex-R5F (armv7-R), an ISA the native aarch64
     # toolchain cannot emit, so we pull a bare-metal arm-none-eabi cross
     # toolchain from the build distro's feed (gcc-arm-none-eabi +
-    # binutils-arm-none-eabi, with newlib). It lands in the sysroot and on
+    # binutils-arm-none-eabi). It lands in the sysroot and on
     # PATH. ti-linux-firmware supplies the SYSFW + DM blob that binman
     # folds into tiboot3.bin.
     deps = [
@@ -58,9 +58,10 @@ unit(
             "libgnutls28-dev", "nettle-dev", "libtasn1-6-dev", "libidn2-dev",
             "libgmp-dev", "libunistring-dev",
         ],
+        # Ubuntu 26.10 has no libnewlib-arm-none-eabi package. The SPL is
+        # freestanding and builds without a C library.
         "ubuntu": [
             "libssl-dev",
-            "libnewlib-arm-none-eabi",
             "python3-setuptools", "python3-pyelftools", "python3-yaml",
             "python3-jsonschema", "python3-attr", "python3-referencing",
             "python3-rpds-py", "python3-jsonschema-specifications",
