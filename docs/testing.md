@@ -107,6 +107,9 @@ Four workflows run under `.github/workflows/`:
   after building `yoe`, use `scripts/update-test.sh <distro>`; it replaces the
   image's QEMU run disk.
 
+When an image build fails in `e2e-build.yaml` or `machine-build.yaml`, the job
+uploads the full unit build logs as a `build-logs-*` artifact, kept for 7 days.
+
 The nightly workflows reuse the content-addressed cache via `actions/cache`, so
 an unchanged graph rebuilds incrementally.
 

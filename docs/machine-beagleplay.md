@@ -356,9 +356,10 @@ of the chain.
 
 Sources and pinning:
 
-- **`ti-linux-firmware`** — `git://git.ti.com/...` branch `ti-linux-firmware`,
-  prebuilt blobs only. Cadence/PRU/etc. also ship through this unit so other
-  rootfs units can pick what they need without re-cloning.
+- **`ti-linux-firmware`** — `github.com/TexasInstruments/ti-linux-firmware`
+  (TI's mirror of `git.ti.com`) branch `ti-linux-firmware`, prebuilt blobs only.
+  Cadence/PRU/etc. also ship through this unit so other rootfs units can pick
+  what they need without re-cloning.
 - **`tfa-k3`** — `git.trustedfirmware.org/TF-A` `master`. K3 platform support
   lives only on master (no per-release tag), and meta-ti pins to a master
   SRCREV; we follow the same branch so future syncs roll forward.

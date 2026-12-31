@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **More reliable BeaglePlay builds.** The TI firmware now comes from TI's
+  GitHub mirror, because clones from `git.ti.com` can stall.
 - **Build any feed package by name.** A target such as `debian:cowsay` or
   `alpine:htop` no longer has to be part of an image first.
 - **See every distro's units in the TUI.** Units a build needs from another
