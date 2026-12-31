@@ -68,7 +68,7 @@ unit(
 	if err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	u := eng.Units()["hello"]
+	u := eng.testUnits()["hello"]
 	if u == nil {
 		t.Fatal("hello was not registered")
 	}

@@ -34,7 +34,7 @@ func ConfigForProject(proj *yoestar.Project, projectDir string) (Config, error) 
 	if proj == nil || proj.Name == "" {
 		return Config{}, fmt.Errorf("feed: project has no name")
 	}
-	distro, err := proj.EffectiveDistro()
+	distro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		return Config{}, fmt.Errorf("feed: resolve effective distro: %w", err)
 	}

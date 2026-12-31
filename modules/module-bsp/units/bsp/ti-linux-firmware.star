@@ -1,7 +1,9 @@
 unit(
     name = "ti-linux-firmware",
     version = "12.00.02",
-    source = "https://git.ti.com/git/processor-firmware/ti-linux-firmware.git",
+    # TI's own GitHub mirror of git.ti.com/processor-firmware, which carries
+    # the same branches. Clones from git.ti.com have stalled and failed CI.
+    source = "https://github.com/TexasInstruments/ti-linux-firmware.git",
     branch = "ti-linux-firmware",
     license = "TI-TFL",
     description = "TI K3 SYSFW (TIFS) + DM firmware blobs for AM62x and friends",

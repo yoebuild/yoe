@@ -27,8 +27,9 @@ func TestFetchHTTP(t *testing.T) {
 	t.Setenv("YOE_CACHE", cacheDir)
 
 	unit := &yoestar.Unit{
-		Name:   "test-pkg",
-		Source: srv.URL + "/test-1.0.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Source:      srv.URL + "/test-1.0.tar.gz",
 	}
 
 	path, err := Fetch(unit, nil, os.Stdout)
@@ -60,9 +61,10 @@ func TestFetchHTTP_SHA256Mismatch(t *testing.T) {
 	t.Setenv("YOE_CACHE", t.TempDir())
 
 	unit := &yoestar.Unit{
-		Name:   "bad-hash",
-		Source: srv.URL + "/bad.tar.gz",
-		SHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "bad-hash",
+		Source:      srv.URL + "/bad.tar.gz",
+		SHA256:      "0000000000000000000000000000000000000000000000000000000000000000",
 	}
 
 	_, err := Fetch(unit, nil, os.Stdout)
@@ -86,9 +88,10 @@ func TestPrepare(t *testing.T) {
 	t.Setenv("YOE_CACHE", filepath.Join(projectDir, "cache"))
 
 	unit := &yoestar.Unit{
-		Name:    "test-pkg",
-		Version: "1.0",
-		Source:  srv.URL + "/test-1.0.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Version:     "1.0",
+		Source:      srv.URL + "/test-1.0.tar.gz",
 	}
 
 	srcDir, err := Prepare(projectDir, "x86_64", "alpine", unit, "", nil, os.Stdout)
@@ -142,10 +145,11 @@ func TestPrepare_WithPatches(t *testing.T) {
 	os.WriteFile(filepath.Join(patchDir, "fix.patch"), []byte(patchContent), 0644)
 
 	unit := &yoestar.Unit{
-		Name:    "test-pkg",
-		Version: "1.0",
-		Source:  srv.URL + "/test-1.0.tar.gz",
-		Patches: []string{"test-pkg/fix.patch"},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Version:     "1.0",
+		Source:      srv.URL + "/test-1.0.tar.gz",
+		Patches:     []string{"test-pkg/fix.patch"},
 	}
 
 	srcDir, err := Prepare(projectDir, "x86_64", "alpine", unit, "", nil, os.Stdout)
@@ -203,11 +207,12 @@ func TestPrepare_PatchesRelativeToDefinedIn(t *testing.T) {
 	os.WriteFile(filepath.Join(patchDir, "fix.patch"), []byte(patchContent), 0644)
 
 	unit := &yoestar.Unit{
-		Name:      "test-pkg",
-		Version:   "1.0",
-		Source:    srv.URL + "/test-1.0.tar.gz",
-		Patches:   []string{"test-pkg/fix.patch"},
-		DefinedIn: unitDir,
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Version:     "1.0",
+		Source:      srv.URL + "/test-1.0.tar.gz",
+		Patches:     []string{"test-pkg/fix.patch"},
+		DefinedIn:   unitDir,
 	}
 
 	srcDir, err := Prepare(projectDir, "x86_64", "alpine", unit, "", nil, os.Stdout)
@@ -243,8 +248,9 @@ func TestPrepare_DevMode(t *testing.T) {
 
 	// Prepare should NOT re-fetch — detect local commits
 	unit := &yoestar.Unit{
-		Name:   "test-pkg",
-		Source: "https://example.com/should-not-fetch.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Source:      "https://example.com/should-not-fetch.tar.gz",
 	}
 
 	result, err := Prepare(projectDir, "x86_64", "alpine", unit, "", nil, os.Stdout)
@@ -288,8 +294,9 @@ func TestPrepare_CachedDevSkipsFetch(t *testing.T) {
 	run(t, srcDir, "git", "remote", "add", "origin", "https://example.com/foo.git")
 
 	unit := &yoestar.Unit{
-		Name:   "test-pkg",
-		Source: "https://example.com/should-not-fetch.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Source:      "https://example.com/should-not-fetch.tar.gz",
 	}
 
 	var buf bytes.Buffer
@@ -323,9 +330,10 @@ func TestPrepare_StaleCacheFallsThrough(t *testing.T) {
 	t.Setenv("YOE_CACHE", filepath.Join(projectDir, "cache"))
 
 	unit := &yoestar.Unit{
-		Name:    "test-pkg",
-		Version: "1.0",
-		Source:  srv.URL + "/test-1.0.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Version:     "1.0",
+		Source:      srv.URL + "/test-1.0.tar.gz",
 	}
 
 	// Cache says "dev" but no src dir exists — Prepare should still
@@ -365,9 +373,10 @@ func TestPrepare_PinWithPatchCommitsRefetches(t *testing.T) {
 	run(t, srcDir, "git", "commit", "-am", "patch 1")
 
 	unit := &yoestar.Unit{
-		Name:    "test-pkg",
-		Version: "1.0",
-		Source:  srv.URL + "/test-1.0.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "test-pkg",
+		Version:     "1.0",
+		Source:      srv.URL + "/test-1.0.tar.gz",
 	}
 	if _, err := Prepare(projectDir, "x86_64", "alpine", unit, "pin", nil, os.Stdout); err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -388,8 +397,9 @@ func TestVerify(t *testing.T) {
 
 	// First fetch without hash
 	unit := &yoestar.Unit{
-		Name:   "verify-test",
-		Source: srv.URL + "/test.tar.gz",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "verify-test",
+		Source:      srv.URL + "/test.tar.gz",
 	}
 	Fetch(unit, nil, os.Stdout)
 
@@ -608,7 +618,8 @@ func TestAPKChecksumVerify(t *testing.T) {
 
 	t.Run("matches", func(t *testing.T) {
 		u := &yoestar.Unit{
-			Name: "musl", Source: srv.URL + "/musl.apk",
+			Environment: yoestar.AnyEnvironment,
+			Name:        "musl", Source: srv.URL + "/musl.apk",
 			APKChecksum: goodCsum,
 		}
 		var buf bytes.Buffer
@@ -619,7 +630,8 @@ func TestAPKChecksumVerify(t *testing.T) {
 
 	t.Run("mismatch detected", func(t *testing.T) {
 		u := &yoestar.Unit{
-			Name: "musl", Source: srv.URL + "/musl-bad.apk",
+			Environment: yoestar.AnyEnvironment,
+			Name:        "musl", Source: srv.URL + "/musl-bad.apk",
 			APKChecksum: "Q1AAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 		}
 		var buf bytes.Buffer
@@ -634,7 +646,8 @@ func TestAPKChecksumVerify(t *testing.T) {
 
 	t.Run("malformed prefix rejected", func(t *testing.T) {
 		u := &yoestar.Unit{
-			Name: "musl", Source: srv.URL + "/musl-mal.apk",
+			Environment: yoestar.AnyEnvironment,
+			Name:        "musl", Source: srv.URL + "/musl-mal.apk",
 			APKChecksum: "X1somethingnotsha1=",
 		}
 		var buf bytes.Buffer

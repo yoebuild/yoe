@@ -10,20 +10,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/yoebuild/yoe/internal/deb"
 	"github.com/yoebuild/yoe/internal/fsutil"
 )
-
-// debPublishMu serializes PublishDeb across goroutines. Parallel unit
-// builds each finish by copying their .deb into the shared pool; the
-// lock keeps concurrent directory creation and atomic renames from
-// racing. Index regeneration no longer happens here (it is deferred to a
-// single scan when the index is consumed), so the lock only guards the
-// cheap copy.
-var debPublishMu sync.Mutex
 
 // DebRepoOptions configures the project's Debian-format repo emitter.
 type DebRepoOptions struct {
@@ -74,10 +65,19 @@ type DebRepoOptions struct {
 //
 // The function is idempotent: re-running after a new .deb lands in
 // pool/ regenerates the indices and re-signs.
+//
+// The repo's lock is held throughout, so the pool scan sees a tree no
+// publish is changing and two regenerations never write the same index
+// files at once (see repoState). Each file is replaced atomically, so a
+// reader never sees part of one.
 func GenerateDebianIndex(opts DebRepoOptions) error {
 	if opts.RepoDir == "" {
 		return fmt.Errorf("deb_emitter: RepoDir is required")
 	}
+	state := stateFor(opts.RepoDir)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
 	if opts.Codename == "" {
 		return fmt.Errorf("deb_emitter: Codename is required")
 	}
@@ -118,14 +118,14 @@ func GenerateDebianIndex(opts DebRepoOptions) error {
 			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 				return err
 			}
-			if err := os.WriteFile(dst, body, 0o644); err != nil {
+			if err := fsutil.WriteFileAtomic(dst, body, 0o644); err != nil {
 				return fmt.Errorf("write Packages: %w", err)
 			}
 			gz, err := gzipBytes(body)
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(dst+".gz", gz, 0o644); err != nil {
+			if err := fsutil.WriteFileAtomic(dst+".gz", gz, 0o644); err != nil {
 				return fmt.Errorf("write Packages.gz: %w", err)
 			}
 			indices = append(indices, packagesIndex{relPath: rel, body: body})
@@ -138,7 +138,7 @@ func GenerateDebianIndex(opts DebRepoOptions) error {
 	if err := os.MkdirAll(distsDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(releasePath, releaseBody, 0o644); err != nil {
+	if err := fsutil.WriteFileAtomic(releasePath, releaseBody, 0o644); err != nil {
 		return fmt.Errorf("write Release: %w", err)
 	}
 
@@ -147,10 +147,11 @@ func GenerateDebianIndex(opts DebRepoOptions) error {
 		if err != nil {
 			return fmt.Errorf("sign InRelease: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(distsDir, "InRelease"), signed, 0o644); err != nil {
+		if err := fsutil.WriteFileAtomic(filepath.Join(distsDir, "InRelease"), signed, 0o644); err != nil {
 			return fmt.Errorf("write InRelease: %w", err)
 		}
 	}
+	state.indexed = state.published
 	return nil
 }
 
@@ -291,12 +292,13 @@ func gzipBytes(data []byte) ([]byte, error) {
 // build that published .debs without building an image — so the on-disk
 // index always reflects the pool without the quadratic re-emit.
 //
-// debPublishMu still serializes the copy so concurrent unit builds don't
-// race the directory creation; each .deb lands at a distinct path via an
-// atomic temp+rename, so the pool stays consistent for the later scan.
+// The repo's lock serializes the copy against other publishes and against
+// an index regeneration of the same repo (see repoState); each .deb lands
+// via an atomic temp+rename, so the pool stays consistent for the scan.
 func PublishDeb(debPath string, opts DebRepoOptions, component string) error {
-	debPublishMu.Lock()
-	defer debPublishMu.Unlock()
+	state := stateFor(opts.RepoDir)
+	state.mu.Lock()
+	defer state.mu.Unlock()
 
 	d, err := deb.ReadDeb(debPath)
 	if err != nil {
@@ -313,6 +315,7 @@ func PublishDeb(debPath string, opts DebRepoOptions, component string) error {
 	if err := fsutil.CopyFileAtomic(debPath, dst, 0644); err != nil {
 		return fmt.Errorf("PublishDeb: copy: %w", err)
 	}
+	state.published++
 	return nil
 }
 

@@ -10,12 +10,12 @@ import (
 // the matcher is expected to filter on.
 func fixtureProject() map[string]*yoestar.Unit {
 	return map[string]*yoestar.Unit{
-		"base-image":     {Name: "base-image", Class: "image", Module: "module-core"},
-		"toolchain-musl": {Name: "toolchain-musl", Class: "container", Module: "module-core"},
-		"openssl":        {Name: "openssl", Class: "unit", Module: "module-core"},
-		"musl":           {Name: "musl", Class: "unit", Module: "module-alpine"},
-		"libcrypto3":     {Name: "libcrypto3", Class: "unit", Module: "module-alpine"},
-		"my-app":         {Name: "my-app", Class: "unit", Module: ""}, // project root
+		"base-image":     {Environment: yoestar.AnyEnvironment, Name: "base-image", Class: "image", Module: "module-core"},
+		"toolchain-musl": {Environment: yoestar.AnyEnvironment, Name: "toolchain-musl", Class: "container", Module: "module-core"},
+		"openssl":        {Environment: yoestar.AnyEnvironment, Name: "openssl", Class: "unit", Module: "module-core"},
+		"musl":           {Environment: yoestar.AnyEnvironment, Name: "musl", Class: "unit", Module: "module-alpine"},
+		"libcrypto3":     {Environment: yoestar.AnyEnvironment, Name: "libcrypto3", Class: "unit", Module: "module-alpine"},
+		"my-app":         {Environment: yoestar.AnyEnvironment, Name: "my-app", Class: "unit", Module: ""}, // project root
 	}
 }
 
@@ -31,11 +31,24 @@ func mustParse(t *testing.T, s string) Query {
 func matchAll(q Query, units map[string]*yoestar.Unit, statuses map[string]string, inSet map[string]bool) []string {
 	var out []string
 	for name, u := range units {
-		if q.Matches(name, u, statuses[name], inSet) {
+		var keyed map[yoestar.UnitKey]bool
+		if inSet != nil {
+			keyed = map[yoestar.UnitKey]bool{}
+			for n := range inSet {
+				keyed[alpineKey(n)] = true
+			}
+		}
+		if q.Matches(alpineKey(name), u, statuses[name], keyed) {
 			out = append(out, name)
 		}
 	}
 	return out
+}
+
+// alpineKey names a fixture unit as built for Alpine; the fixtures that
+// do not exercise distros keep everything in one.
+func alpineKey(name string) yoestar.UnitKey {
+	return yoestar.UnitKey{Environment: "alpine", Name: name}
 }
 
 func has(out []string, want string) bool {
@@ -180,4 +193,34 @@ func equalSet(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// distro: narrows by the distro a row is built for, which is what tells
+// two rows of the same name apart.
+func TestMatches_Distro(t *testing.T) {
+	u := &yoestar.Unit{Name: "busybox", Class: "unit", Environment: yoestar.AnyEnvironment}
+	alpine := yoestar.UnitKey{Environment: "alpine", Name: "busybox"}
+	debian := yoestar.UnitKey{Environment: "debian", Name: "busybox"}
+
+	q := mustParse(t, "distro:debian busybox")
+	if q.Matches(alpine, u, "", nil) {
+		t.Errorf("distro:debian matched the Alpine row")
+	}
+	if !q.Matches(debian, u, "", nil) {
+		t.Errorf("distro:debian did not match the Debian row")
+	}
+
+	// Repeating the field ORs its values, like every other field.
+	both := mustParse(t, "distro:alpine distro:debian")
+	if !both.Matches(alpine, u, "", nil) || !both.Matches(debian, u, "", nil) {
+		t.Errorf("two distro: values should match either distro")
+	}
+
+	// An in: closure is keyed too: holding the Alpine busybox does not
+	// admit the Debian one.
+	in := mustParse(t, "in:yoe-initramfs")
+	set := map[yoestar.UnitKey]bool{alpine: true}
+	if !in.Matches(alpine, u, "", set) || in.Matches(debian, u, "", set) {
+		t.Errorf("in: should match only the row whose key is in the closure")
+	}
 }

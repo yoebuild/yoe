@@ -48,12 +48,12 @@ func makeDevClone(t *testing.T) string {
 
 func TestSourceWatcher_ArmAndDisarm(t *testing.T) {
 	w := newSourceWatcher()
-	w.Arm(targetUnit, "foo", "/some/dir", source.StateDev)
-	if !w.IsArmed(targetUnit, "foo") {
+	w.Arm(fooRef, "/some/dir", source.StateDev)
+	if !w.IsArmed(fooRef) {
 		t.Fatal("expected foo to be armed")
 	}
-	w.Disarm(targetUnit, "foo")
-	if w.IsArmed(targetUnit, "foo") {
+	w.Disarm(fooRef)
+	if w.IsArmed(fooRef) {
 		t.Fatal("expected foo to be disarmed")
 	}
 }
@@ -75,7 +75,7 @@ func TestSourceWatcher_DetectsDirty(t *testing.T) {
 	})
 	defer w.Stop()
 
-	w.Arm(targetUnit, "foo", dir, source.StateDev)
+	w.Arm(fooRef, dir, source.StateDev)
 
 	// Dirty the work tree — should trigger a state-change event.
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("changed\n"), 0o644); err != nil {
@@ -99,8 +99,8 @@ func TestSourceWatcher_DetectsDirty(t *testing.T) {
 		t.Fatal("expected a state-change event after dirtying the work tree")
 	}
 	last := got[len(got)-1]
-	if last.target != targetUnit || last.name != "foo" {
-		t.Errorf("event target/name = (%v, %s), want (unit, foo)", last.target, last.name)
+	if last.ref != fooRef {
+		t.Errorf("event ref = %+v, want %+v", last.ref, fooRef)
 	}
 	if last.state != source.StateDevDirty {
 		t.Errorf("event state = %q, want dev-dirty", last.state)
@@ -123,7 +123,7 @@ func TestSourceWatcher_NoEventWhenStateUnchanged(t *testing.T) {
 	})
 	defer w.Stop()
 
-	w.Arm(targetUnit, "foo", dir, source.StateDev)
+	w.Arm(fooRef, dir, source.StateDev)
 
 	// Let several poll ticks elapse; no work-tree change → no event.
 	time.Sleep(200 * time.Millisecond)
@@ -158,8 +158,8 @@ func TestSourceWatcher_DisarmStopsEvents(t *testing.T) {
 	})
 	defer w.Stop()
 
-	w.Arm(targetUnit, "foo", dir, source.StateDev)
-	w.Disarm(targetUnit, "foo")
+	w.Arm(fooRef, dir, source.StateDev)
+	w.Disarm(fooRef)
 
 	// Dirty the work tree — disarmed item should not fire.
 	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("changed\n"), 0o644); err != nil {
@@ -172,3 +172,6 @@ func TestSourceWatcher_DisarmStopsEvents(t *testing.T) {
 		t.Errorf("disarmed item should not fire, got %d events", len(got))
 	}
 }
+
+// fooRef is the unit clone the watcher tests arm.
+var fooRef = unitRef(ak("foo"))

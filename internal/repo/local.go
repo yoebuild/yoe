@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/yoebuild/yoe/internal/arch"
 	"github.com/yoebuild/yoe/internal/artifact"
@@ -38,20 +37,12 @@ func RepoDir(proj *yoestar.Project, projectDir string) string {
 //
 // An empty distro is a programmer error and panics — every emitter
 // and image-assembly consumer knows which backend it's targeting.
-func RepoDistroDir(proj *yoestar.Project, projectDir, distro string) string {
+func RepoDistroDir(proj *yoestar.Project, projectDir string, distro yoestar.Environment) string {
 	if distro == "" {
 		panic("RepoDistroDir: distro must not be empty (R14)")
 	}
-	return filepath.Join(RepoDir(proj, projectDir), distro)
+	return filepath.Join(RepoDir(proj, projectDir), string(distro))
 }
-
-// apkPublishMu serializes Publish across goroutines. Parallel unit builds
-// each finish by copying their .apk into the shared per-arch tree; the lock
-// keeps concurrent directory creation and file copies from racing. Index
-// generation no longer happens here — it is deferred to a single scan when
-// the index is consumed (see GenerateAllIndexes) — so the lock only guards
-// the cheap copy.
-var apkPublishMu sync.Mutex
 
 // Publish copies an .apk file into the per-arch subdirectory of the local
 // repository. The on-disk layout matches Alpine's convention so
@@ -71,9 +62,14 @@ var apkPublishMu sync.Mutex
 // would be both O(units²) and unsafe, since every per-arch index folds in
 // the shared noarch tree and two workers regenerating at once can drop each
 // other's entries.
+//
+// Parallel unit builds each finish here. The repo's lock keeps the copy
+// from racing another publish or an index regeneration of the same repo
+// (see repoState).
 func Publish(apkPath, repoDir, archDir string, signer *artifact.Signer) error {
-	apkPublishMu.Lock()
-	defer apkPublishMu.Unlock()
+	state := stateFor(repoDir)
+	state.mu.Lock()
+	defer state.mu.Unlock()
 
 	archPath := filepath.Join(repoDir, archDir)
 	if err := os.MkdirAll(archPath, 0755); err != nil {
@@ -89,6 +85,7 @@ func Publish(apkPath, repoDir, archDir string, signer *artifact.Signer) error {
 	if err := fsutil.CopyFileAtomic(apkPath, dst, 0644); err != nil {
 		return fmt.Errorf("publishing %s: %w", name, err)
 	}
+	state.published++
 
 	if signer != nil {
 		if err := WritePublicKey(repoDir, signer); err != nil {
@@ -107,7 +104,14 @@ func Publish(apkPath, repoDir, archDir string, signer *artifact.Signer) error {
 // noarch publish invalidates all of them — regenerating the whole set is the
 // only correct response, and at one pass per build it costs far less than
 // the per-publish regeneration it replaces.
+//
+// The repo's lock is held throughout, so the scan sees a tree no publish
+// is changing and two regenerations never write the same index at once.
 func GenerateAllIndexes(repoDir string, signer *artifact.Signer) error {
+	state := stateFor(repoDir)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
 	archDirs, err := ArchDirs(repoDir)
 	if err != nil {
 		return err
@@ -120,6 +124,7 @@ func GenerateAllIndexes(repoDir string, signer *artifact.Signer) error {
 			return fmt.Errorf("regenerating %s APKINDEX: %w", ad, err)
 		}
 	}
+	state.indexed = state.published
 	return nil
 }
 
@@ -253,7 +258,7 @@ func Info(repoDir, pkgName string, w io.Writer) error {
 // holds only the ones some build has resolved. Every feed module's full
 // catalog is walked here as well; otherwise a current feed package that
 // this process has not looked up would be treated as stale. AllUnits
-// iterates UnitsByModule directly, so cross-module same-name variants
+// yields every definition, so same-named units of different modules
 // (alpine.main and debian.main both defining libssl3) each contribute
 // their own file name.
 func KeepSet(proj *yoestar.Project) (map[string]struct{}, error) {

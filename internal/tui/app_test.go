@@ -16,6 +16,7 @@ import (
 	"github.com/yoebuild/yoe/internal/device"
 	"github.com/yoebuild/yoe/internal/source"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // writeMeta is a test helper that mirrors build.WriteMeta's on-disk
@@ -66,8 +67,8 @@ func TestUpdateSearch_CtrlU_ClearsInput(t *testing.T) {
 		queryInput:       "in:base-image type:image status:failed",
 		queryCompletions: []string{"in:", "module:"},
 		proj: &yoestar.Project{
-			Defaults:      yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {}},
+			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
+			Catalog:  startest.Named(map[string]*yoestar.Unit{}),
 		},
 	}
 	updated, _ := m.updateSearch(tea.KeyMsg{Type: tea.KeyCtrlU})
@@ -120,8 +121,8 @@ func TestRenderQueryCompletions_EmptyReturnsNothing(t *testing.T) {
 func TestViewModulesTab_RendersSyntheticModules(t *testing.T) {
 	m := model{
 		proj: &yoestar.Project{
-			Defaults:      yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {}},
+			Defaults: yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
+			Catalog:  startest.Named(map[string]*yoestar.Unit{}),
 			ResolvedModules: []yoestar.ResolvedModule{
 				{Name: "module-core", URL: "https://example.com/core.git"},
 			},
@@ -169,7 +170,7 @@ func TestViewModulesTab_FeedsDoNotPushTopOffScreen(t *testing.T) {
 	m := model{
 		proj: &yoestar.Project{
 			Defaults:        yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
-			UnitsByModule:   map[string]map[string]*yoestar.Unit{"": {}},
+			Catalog:         startest.Named(map[string]*yoestar.Unit{}),
 			ResolvedModules: mods,
 			SyntheticModules: []*yoestar.SyntheticModule{
 				{Name: "alpine.main", Parent: "alpine",
@@ -199,26 +200,26 @@ func TestViewModulesTab_FeedsDoNotPushTopOffScreen(t *testing.T) {
 func TestUnitFromFeed(t *testing.T) {
 	m := model{
 		proj: &yoestar.Project{
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"musl":     {Name: "musl", Module: "alpine.main"},
-				"hello":    {Name: "hello", Module: "module-core", DefinedIn: "/tmp/module-core"},
-				"rootunit": {Name: "rootunit"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"musl":     {Environment: yoestar.AnyEnvironment, Name: "musl", Module: "alpine.main"},
+				"hello":    {Environment: yoestar.AnyEnvironment, Name: "hello", Module: "module-core", DefinedIn: "/tmp/module-core"},
+				"rootunit": {Environment: yoestar.AnyEnvironment, Name: "rootunit"},
+			}),
 			SyntheticModules: []*yoestar.SyntheticModule{
 				{Name: "alpine.main", Parent: "alpine"},
 			},
 		},
 	}
-	if !m.unitFromFeed("musl") {
+	if !m.unitFromFeed(ak("musl")) {
 		t.Errorf("musl came from alpine.main feed but unitFromFeed returned false")
 	}
-	if m.unitFromFeed("hello") {
+	if m.unitFromFeed(ak("hello")) {
 		t.Errorf("hello came from regular module-core but unitFromFeed returned true")
 	}
-	if m.unitFromFeed("rootunit") {
+	if m.unitFromFeed(ak("rootunit")) {
 		t.Errorf("rootunit has no Module but unitFromFeed returned true")
 	}
-	if m.unitFromFeed("nonexistent") {
+	if m.unitFromFeed(ak("nonexistent")) {
 		t.Errorf("nonexistent name unitFromFeed returned true")
 	}
 }
@@ -230,15 +231,15 @@ func TestViewUnitsTab_HelpBarOmitsEditForFeedUnits(t *testing.T) {
 	m := model{
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"musl":  {Name: "musl", Class: "unit", Module: "alpine.main"},
-				"hello": {Name: "hello", Class: "unit", Module: "module-core", DefinedIn: "/tmp/module-core"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"musl":  {Environment: yoestar.AnyEnvironment, Name: "musl", Class: "unit", Module: "alpine.main"},
+				"hello": {Environment: yoestar.AnyEnvironment, Name: "hello", Class: "unit", Module: "module-core", DefinedIn: "/tmp/module-core"},
+			}),
 			SyntheticModules: []*yoestar.SyntheticModule{
 				{Name: "alpine.main", Parent: "alpine"},
 			},
 		},
-		units:   []string{"musl", "hello"},
+		rows:    []yoestar.UnitKey{ak("musl"), ak("hello")},
 		visible: []int{0, 1},
 		width:   120, height: 30,
 	}
@@ -263,8 +264,8 @@ func TestViewUnitsTab_HelpBarOmitsEditForFeedUnits(t *testing.T) {
 func TestViewUnitsTab_CompletionsRenderUnderQueryLine(t *testing.T) {
 	m := model{
 		proj: &yoestar.Project{
-			Defaults:      yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {}},
+			Defaults: yoestar.Defaults{Machine: "qemu-x86_64", Image: "base-image"},
+			Catalog:  startest.Named(map[string]*yoestar.Unit{}),
 		},
 		queryEditing:     true,
 		queryInput:       "o",
@@ -296,18 +297,18 @@ func TestRefreshUnitSize_PicksUpFreshlyWrittenMeta(t *testing.T) {
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
+			}),
 		},
 	}
-	if m.unitSize["foo"] != 0 {
-		t.Fatalf("expected empty initial size, got %d", m.unitSize["foo"])
+	if m.unitSize[ak("foo")] != 0 {
+		t.Fatalf("expected empty initial size, got %d", m.unitSize[ak("foo")])
 	}
 
-	m.refreshUnitSize("foo")
-	if m.unitSize["foo"] != 4096 {
-		t.Fatalf("after refresh: unitSize[foo] = %d, want 4096", m.unitSize["foo"])
+	m.refreshUnitSize(ak("foo"))
+	if m.unitSize[ak("foo")] != 4096 {
+		t.Fatalf("after refresh: unitSize[foo] = %d, want 4096", m.unitSize[ak("foo")])
 	}
 }
 
@@ -317,13 +318,13 @@ func TestRefreshUnitSize_UnknownUnit_NoOp(t *testing.T) {
 		arch:       "x86_64",
 		distro:     "alpine",
 		proj: &yoestar.Project{
-			Defaults:      yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {}},
+			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
+			Catalog:  startest.Named(map[string]*yoestar.Unit{}),
 		},
 	}
 	// Should not panic, should not allocate spurious entries.
-	m.refreshUnitSize("does-not-exist")
-	if _, ok := m.unitSize["does-not-exist"]; ok {
+	m.refreshUnitSize(ak("does-not-exist"))
+	if _, ok := m.unitSize[ak("does-not-exist")]; ok {
 		t.Fatalf("refreshUnitSize created entry for unknown unit")
 	}
 }
@@ -377,17 +378,17 @@ func TestUnitSourceState_ReadsBuildMeta(t *testing.T) {
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
-	if got := m.unitSourceState("foo"); got != source.StateDevMod {
+	if got := m.unitSourceState(ak("foo")); got != source.StateDevMod {
 		t.Errorf("unitSourceState = %q, want dev-mod", got)
 	}
 	// Subsequent call should hit cache (same answer).
-	if got := m.unitSourceState("foo"); got != source.StateDevMod {
+	if got := m.unitSourceState(ak("foo")); got != source.StateDevMod {
 		t.Errorf("cached call returned %q, want dev-mod", got)
 	}
 }
@@ -399,13 +400,13 @@ func TestUnitSourceState_NoBuildMeta_ReturnsEmpty(t *testing.T) {
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
-	if got := m.unitSourceState("foo"); got != source.StateEmpty {
+	if got := m.unitSourceState(ak("foo")); got != source.StateEmpty {
 		t.Errorf("unitSourceState = %q, want empty", got)
 	}
 }
@@ -420,13 +421,13 @@ func TestRenderSrcCell_DevMod_RendersYellow(t *testing.T) {
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
-	got := m.renderSrcCell("foo")
+	got := m.renderSrcCell(ak("foo"))
 	if !strings.Contains(got, "dev-mod") {
 		t.Errorf("expected token in cell, got %q", got)
 	}
@@ -446,13 +447,13 @@ func TestRenderSrcCell_Image_RendersBlank(t *testing.T) {
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"my-img": {Name: "my-img", Class: "image"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"my-img": {Environment: yoestar.AnyEnvironment, Name: "my-img", Class: "image"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
-	got := m.renderSrcCell("my-img")
+	got := m.renderSrcCell(ak("my-img"))
 	// Should be 9 spaces, no SGR escapes.
 	if strings.TrimSpace(got) != "" {
 		t.Errorf("image SRC cell should be blank, got %q", got)
@@ -489,14 +490,14 @@ func TestDetailSourceLine_ImageReturnsEmpty(t *testing.T) {
 		projectDir: t.TempDir(),
 		arch:       "x86_64",
 		distro:     "alpine",
-		detailUnit: "my-img",
+		detailUnit: ak("my-img"),
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"my-img": {Name: "my-img", Class: "image"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"my-img": {Environment: yoestar.AnyEnvironment, Name: "my-img", Class: "image"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
 	if got := m.detailSourceLine(); got != "" {
 		t.Errorf("image detail SOURCE line should be empty, got %q", got)
@@ -511,14 +512,14 @@ func TestDetailSourceLine_DevModSurfacesDescribe(t *testing.T) {
 		projectDir: projDir,
 		arch:       "x86_64",
 		distro:     "alpine",
-		detailUnit: "foo",
+		detailUnit: ak("foo"),
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit", Source: "https://example.com/foo.git"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit", Source: "https://example.com/foo.git"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
 	got := m.detailSourceLine()
 	// Plain-text view of the rendered line — strip ANSI escapes.
@@ -570,14 +571,14 @@ func TestDetailSourceLine_BranchTrackingHint(t *testing.T) {
 		projectDir: projDir,
 		arch:       "x86_64",
 		distro:     "alpine",
-		detailUnit: "foo",
+		detailUnit: ak("foo"),
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1", Branch: "main"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1", Branch: "main"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
 	got := m.detailSourceLine()
 	if !strings.Contains(got, "tracking origin/main") {
@@ -596,14 +597,14 @@ func TestDetailSourceLine_PinShowsTag(t *testing.T) {
 		projectDir: projDir,
 		arch:       "x86_64",
 		distro:     "alpine",
-		detailUnit: "foo",
+		detailUnit: ak("foo"),
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit", Source: "https://example.com/foo.git", Tag: "v1.36.1"},
+			}),
 		},
-		unitSrcStates: map[string]source.State{},
+		unitSrcStates: map[yoestar.UnitKey]source.State{},
 	}
 	got := m.detailSourceLine()
 	if !strings.Contains(got, "pin") {
@@ -616,7 +617,7 @@ func TestDetailSourceLine_PinShowsTag(t *testing.T) {
 
 func TestRenderSrcCell_Pin_RendersPin(t *testing.T) {
 	m := newModelWithUnit(t, t.TempDir(), "foo", source.StatePin)
-	cell := m.renderSrcCell("foo")
+	cell := m.renderSrcCell(ak("foo"))
 	if !strings.Contains(cell, "pin") {
 		t.Errorf("pin unit should render 'pin' in SRC column, got %q", cell)
 	}
@@ -624,7 +625,7 @@ func TestRenderSrcCell_Pin_RendersPin(t *testing.T) {
 
 func TestRenderSrcCell_Empty_RendersBlank(t *testing.T) {
 	m := newModelWithUnit(t, t.TempDir(), "foo", source.StateEmpty)
-	cell := m.renderSrcCell("foo")
+	cell := m.renderSrcCell(ak("foo"))
 	// Blank cell is padded to width 9 of spaces; "pin" should not appear.
 	if strings.Contains(cell, "pin") {
 		t.Errorf("unbuilt unit should render blank, got %q", cell)
@@ -640,11 +641,11 @@ func newModelWithUnit(t *testing.T, projDir, unitName string, state source.State
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				unitName: {Name: unitName, Class: "unit", Source: "https://example.com/" + unitName + ".git"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				unitName: {Environment: yoestar.AnyEnvironment, Name: unitName, Class: "unit", Source: "https://example.com/" + unitName + ".git"},
+			}),
 		},
-		unitSrcStates:   map[string]source.State{unitName: state},
+		unitSrcStates:   map[yoestar.UnitKey]source.State{ak(unitName): state},
 		moduleSrcStates: map[string]source.State{},
 		view:            viewDetail,
 	}
@@ -653,7 +654,7 @@ func newModelWithUnit(t *testing.T, projDir, unitName string, state source.State
 
 func TestOpenSourcePromptForUnit_Pin_OpensSSHHTTPSPicker(t *testing.T) {
 	m := newModelWithUnit(t, t.TempDir(), "foo", source.StatePin)
-	updated, _ := m.openSourcePromptForUnit("foo")
+	updated, _ := m.openSourcePromptForUnit(ak("foo"))
 	got, ok := updated.(model)
 	if !ok {
 		t.Fatalf("expected model, got %T", updated)
@@ -675,7 +676,7 @@ func TestOpenSourcePromptForUnit_Pin_OpensSSHHTTPSPicker(t *testing.T) {
 
 func TestOpenSourcePromptForUnit_DevDirty_OpensDiscardConfirm(t *testing.T) {
 	m := newModelWithUnit(t, t.TempDir(), "foo", source.StateDevDirty)
-	updated, _ := m.openSourcePromptForUnit("foo")
+	updated, _ := m.openSourcePromptForUnit(ak("foo"))
 	got := updated.(model)
 	if got.sourcePrompt == nil || got.sourcePrompt.kind != promptDiscardDev {
 		t.Fatalf("expected discard-confirm prompt, got %+v", got.sourcePrompt)
@@ -689,14 +690,14 @@ func TestOpenSourcePromptForUnit_Image_NoOpsWithMessage(t *testing.T) {
 		distro:     "alpine",
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"my-img": {Name: "my-img", Class: "image"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"my-img": {Environment: yoestar.AnyEnvironment, Name: "my-img", Class: "image"},
+			}),
 		},
-		unitSrcStates:   map[string]source.State{},
+		unitSrcStates:   map[yoestar.UnitKey]source.State{},
 		moduleSrcStates: map[string]source.State{},
 	}
-	updated, _ := m.openSourcePromptForUnit("my-img")
+	updated, _ := m.openSourcePromptForUnit(ak("my-img"))
 	got := updated.(model)
 	if got.sourcePrompt != nil {
 		t.Errorf("image unit should not open a prompt")
@@ -708,7 +709,7 @@ func TestOpenSourcePromptForUnit_Image_NoOpsWithMessage(t *testing.T) {
 
 func TestOpenPromotePrompt_PinHasHint(t *testing.T) {
 	m := newModelWithUnit(t, t.TempDir(), "foo", source.StatePin)
-	updated, _ := m.openPromotePrompt("foo")
+	updated, _ := m.openPromotePrompt(ak("foo"))
 	got := updated.(model)
 	if got.sourcePrompt != nil {
 		t.Errorf("promote should be a no-op outside dev-mod, got prompt")
@@ -840,11 +841,10 @@ func TestApplySourcePromptChoice_SSHOpensDepthStage(t *testing.T) {
 	m := model{
 		view: viewSourcePrompt,
 		sourcePrompt: &sourcePrompt{
-			kind:       promptSSHHTTPS,
-			target:     "unit",
-			targetName: "foo",
-			prevView:   viewDetail,
-			options:    []sourcePromptOption{{label: "ssh", value: "ssh"}},
+			kind:     promptSSHHTTPS,
+			ref:      unitRef(ak("foo")),
+			prevView: viewDetail,
+			options:  []sourcePromptOption{{label: "ssh", value: "ssh"}},
 		},
 	}
 	updated, _ := m.applySourcePromptChoice("ssh")
@@ -897,7 +897,7 @@ func TestDepthLabel_HumanForms(t *testing.T) {
 
 func TestRunDevToUpstream_ParksInProgressView(t *testing.T) {
 	m := newModelWithUnit(t, t.TempDir(), "foo", source.StatePin)
-	updated, cmd := m.runDevToUpstream("foo", false, depthFetchSpec{})
+	updated, cmd := m.runDevToUpstream(ak("foo"), false, depthFetchSpec{})
 	got := updated.(model)
 	if got.view != viewSourceProgress {
 		t.Errorf("view = %v, want viewSourceProgress", got.view)
@@ -905,9 +905,9 @@ func TestRunDevToUpstream_ParksInProgressView(t *testing.T) {
 	if got.sourceOp == nil {
 		t.Fatal("expected sourceOp to be set")
 	}
-	if got.sourceOp.target != targetUnit || got.sourceOp.name != "foo" {
+	if got.sourceOp.ref != unitRef(ak("foo")) {
 		t.Errorf("op target/name = (%v, %s), want (unit, foo)",
-			got.sourceOp.target, got.sourceOp.name)
+			got.sourceOp.ref.target, got.sourceOp.ref.unit)
 	}
 	if !strings.Contains(got.sourceOp.label, "Fetching") {
 		t.Errorf("label should mention fetching, got %q", got.sourceOp.label)
@@ -921,15 +921,13 @@ func TestSourceOpDoneMsg_Success_RestoresPrevView(t *testing.T) {
 	m := model{
 		view: viewSourceProgress,
 		sourceOp: &sourceOp{
-			target:   targetUnit,
-			name:     "foo",
+			ref:      unitRef(ak("foo")),
 			prevView: viewDetail,
 		},
-		unitSrcStates: map[string]source.State{"foo": source.StatePin},
+		unitSrcStates: map[yoestar.UnitKey]source.State{ak("foo"): source.StatePin},
 	}
 	updated, _ := m.Update(sourceOpDoneMsg{
-		target:     targetUnit,
-		name:       "foo",
+		ref:        unitRef(ak("foo")),
 		successMsg: "foo switched to dev mode",
 	})
 	got := updated.(model)
@@ -942,7 +940,7 @@ func TestSourceOpDoneMsg_Success_RestoresPrevView(t *testing.T) {
 	if got.message != "foo switched to dev mode" {
 		t.Errorf("message = %q, want success message", got.message)
 	}
-	if _, cached := got.unitSrcStates["foo"]; cached {
+	if _, cached := got.unitSrcStates[ak("foo")]; cached {
 		t.Errorf("unit cache entry should be invalidated after success")
 	}
 }
@@ -951,15 +949,13 @@ func TestSourceOpDoneMsg_Error_SurfacesError(t *testing.T) {
 	m := model{
 		view: viewSourceProgress,
 		sourceOp: &sourceOp{
-			target:   targetUnit,
-			name:     "foo",
+			ref:      unitRef(ak("foo")),
 			prevView: viewDetail,
 		},
 	}
 	updated, _ := m.Update(sourceOpDoneMsg{
-		target: targetUnit,
-		name:   "foo",
-		err:    fmt.Errorf("dev mode failed: network timeout"),
+		ref: unitRef(ak("foo")),
+		err: fmt.Errorf("dev mode failed: network timeout"),
 	})
 	got := updated.(model)
 	if got.view != viewDetail {
@@ -1041,12 +1037,12 @@ func TestRefreshDetailFiles_WalksDestdir(t *testing.T) {
 		projectDir: projDir,
 		arch:       "x86_64",
 		distro:     "alpine",
-		detailUnit: "foo",
+		detailUnit: ak("foo"),
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"foo": {Name: "foo", Class: "unit"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"foo": {Environment: yoestar.AnyEnvironment, Name: "foo", Class: "unit"},
+			}),
 		},
 	}
 	m.refreshDetailFiles()
@@ -1111,12 +1107,12 @@ func TestRefreshDetailFiles_ImageWalksRootfs(t *testing.T) {
 		projectDir: projDir,
 		arch:       "x86_64",
 		distro:     "alpine",
-		detailUnit: "img",
+		detailUnit: ak("img"),
 		proj: &yoestar.Project{
 			Defaults: yoestar.Defaults{Machine: "qemu-x86_64"},
-			UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-				"img": {Name: "img", Class: "image"},
-			}},
+			Catalog: startest.Named(map[string]*yoestar.Unit{
+				"img": {Environment: yoestar.AnyEnvironment, Name: "img", Class: "image"},
+			}),
 		},
 	}
 	m.refreshDetailFiles()
@@ -1136,25 +1132,25 @@ func TestRefreshDetailFiles_ImageWalksRootfs(t *testing.T) {
 func TestBuildProgress_TracksWaitingAndDone(t *testing.T) {
 	m := &model{
 		buildProgress: progress.New(progress.WithoutPercentage()),
-		buildPending:  make(map[string]bool),
+		buildPending:  make(map[yoestar.UnitKey]bool),
 	}
 
-	m.markBuildUnitWaiting("a")
-	m.markBuildUnitWaiting("b")
-	m.markBuildUnitWaiting("c")
+	m.markBuildUnitWaiting(ak("a"))
+	m.markBuildUnitWaiting(ak("b"))
+	m.markBuildUnitWaiting(ak("c"))
 	if m.buildTotal != 3 || m.buildDone != 0 {
 		t.Fatalf("after 3 waiting: total=%d done=%d, want 3/0", m.buildTotal, m.buildDone)
 	}
 
 	// A duplicate "waiting" (e.g. from a second concurrent BuildUnits
 	// pre-scan picking up the same dep) must not double-count.
-	m.markBuildUnitWaiting("a")
+	m.markBuildUnitWaiting(ak("a"))
 	if m.buildTotal != 3 {
 		t.Fatalf("duplicate waiting bumped total to %d, want 3", m.buildTotal)
 	}
 
-	m.markBuildUnitFinished("a")
-	m.markBuildUnitFinished("b")
+	m.markBuildUnitFinished(ak("a"))
+	m.markBuildUnitFinished(ak("b"))
 	if m.buildDone != 2 {
 		t.Fatalf("after 2 finished: done=%d, want 2", m.buildDone)
 	}
@@ -1163,7 +1159,7 @@ func TestBuildProgress_TracksWaitingAndDone(t *testing.T) {
 	}
 
 	// "done" for a unit that was never queued (e.g. cached) is a no-op.
-	m.markBuildUnitFinished("never-queued")
+	m.markBuildUnitFinished(ak("never-queued"))
 	if m.buildDone != 2 {
 		t.Fatalf("done for unqueued bumped done to %d, want 2", m.buildDone)
 	}
@@ -1174,10 +1170,10 @@ func TestBuildProgress_TracksWaitingAndDone(t *testing.T) {
 func TestBuildProgress_ResetClearsSession(t *testing.T) {
 	m := &model{
 		buildProgress: progress.New(progress.WithoutPercentage()),
-		buildPending:  make(map[string]bool),
+		buildPending:  make(map[yoestar.UnitKey]bool),
 	}
-	m.markBuildUnitWaiting("a")
-	m.markBuildUnitFinished("a")
+	m.markBuildUnitWaiting(ak("a"))
+	m.markBuildUnitFinished(ak("a"))
 	if !m.buildSessionActive() {
 		t.Fatalf("session should be active after one waiting event")
 	}
@@ -1201,7 +1197,7 @@ func TestRenderHomeHeader_ProgressReplacesFeed(t *testing.T) {
 		},
 		feedStatus:    "serving http://host:8765",
 		buildProgress: progress.New(progress.WithoutPercentage()),
-		buildPending:  make(map[string]bool),
+		buildPending:  make(map[yoestar.UnitKey]bool),
 		width:         120,
 	}
 
@@ -1211,9 +1207,9 @@ func TestRenderHomeHeader_ProgressReplacesFeed(t *testing.T) {
 	}
 
 	// Kick off a build session.
-	m.markBuildUnitWaiting("a")
-	m.markBuildUnitWaiting("b")
-	m.markBuildUnitFinished("a")
+	m.markBuildUnitWaiting(ak("a"))
+	m.markBuildUnitWaiting(ak("b"))
+	m.markBuildUnitFinished(ak("a"))
 	out := m.renderHomeHeader()
 	if strings.Contains(out, "feed: serving") {
 		t.Fatalf("feed banner should be hidden during build, got:\n%s", out)
@@ -1583,7 +1579,8 @@ func TestQEMUSettingsSummary_CountsEffectiveNotDoubled(t *testing.T) {
 // so the units table reads the same way it does at startup.
 func TestFocusDefaultImage_ParksCursorOnImage(t *testing.T) {
 	m := &model{
-		units:   []string{"busybox", "base-image", "openssl"},
+		rows:    []yoestar.UnitKey{ak("busybox"), ak("base-image"), ak("openssl")},
+		distro:  "alpine",
 		visible: []int{0, 1, 2},
 		cursor:  0,
 		height:  40,
@@ -1593,8 +1590,8 @@ func TestFocusDefaultImage_ParksCursorOnImage(t *testing.T) {
 		},
 	}
 	m.focusDefaultImage()
-	if m.units[m.cursor] != "base-image" {
-		t.Errorf("cursor on %q, want base-image", m.units[m.cursor])
+	if m.rows[m.cursor].Name != "base-image" {
+		t.Errorf("cursor on %q, want base-image", m.rows[m.cursor])
 	}
 }
 
@@ -1603,7 +1600,8 @@ func TestFocusDefaultImage_ParksCursorOnImage(t *testing.T) {
 func TestFocusDefaultImage_NoImageOrFilteredOut(t *testing.T) {
 	base := func(image string, visible []int) *model {
 		return &model{
-			units:   []string{"busybox", "base-image", "openssl"},
+			rows:    []yoestar.UnitKey{ak("busybox"), ak("base-image"), ak("openssl")},
+			distro:  "alpine",
 			visible: visible,
 			cursor:  2,
 			height:  40,
@@ -1634,7 +1632,8 @@ func TestUpdateSetup_ExitFocusesTargetImage(t *testing.T) {
 	for name, key := range keys {
 		m := model{
 			view:    viewSetup,
-			units:   []string{"busybox", "base-image", "openssl"},
+			rows:    []yoestar.UnitKey{ak("busybox"), ak("base-image"), ak("openssl")},
+			distro:  "alpine",
 			visible: []int{0, 1, 2},
 			cursor:  0,
 			height:  40,
@@ -1648,8 +1647,8 @@ func TestUpdateSetup_ExitFocusesTargetImage(t *testing.T) {
 		if got.view != viewUnits {
 			t.Errorf("%s: view = %v, want viewUnits", name, got.view)
 		}
-		if got.units[got.cursor] != "base-image" {
-			t.Errorf("%s: cursor on %q, want base-image", name, got.units[got.cursor])
+		if got.rows[got.cursor].Name != "base-image" {
+			t.Errorf("%s: cursor on %q, want base-image", name, got.rows[got.cursor])
 		}
 	}
 }
@@ -1895,4 +1894,10 @@ func TestFlashIgnore_MarkSurvivesAPathChange(t *testing.T) {
 	if !reloaded[moved.IgnoreKey()] {
 		t.Fatal("the mark did not follow the device to its new path")
 	}
+}
+
+// ak names a fixture unit as built for Alpine, the distro the fixtures
+// in this file use unless a test says otherwise.
+func ak(name string) yoestar.UnitKey {
+	return yoestar.UnitKey{Environment: "alpine", Name: name}
 }

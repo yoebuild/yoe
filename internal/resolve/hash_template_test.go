@@ -23,7 +23,7 @@ func TestComputeAllHashes_TemplateVars(t *testing.T) {
 		}
 	}
 	unit := func(name, kind, src string) *yoestar.Unit {
-		return &yoestar.Unit{Name: name, Version: "1", Class: "unit", Tasks: []yoestar.Task{{
+		return &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: name, Version: "1", Class: "unit", Tasks: []yoestar.Task{{
 			Name: "build",
 			Steps: []yoestar.Step{{Install: &yoestar.InstallStep{
 				Kind: kind, Src: src, Dest: "$DESTDIR/etc/" + src, Mode: 0o644, BaseDir: dir,
@@ -43,13 +43,13 @@ func TestComputeAllHashes_TemplateVars(t *testing.T) {
 		proj.Machines = map[string]*yoestar.Machine{
 			"board": {Name: "board", Kernel: yoestar.KernelConfig{Cmdline: "console=ttyS0,115200"}},
 		}
-		proj.SyntheticModules = []*yoestar.SyntheticModule{{Distro: "alpine", Release: "v3.21"}}
+		proj.SyntheticModules = []*yoestar.SyntheticModule{{Environment: "alpine", Release: "v3.21"}}
 		change(proj)
-		dag, err := BuildDAG(proj, "")
+		dag, err := BuildDAG(proj, "alpine")
 		if err != nil {
 			t.Fatalf("BuildDAG: %v", err)
 		}
-		hashes, err := ComputeAllHashes(dag, "arm64", "board", nil, "alpine")
+		hashes, err := hashesByName(dag, "arm64", "board", nil)
 		if err != nil {
 			t.Fatalf("ComputeAllHashes: %v", err)
 		}

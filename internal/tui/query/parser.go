@@ -28,6 +28,7 @@ var knownFields = map[string]bool{
 	"module": true,
 	"status": true,
 	"in":     true,
+	"distro": true,
 }
 
 // viewShortcuts desugar a single bare token into a field filter. Recognized

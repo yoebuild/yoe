@@ -16,13 +16,13 @@ func makeTestEngine() *Engine {
 		},
 	}
 	register := func(u *Unit) {
-		e.units[u.Name] = u
+		e.catalog.Add(u)
 	}
-	register(&Unit{Name: "musl", Class: "unit"})
-	register(&Unit{Name: "zlib", Class: "unit", RuntimeDeps: []string{"musl"}})
-	register(&Unit{Name: "openssl", Class: "unit", RuntimeDeps: []string{"musl", "zlib"}})
-	register(&Unit{Name: "openssh", Class: "unit", RuntimeDeps: []string{"openssl", "musl"}})
-	register(&Unit{Name: "linux-generic", Class: "unit"})
+	register(&Unit{Environment: AnyEnvironment, Name: "musl", Class: "unit"})
+	register(&Unit{Environment: AnyEnvironment, Name: "zlib", Class: "unit", RuntimeDeps: []string{"musl"}})
+	register(&Unit{Environment: AnyEnvironment, Name: "openssl", Class: "unit", RuntimeDeps: []string{"musl", "zlib"}})
+	register(&Unit{Environment: AnyEnvironment, Name: "openssh", Class: "unit", RuntimeDeps: []string{"openssl", "musl"}})
+	register(&Unit{Environment: AnyEnvironment, Name: "linux-generic", Class: "unit"})
 	return e
 }
 
@@ -72,17 +72,17 @@ func TestClosure_UnresolvedName(t *testing.T) {
 func TestClosure_MaterializesSynthetic(t *testing.T) {
 	e := makeTestEngine()
 	// A synthetic module that provides "openssh-server" (NOT in
-	// e.units) and "musl-extra" with a dep on the existing "musl".
+	// the catalog) and "musl-extra" with a dep on the existing "musl".
 	cache := map[string]*Unit{
-		"openssh-server": {Name: "openssh-server", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
-		"musl-extra":     {Name: "musl-extra", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
+		"openssh-server": {Environment: AnyEnvironment, Name: "openssh-server", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
+		"musl-extra":     {Environment: AnyEnvironment, Name: "musl-extra", Class: "unit", RuntimeDeps: []string{"musl"}, Module: "alpine.main"},
 	}
 	sm := &SyntheticModule{
 		Name:   "alpine.main",
 		Lookup: func(n string) (*Unit, error) { return cache[n], nil },
 		Names:  func() []string { return []string{"openssh-server", "musl-extra"} },
 	}
-	e.syntheticModules = []*SyntheticModule{sm}
+	e.testFeeds(sm)
 
 	got, err := e.closure([]string{"openssh-server"}, "alpine")
 	if err != nil {
@@ -94,20 +94,20 @@ func TestClosure_MaterializesSynthetic(t *testing.T) {
 	}
 
 	// Materialization side effect: openssh-server should now be in
-	// e.units so BuildDAG sees it.
-	if _, ok := e.units["openssh-server"]; !ok {
-		t.Error("openssh-server should have been registered into e.units after Lookup")
+	// the catalog so the build graph sees it.
+	if _, ok := e.testUnits()["openssh-server"]; !ok {
+		t.Error("openssh-server should be in the catalog after Lookup")
 	}
-	// Untouched names stay out of e.units (laziness check).
-	if _, ok := e.units["musl-extra"]; ok {
-		t.Error("musl-extra was never referenced; should not be in e.units")
+	// Untouched names stay out of the catalog (laziness check).
+	if _, ok := e.testUnits()["musl-extra"]; ok {
+		t.Error("musl-extra was never referenced; should not be in the catalog")
 	}
 }
 
 func TestClosure_PointerStability(t *testing.T) {
 	e := makeTestEngine()
 	cache := map[string]*Unit{
-		"feed-pkg": {Name: "feed-pkg", Class: "unit", Module: "alpine.main"},
+		"feed-pkg": {Environment: AnyEnvironment, Name: "feed-pkg", Class: "unit", Module: "alpine.main"},
 	}
 	var lookupCount int
 	sm := &SyntheticModule{
@@ -118,7 +118,7 @@ func TestClosure_PointerStability(t *testing.T) {
 		},
 		Names: func() []string { return []string{"feed-pkg"} },
 	}
-	e.syntheticModules = []*SyntheticModule{sm}
+	e.testFeeds(sm)
 
 	_, err := e.closure([]string{"feed-pkg"}, "alpine")
 	if err != nil {
@@ -129,9 +129,9 @@ func TestClosure_PointerStability(t *testing.T) {
 		t.Fatal(err)
 	}
 	// First closure call materializes via the synthetic walk
-	// (Lookup #1 — e.units empty initially, synthetic returns the
+	// (Lookup #1 — catalog empty initially, synthetic returns the
 	// untagged feed-pkg, walker registers it under the bare name).
-	// Second call hits e.units[feed-pkg] on the fast path — no
+	// Second call finds feed-pkg already resolved — no
 	// Lookup.
 	if lookupCount != 1 {
 		t.Errorf("lookupCount = %d, want 1 across two closure calls", lookupCount)
@@ -154,9 +154,9 @@ func TestClosure_Cycle(t *testing.T) {
 	// result (no infinite loop, no error — matching Starlark's old
 	// behavior of "append remaining" at the tail).
 	e := NewEngine()
-	e.project = &Project{Provides: map[string]string{}}
-	e.units["a"] = &Unit{Name: "a", RuntimeDeps: []string{"b"}}
-	e.units["b"] = &Unit{Name: "b", RuntimeDeps: []string{"a"}}
+	e.testProject(&Project{Provides: map[string]string{}})
+	e.catalog.Add(&Unit{Environment: AnyEnvironment, Name: "a", RuntimeDeps: []string{"b"}})
+	e.catalog.Add(&Unit{Environment: AnyEnvironment, Name: "b", RuntimeDeps: []string{"a"}})
 
 	got, err := e.closure([]string{"a"}, "alpine")
 	if err != nil {

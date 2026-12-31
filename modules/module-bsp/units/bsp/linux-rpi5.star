@@ -1,6 +1,6 @@
 # A machine whose kernel sets initramfs = "<unit>" gets that unit's cpio
 # archive embedded in the kernel image. The initramfs is an Alpine unit:
-# cross_distro_deps makes it an ordinary build dependency of the Alpine
+# output_deps makes it an ordinary build dependency of the Alpine
 # kernel, and has the Alpine build of it staged into the sysroot for the
 # Debian and Ubuntu kernels.
 _mc = getattr(ctx, "machine_config", None)
@@ -26,7 +26,7 @@ unit(
     license = "GPL-2.0",
     description = "Raspberry Pi 5 kernel (BCM2712)",
     deps = ["toolchain"],
-    cross_distro_deps = {"alpine": [_initramfs]} if _initramfs else {},
+    output_deps = {"alpine": [_initramfs]} if _initramfs else {},
     # The kernel's certs/extract-cert host tool needs OpenSSL/libcrypto
     # headers. Package name differs by backend: Alpine bundles them in
     # openssl-dev, the apt distros split them into libssl-dev. zstd

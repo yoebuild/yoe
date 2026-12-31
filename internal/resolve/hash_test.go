@@ -23,7 +23,7 @@ var hashSkipFields = map[string]string{
 	"CacheDirs":            "host-side mount points; doesn't affect built artifact contents",
 	"Mirrors":              "alternate URLs for identical bytes; SHA256 (which IS hashed) pins the content, so which host served it has no output impact",
 	"ArtifactsExplicit":    "UX-only metadata; the resolved Artifacts list (which IS hashed) drives the actual rootfs",
-	"Distro":               "visibility-only tag; the consuming image's effective_distro IS hashed (separately) — the per-unit tag has no output impact",
+	"Environment":          "visibility-only tag; the consuming image's effective_distro IS hashed (separately) — the per-unit tag has no output impact",
 	"PassthroughDeb":       "transport metadata for mirror-verbatim deb publish; the bytes themselves are hashed via SHA256 (which IS in the hash), so this filename doesn't add information",
 	"Pocket":               "display-only label for the apt suite a package came from; the package bytes are hashed via SHA256, so which suite served them adds nothing",
 	"UnbuildableMachine":   "marks an image the selected machine can't boot; such a unit never builds, so its hash never keys anything — hashing it would only churn cache for no output difference",
@@ -59,13 +59,14 @@ func TestUnitHash_CoversAllFields(t *testing.T) {
 
 func TestUnitHash_Deterministic(t *testing.T) {
 	unit := &yoestar.Unit{
-		Name:    "openssh",
-		Version: "9.6p1",
-		Class:   "package",
-		Source:  "https://example.com/openssh.tar.gz",
-		SHA256:  "abc123",
-		Deps:    []string{"zlib"},
-		Tasks:   []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssh",
+		Version:     "9.6p1",
+		Class:       "package",
+		Source:      "https://example.com/openssh.tar.gz",
+		SHA256:      "abc123",
+		Deps:        []string{"zlib"},
+		Tasks:       []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
 	}
 
 	h1 := UnitHash(unit, "arm64", map[string]string{"zlib": "deadbeef"}, "", "", nil)
@@ -81,12 +82,13 @@ func TestUnitHash_Deterministic(t *testing.T) {
 
 func TestUnitHash_ChangesOnInput(t *testing.T) {
 	unit := &yoestar.Unit{
-		Name:    "openssh",
-		Version: "9.6p1",
-		Class:   "package",
-		Source:  "https://example.com/openssh.tar.gz",
-		Deps:    []string{"zlib"},
-		Tasks:   []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssh",
+		Version:     "9.6p1",
+		Class:       "package",
+		Source:      "https://example.com/openssh.tar.gz",
+		Deps:        []string{"zlib"},
+		Tasks:       []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
 	}
 
 	h1 := UnitHash(unit, "arm64", map[string]string{"zlib": "aaa"}, "", "", nil)
@@ -118,10 +120,11 @@ func TestUnitHash_APKChecksumGated(t *testing.T) {
 	// The gate guarantees adding the field to a fresh unit type doesn't
 	// invalidate every existing unit's cache.
 	base := &yoestar.Unit{
-		Name:    "thing",
-		Version: "1.0",
-		Class:   "unit",
-		Tasks:   []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "true"}}}},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "thing",
+		Version:     "1.0",
+		Class:       "unit",
+		Tasks:       []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "true"}}}},
 	}
 
 	h1 := UnitHash(base, "x86_64", nil, "", "", nil)
@@ -150,17 +153,17 @@ func TestUnitHash_APKChecksumGated(t *testing.T) {
 
 func TestComputeAllHashes(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"zlib":    {Name: "zlib", Version: "1.3", Class: "unit", Deps: nil, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
-		"openssl": {Name: "openssl", Version: "3.0", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
-		"openssh": {Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib", "openssl"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+		"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Deps: nil, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+		"openssl": {Environment: yoestar.AnyEnvironment, Name: "openssl", Version: "3.0", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+		"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib", "openssl"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 	})
 
-	dag, err := BuildDAG(proj, "")
+	dag, err := BuildDAG(proj, "alpine")
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
 
-	hashes, err := ComputeAllHashes(dag, "arm64", "", nil, "")
+	hashes, err := hashesByName(dag, "arm64", "", nil)
 	if err != nil {
 		t.Fatalf("ComputeAllHashes: %v", err)
 	}
@@ -179,9 +182,9 @@ func TestComputeAllHashes(t *testing.T) {
 
 	// openssh hash includes openssl hash which includes zlib hash
 	// Changing zlib should cascade
-	proj.AnyUnit("zlib").Version = "1.4"
-	dag2, _ := BuildDAG(proj, "")
-	hashes2, _ := ComputeAllHashes(dag2, "arm64", "", nil, "")
+	proj.LookupUnit("alpine", "zlib").Version = "1.4"
+	dag2, _ := BuildDAG(proj, "alpine")
+	hashes2, _ := hashesByName(dag2, "arm64", "", nil)
 
 	if hashes["zlib"] == hashes2["zlib"] {
 		t.Error("zlib hash should change after version bump")
@@ -194,10 +197,11 @@ func TestComputeAllHashes(t *testing.T) {
 func TestUnitHash_ExtraAffectsHash(t *testing.T) {
 	base := func() *yoestar.Unit {
 		return &yoestar.Unit{
-			Name:    "my-app",
-			Version: "1.0.0",
-			Class:   "unit",
-			Extra:   map[string]any{"port": int64(8080)},
+			Environment: yoestar.AnyEnvironment,
+			Name:        "my-app",
+			Version:     "1.0.0",
+			Class:       "unit",
+			Extra:       map[string]any{"port": int64(8080)},
 		}
 	}
 	h1 := UnitHash(base(), "x86_64", nil, "", "", nil)
@@ -213,11 +217,13 @@ func TestUnitHash_ExtraAffectsHash(t *testing.T) {
 
 func TestUnitHash_ExtraKeyOrderStable(t *testing.T) {
 	u1 := &yoestar.Unit{
-		Name: "u", Version: "1", Class: "unit",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "u", Version: "1", Class: "unit",
 		Extra: map[string]any{"a": int64(1), "b": int64(2), "c": int64(3)},
 	}
 	u2 := &yoestar.Unit{
-		Name: "u", Version: "1", Class: "unit",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "u", Version: "1", Class: "unit",
 		Extra: map[string]any{"c": int64(3), "b": int64(2), "a": int64(1)},
 	}
 	if UnitHash(u1, "x86_64", nil, "", "", nil) != UnitHash(u2, "x86_64", nil, "", "", nil) {
@@ -235,7 +241,8 @@ func TestUnitHash_FilesDirectoryAffectsHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	u := &yoestar.Unit{
-		Name: "u", Version: "1", Class: "unit",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "u", Version: "1", Class: "unit",
 		DefinedIn: filepath.Join(tmp, "unit-src"),
 	}
 	h1 := UnitHash(u, "x86_64", nil, "", "", nil)
@@ -258,7 +265,8 @@ func TestUnitHash_FilesDirectoryAffectsHash(t *testing.T) {
 // merges and force a full rebuild.
 func TestUnitHash_SrcInputsCacheNeutral(t *testing.T) {
 	u := &yoestar.Unit{
-		Name: "openssl", Version: "3.4.1", Class: "unit",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssl", Version: "3.4.1", Class: "unit",
 		Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
 	}
 	withEmpty := UnitHash(u, "x86_64", nil, "", "", nil)
@@ -271,15 +279,16 @@ func TestUnitHash_SrcInputsCacheNeutral(t *testing.T) {
 	}
 }
 
-// TestUnitHash_EffectiveDistroDisambiguates confirms R14a's cache
+// TestUnitHash_EnvironmentDisambiguates confirms R14a's cache
 // disambiguation: the same source unit consumed by an alpine image and
 // a debian image must produce two distinct cache entries so each
 // consumer builds with its own libc. Without this, whichever image
 // builds first wins the cache and the second reads back wrong-libc
 // binaries. Backed by the gated effective_distro line in UnitHash.
-func TestUnitHash_EffectiveDistroDisambiguates(t *testing.T) {
+func TestUnitHash_EnvironmentDisambiguates(t *testing.T) {
 	u := &yoestar.Unit{
-		Name: "openssl", Version: "3.4.1", Class: "unit",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssl", Version: "3.4.1", Class: "unit",
 		Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
 	}
 	alpineHash := UnitHash(u, "x86_64", nil, "", "alpine", nil)
@@ -297,21 +306,27 @@ func TestUnitHash_EffectiveDistroDisambiguates(t *testing.T) {
 	}
 }
 
-// TestComputeAllHashes_EffectiveDistroFlowsThrough confirms the same
+// TestComputeAllHashes_EnvironmentFlowsThrough confirms the same
 // disambiguation applies at the closure level — the executor's
 // ComputeAllHashes call propagates effective distro into every unit's
 // hash so a mixed-distro build can keep both variants in cache.
-func TestComputeAllHashes_EffectiveDistroFlowsThrough(t *testing.T) {
+func TestComputeAllHashes_EnvironmentFlowsThrough(t *testing.T) {
 	proj := makeProject(map[string]*yoestar.Unit{
-		"zlib": {Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+		"zlib": {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
 	})
-	dag, err := BuildDAG(proj, "")
-	if err != nil {
-		t.Fatalf("BuildDAG: %v", err)
+	hashes := func(env yoestar.Environment) map[string]string {
+		dag, err := BuildDAG(proj, env)
+		if err != nil {
+			t.Fatalf("BuildDAG: %v", err)
+		}
+		h, err := hashesByName(dag, "arm64", "", nil)
+		if err != nil {
+			t.Fatalf("ComputeAllHashes: %v", err)
+		}
+		return h
 	}
-	alpineHashes, _ := ComputeAllHashes(dag, "arm64", "", nil, "alpine")
-	debianHashes, _ := ComputeAllHashes(dag, "arm64", "", nil, "debian")
-	if alpineHashes["zlib"] == debianHashes["zlib"] {
+	alpineHashes, debianHashes := hashes("alpine"), hashes("debian")
+	if alpineHashes["zlib"] == "" || alpineHashes["zlib"] == debianHashes["zlib"] {
 		t.Error("ComputeAllHashes must produce distinct hashes per effective distro for the same source unit")
 	}
 }
@@ -321,7 +336,8 @@ func TestComputeAllHashes_EffectiveDistroFlowsThrough(t *testing.T) {
 // HEAD-sha-derived input actually flows into the cache key.
 func TestUnitHash_SrcInputsChangesHash(t *testing.T) {
 	u := &yoestar.Unit{
-		Name: "openssl", Version: "3.4.1", Class: "unit",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "openssl", Version: "3.4.1", Class: "unit",
 		Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}},
 	}
 	pinHash := UnitHash(u, "x86_64", nil, "", "", nil)
@@ -346,11 +362,11 @@ func TestComputeAllHashes_ImageFollowsPackages(t *testing.T) {
 	compute := func(changed string) map[string]string {
 		t.Helper()
 		units := map[string]*yoestar.Unit{
-			"lib":     {Name: "lib", Class: "unit"},
-			"app":     {Name: "app", Class: "unit", Deps: []string{"lib"}},
-			"linux-x": {Name: "linux-x", Class: "unit", Provides: []string{"linux"}},
-			"other":   {Name: "other", Class: "unit"},
-			"img":     {Name: "img", Class: "image", Artifacts: []string{"app", "linux"}},
+			"lib":     {Environment: yoestar.AnyEnvironment, Name: "lib", Class: "unit"},
+			"app":     {Environment: yoestar.AnyEnvironment, Name: "app", Class: "unit", Deps: []string{"lib"}},
+			"linux-x": {Environment: yoestar.AnyEnvironment, Name: "linux-x", Class: "unit", Provides: []string{"linux"}},
+			"other":   {Environment: yoestar.AnyEnvironment, Name: "other", Class: "unit"},
+			"img":     {Environment: yoestar.AnyEnvironment, Name: "img", Class: "image", Artifacts: []string{"app", "linux"}},
 		}
 		for name, u := range units {
 			u.Version = "1"
@@ -360,11 +376,11 @@ func TestComputeAllHashes_ImageFollowsPackages(t *testing.T) {
 		}
 		proj := makeProject(units)
 		proj.Provides = map[string]string{"linux": "linux-x"}
-		dag, err := BuildDAG(proj, "")
+		dag, err := BuildDAG(proj, "alpine")
 		if err != nil {
 			t.Fatal(err)
 		}
-		hashes, err := ComputeAllHashes(dag, "x86_64", "qemu", nil, "alpine")
+		hashes, err := hashesByName(dag, "x86_64", "qemu", nil)
 		if err != nil {
 			t.Fatal(err)
 		}

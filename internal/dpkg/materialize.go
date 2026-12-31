@@ -56,7 +56,7 @@ func (t TableProviders) Resolve(token string) (string, bool) {
 // closure-walk visibility filter keeps the unit inside its own distro's
 // closures. It is the apt_feed's `distro` kwarg, passed through here so
 // the same materializer serves every apt-family distro.
-func MaterializeUnit(entry Entry, providers Providers, moduleName, distro string) (*yoestar.Unit, error) {
+func MaterializeUnit(entry Entry, providers Providers, moduleName string, distro yoestar.Environment) (*yoestar.Unit, error) {
 	if providers == nil {
 		return nil, fmt.Errorf("dpkg: materialize %s: nil Providers", entry.Package)
 	}
@@ -97,7 +97,7 @@ func MaterializeUnit(entry Entry, providers Providers, moduleName, distro string
 		RuntimeDeps: runtimeDeps,
 		Provides:    provides,
 		Module:      moduleName,
-		Distro:      distro,
+		Environment: distro,
 	}
 	return u, nil
 }

@@ -41,7 +41,7 @@ my_builder(name = "hello", version = "1.0")
 		t.Fatalf("ExecFile: %v", err)
 	}
 
-	r, ok := eng.Units()["hello"]
+	r, ok := eng.testUnits()["hello"]
 	if !ok {
 		t.Fatal("unit 'hello' not registered")
 	}
@@ -89,7 +89,7 @@ helper(name = "widget", version = "2.0")
 		t.Fatalf("ExecFile: %v", err)
 	}
 
-	r, ok := eng.Units()["widget"]
+	r, ok := eng.testUnits()["widget"]
 	if !ok {
 		t.Fatal("unit 'widget' not registered")
 	}
@@ -144,10 +144,10 @@ shared_builder(name = "pkg-b", version = "2.0")
 		t.Fatalf("ExecFile b.star: %v", err)
 	}
 
-	if _, ok := eng.Units()["pkg-a"]; !ok {
+	if _, ok := eng.testUnits()["pkg-a"]; !ok {
 		t.Error("unit 'pkg-a' not registered")
 	}
-	if _, ok := eng.Units()["pkg-b"]; !ok {
+	if _, ok := eng.testUnits()["pkg-b"]; !ok {
 		t.Error("unit 'pkg-b' not registered")
 	}
 
@@ -222,7 +222,7 @@ demo(name = "u", overrides = [
 		t.Fatalf("ExecFile: %v", err)
 	}
 
-	u, ok := eng.Units()["u"]
+	u, ok := eng.testUnits()["u"]
 	if !ok {
 		t.Fatal("unit 'u' not registered")
 	}

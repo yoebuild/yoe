@@ -2,7 +2,7 @@
 # archive embedded in the kernel image. The archive carries the machine's
 # configuration, so the kernel is then built per machine.
 #
-# The initramfs is an Alpine unit. cross_distro_deps makes it an ordinary
+# The initramfs is an Alpine unit. output_deps makes it an ordinary
 # build dependency of an Alpine kernel, and for a Debian or Ubuntu kernel
 # has the Alpine build of it staged into the sysroot.
 _mc = getattr(ctx, "machine_config", None)
@@ -21,7 +21,7 @@ unit(
     deps = ["toolchain"],
     # Set only for a machine that embeds an initramfs, so other projects do
     # not load the Alpine feed for it.
-    cross_distro_deps = {"alpine": [_initramfs]} if _initramfs else {},
+    output_deps = {"alpine": [_initramfs]} if _initramfs else {},
     scope = "machine" if _initramfs else "",
     # The arm64 defconfig enables DRM_MSM, whose register headers are
     # generated at build time by drivers/gpu/drm/msm/registers/gen_header.py

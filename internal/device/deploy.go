@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/url"
 	"strings"
+
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
 
 // DeployInput parameterizes Deploy.
@@ -22,7 +24,7 @@ type DeployInput struct {
 	// sub-path: "alpine" drives apk, "debian" drives apt. Required —
 	// the project's effective distro decides which package manager the
 	// target runs.
-	Distro string
+	Environment yoestar.Environment
 
 	// Codename is the upstream release the project repo is published
 	// under (e.g. "trixie") — the token written into the apt
@@ -52,7 +54,7 @@ func Deploy(ctx context.Context, in DeployInput) error {
 	if in.FeedURL == "" {
 		return fmt.Errorf("feed URL is empty")
 	}
-	if in.Distro == "" {
+	if in.Environment == "" {
 		return fmt.Errorf("distro is empty")
 	}
 	ssh := in.SSH
@@ -66,18 +68,22 @@ func Deploy(ctx context.Context, in DeployInput) error {
 	// The served repo nests one level per distro: <project>/<distro>/...
 	// apk wants a URL whose <arch>/APKINDEX.tar.gz sits directly under
 	// it; apt wants the same base with dists/<codename>/ under it.
-	repoBase := strings.TrimRight(in.FeedURL, "/") + "/" + in.Distro
+	repoBase := strings.TrimRight(in.FeedURL, "/") + "/" + string(in.Environment)
 
+	format, err := in.Environment.PackageFormat()
+	if err != nil {
+		return err
+	}
 	var script string
-	switch in.Distro {
-	case "alpine":
+	switch format {
+	case yoestar.PackageAPK:
 		script = alpineDeployScript(repoBase, in.Unit)
-	case "debian", "ubuntu":
-		// Ubuntu rides Debian's apt machinery; the on-device install
-		// path (apt sources.list + apt-get install) is identical, only
-		// the release and served pool differ.
+	case yoestar.PackageDeb:
+		// Every deb distro installs the same way on the device (apt
+		// sources.list + apt-get install); only the release and the
+		// served pool differ.
 		if in.Codename == "" {
-			return fmt.Errorf("codename is required for %s deploy", in.Distro)
+			return fmt.Errorf("codename is required for %s deploy", in.Environment)
 		}
 		host, err := feedHost(repoBase)
 		if err != nil {
@@ -85,7 +91,7 @@ func Deploy(ctx context.Context, in DeployInput) error {
 		}
 		script = debianDeployScript(repoBase, in.Codename, host, in.Unit)
 	default:
-		return fmt.Errorf("unsupported distro %q (want alpine, debian, or ubuntu)", in.Distro)
+		return fmt.Errorf("distro %q has no packages to deploy (package format %q)", in.Environment, format)
 	}
 
 	return ssh(ctx, in.Target, script, in.Out, in.Out)

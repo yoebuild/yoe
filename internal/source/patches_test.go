@@ -28,7 +28,7 @@ func TestPrepare_PatchChangesReachPinCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unit := &yoestar.Unit{Name: "t", Version: "1", Source: bare, Tag: "v1"}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "t", Version: "1", Source: bare, Tag: "v1"}
 
 	// prepare returns the src dir and whether the existing tree was kept,
 	// going by an untracked file left in it.

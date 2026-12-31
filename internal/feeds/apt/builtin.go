@@ -156,11 +156,11 @@ func buildSyntheticModule(eng *yoestar.Engine, composedName, parent, indexRoot s
 	registerFeedState(eng, s)
 
 	return &yoestar.SyntheticModule{
-		Name:     composedName,
-		Parent:   parent,
-		Suite:    args.suite,
-		Codename: args.codename,
-		Distro:   args.distro,
+		Name:        composedName,
+		Parent:      parent,
+		Suite:       args.suite,
+		Codename:    args.codename,
+		Environment: args.distro,
 		Lookup: func(name string) (*yoestar.Unit, error) {
 			return s.lookup(composedName, name)
 		},
@@ -433,7 +433,7 @@ func (s *archState) names() []string {
 // aptFeedArgs is the parsed kwargs from an apt_feed call.
 type aptFeedArgs struct {
 	name      string
-	distro    string
+	distro    yoestar.Environment
 	url       string
 	archURLs  map[string]string
 	suite     string
@@ -473,7 +473,7 @@ func parseKwargs(kwargs []starlark.Tuple) (aptFeedArgs, error) {
 			}
 		case "distro":
 			if v, ok := kv[1].(starlark.String); ok {
-				a.distro = string(v)
+				a.distro = yoestar.Environment(v)
 			}
 		case "url":
 			if v, ok := kv[1].(starlark.String); ok {

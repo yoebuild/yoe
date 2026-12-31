@@ -8,9 +8,47 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-31
+
+- **Build for several distros in one command.** `yoe build` accepts targets of
+  different distros together, such as an Alpine image and a Debian image, or
+  `alpine:busybox` next to a Debian unit. Each image sets its own distro. See
+  [`yoe build`](docs/yoe-tool.md#yoe-build).
+- **Units of several distros build together.** A Debian or Ubuntu image that
+  embeds the Alpine-built initramfs now builds both distros' units side by side
+  under the one `-j` limit, and `--dry-run` shows them in a single list with
+  distro-qualified names such as `alpine:busybox`. See
+  [Output dependencies](docs/distro.md#output-dependencies).
 - **Images always pick up changed packages.** Building a package on its own and
   then building an image could leave the old package in the image. Every image
   rebuilds once after this update.
+- **`cross_distro_deps` is now `output_deps`.** The field that stages another
+  unit's own output into a build has a name that says what it does. Rename it in
+  any unit that uses it. See
+  [Output dependencies](docs/distro.md#output-dependencies).
+- **A missing dependency is reported before anything builds.** A build of a
+  named target now stops with the unit, distro, and dependency when something it
+  needs names no unit, where the dependency used to be left out without notice.
+  `yoe build` with no target leaves such units out and says which. See
+  [Dependencies that name no unit](docs/distro.md#dependencies-that-name-no-unit).
+- **See every distro's units in the TUI.** Units a build needs from another
+  distro are listed, a DISTRO column tells the rows apart, `A` shows every
+  distro at once, and `distro:` filters the list.
+- **Build any feed package by name.** A target such as `debian:cowsay` or
+  `alpine:htop` no longer has to be part of an image first.
+- **Name a distro in more commands.** `log`, `dev`, `clean`, `deploy`, and
+  `source fetch` accept names such as `alpine:busybox`. `yoe clean <unit>` now
+  removes only that distro's build.
+- **`yoe desc`, `refs`, and `graph` follow the selected distro.** They accept
+  distro-qualified names and show the units a build for that distro would use.
+- **Package indexes stay consistent in parallel builds.** A unit reading the
+  project's package index while another unit refreshes it always sees a complete
+  index, and the index on disk lists every package when a build finishes.
+- **More reliable BeaglePlay builds.** The TI firmware now comes from TI's
+  GitHub mirror, because clones from `git.ti.com` can stall.
+- **Smaller kernel sysroot on Alpine yoe-init machines.** The kernel stages only
+  the initramfs archive, not the packages it was assembled from. Those kernels
+  and the images that install them rebuild once after this update.
 
 ## [0.17.0] - 2026-12-29
 

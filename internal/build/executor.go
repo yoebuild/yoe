@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,12 +33,11 @@ const DefaultParallel = yoestar.DefaultParallelBuilds
 // Options controls build behavior.
 // BuildEvent is sent to Options.OnEvent during a build.
 type BuildEvent struct {
-	Unit   string
+	// Key is the unit the event is about. One build can report the same
+	// unit name for two distros: a Debian kernel that embeds an
+	// Alpine-built initramfs builds both distros' toolchains.
+	Key    yoestar.UnitKey
 	Status string // "cached", "building", "done", "failed"
-	// Distro is the distro the unit is being built for. One build can
-	// report the same unit name for two distros: a Debian kernel that
-	// embeds an Alpine-built initramfs builds both distros' toolchains.
-	Distro string
 }
 
 type Options struct {
@@ -63,14 +62,11 @@ type Options struct {
 	// Parallel caps how many units build concurrently. Values <= 0 fall
 	// back to DefaultParallel; 1 forces fully sequential builds.
 	Parallel int
-	// EffectiveDistro is the consuming image's effective distro. When
-	// set, it folds into every unit's input hash so an untagged source
-	// unit consumed by both an alpine and a debian image hashes
-	// differently per consumer. Empty falls back to the project-level
-	// EffectiveDistro() (DefaultDistroOverride -> DefaultDistro). Per-
-	// image callers should pass the image's value explicitly via
-	// proj.EffectiveDistroForImage(name).
-	EffectiveDistro string
+	// Environment is the distro a build with no targets starts from: it
+	// builds every unit visible to that distro. Empty falls back to the
+	// project's EffectiveEnvironment(). A build of named targets does not
+	// read it; each target's key says which distro it is built for.
+	Environment yoestar.Environment
 }
 
 // syncWriter serializes concurrent writes from parallel unit builds so
@@ -120,33 +116,14 @@ func RepoArchDir(unit *yoestar.Unit, a string) string {
 	return arch.Apk(a)
 }
 
-// BuildUnits builds the specified units (or all if names is empty).
-func BuildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer) error {
-	force := forceScope{all: len(names) == 0, names: map[string]bool{}}
-	for _, n := range names {
-		force.names[n] = true
-	}
-	_, err := buildUnits(proj, names, opts, w, force, false)
-	return err
-}
-
-// forceScope is what --force and --clean apply to: everything when the
-// user named no target, otherwise the named units only. It is decided
-// once from the command line and carried into the nested builds of
-// cross-distro dependencies, so a unit there is forced only when the
-// user named it.
-type forceScope struct {
-	all   bool
-	names map[string]bool
-}
-
-func (f forceScope) covers(name string) bool { return f.all || f.names[name] }
-
-// buildUnits is BuildUnits for one distro. A build whose units have
-// cross-distro dependencies calls it again, with nested set, for each
-// other distro before it schedules its own units. It returns the units
-// it rebuilt.
-func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer, force forceScope, nested bool) (map[string]bool, error) {
+// BuildUnits builds the target units and everything they need. With no
+// targets it builds every unit visible to opts.Environment (the project's
+// effective distro when that is unset).
+//
+// The targets may be built for different distros, and any unit may need
+// the output of a unit built for another distro; all of them are nodes of
+// one graph, scheduled together under one parallel limit.
+func BuildUnits(proj *yoestar.Project, targets []yoestar.UnitKey, opts Options, w io.Writer) error {
 	// Capture project HEAD commit once for PKGINFO provenance. Failure is
 	// non-fatal — apks just omit the `commit` field.
 	if opts.ProjectCommit == "" {
@@ -159,9 +136,56 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	if opts.Signer == nil {
 		signer, err := artifact.LoadOrGenerateSigner(proj.Name, proj.SigningKey)
 		if err != nil {
-			return nil, fmt.Errorf("loading signing key: %w", err)
+			return fmt.Errorf("loading signing key: %w", err)
 		}
 		opts.Signer = signer
+	}
+
+	// The graph is built outward from the targets, so it holds exactly
+	// what this build needs, for whichever distros that is. With no
+	// target it starts from every unit visible to one distro.
+	var dag *resolve.DAG
+	var err error
+	var env yoestar.Environment
+	if len(targets) > 0 {
+		dag, err = resolve.BuildGraph(proj, targets)
+	} else {
+		env = opts.Environment
+		if env == "" {
+			if env, err = proj.EffectiveEnvironment(); err != nil {
+				return fmt.Errorf("resolving effective distro for build: %w", err)
+			}
+		}
+		dag, err = resolve.BuildDAG(proj, env)
+	}
+	if err != nil {
+		return err
+	}
+
+	// Determine build order
+	order, err := dag.TopologicalSort()
+	if err != nil {
+		return err
+	}
+
+	// Units that cannot be built: one with a dependency that names no
+	// unit, an image the selected machine's kernel cannot boot (registered
+	// inert during evaluation; see image() in module-core), and whatever
+	// depends on either.
+	//
+	// Two entry paths, two behaviors. A build of named targets needs
+	// every unit in its graph, so any of these is an error, reported
+	// before anything is hashed or built. A build of everything sweeps
+	// in units no image of this distro uses — an untagged unit whose
+	// dependency only another distro provides, an image for another
+	// machine — and failing there would make full builds impossible in a
+	// mixed-distro project, so those are left out, each with a notice. A
+	// silent skip would be exactly the silent failure we forbid.
+	if unbuildable := dag.Unbuildable(); len(unbuildable) > 0 {
+		if len(targets) > 0 {
+			return unbuildableError(unbuildable)
+		}
+		order = skipUnbuildable(w, dag, order, unbuildable, env)
 	}
 
 	// Make the project's public key available under
@@ -171,48 +195,10 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	// is published. Idempotent — Publish would rewrite the same bytes
 	// later. The pubkey lives under the per-distro subtree so each
 	// backend (apk + deb) owns its own key surface — Alpine's RSA key
-	// here, Debian's GPG key under debian/. Effective distro derivation
-	// moved up so it's available for this early bootstrap step.
-	effectiveDistro := opts.EffectiveDistro
-	if effectiveDistro == "" {
-		var derr error
-		effectiveDistro, derr = proj.EffectiveDistro()
-		if derr != nil {
-			return nil, fmt.Errorf("resolving effective distro for build: %w", derr)
-		}
-		opts.EffectiveDistro = effectiveDistro
-	}
-	repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, effectiveDistro)
-	if err := repo.WritePublicKey(repoDir, opts.Signer); err != nil {
-		return nil, fmt.Errorf("publishing project public key: %w", err)
-	}
-
-	// BuildDAG iterates the per-distro view so cross-distro same-name
-	// collisions resolve to the variant the consuming distro expects.
-	dag, err := resolve.BuildDAG(proj, effectiveDistro)
-	if err != nil {
-		return nil, err
-	}
-
-	// Determine build order
-	order, err := dag.TopologicalSort()
-	if err != nil {
-		return nil, err
-	}
-
-	// Machine/distro compatibility. An image whose distro the selected
-	// machine's kernel can't boot was registered inert during evaluation
-	// (see image() in module-core), and must never reach a build.
-	//
-	// Two entry paths, two behaviors. A named target is a hard error —
-	// the user asked for this image, so the answer is "not on this
-	// machine," loudly, with the reason. That check is here, before any
-	// hashing, so it fails fast. The sweep case is handled after the
-	// build order is filtered, below.
-	for _, n := range names {
-		if u := proj.LookupUnit(effectiveDistro, n); u.NotBuildable() {
-			return nil, errors.New(u.UnbuildableReason())
-		}
+	// here, Debian's GPG key under debian/ — so it is published for
+	// every distro this build has a unit of.
+	if err := publishPublicKeys(proj, opts, order); err != nil {
+		return err
 	}
 
 	// Compute hashes for cache. Pin units pass empty (cache-neutral);
@@ -227,73 +213,44 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	// state — without that step, an uncommitted edit didn't change
 	// the hash and the build was served from cache, silently
 	// dropping the user's edits.
-	// effectiveDistro is already resolved above (the WritePublicKey
-	// path needs it). Re-use the pinned value rather than re-deriving.
 	srcInputs := SrcInputsFn(opts.ProjectDir, opts.Arch, opts.Machine)
-	hashes, err := resolve.ComputeAllHashes(dag, opts.Arch, opts.Machine, srcInputs, effectiveDistro)
+	hashes, err := resolve.ComputeAllHashes(dag, opts.Arch, opts.Machine, srcInputs)
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	// Filter to requested units (and their deps). A name may also be a
-	// unit of another distro's build that this one depends on (the
-	// initramfs a Debian kernel embeds is an Alpine unit); those are
-	// built by the nested build below rather than this one.
-	var crossNamed map[string][]string
-	if len(names) > 0 {
-		var mainNames []string
-		mainNames, crossNamed = splitCrossTargets(dag, names)
-		order, err = filterBuildOrder(dag, order, mainNames)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	// Any image left in the build order that the machine can't boot got
-	// here by being swept into an unnamed full build (a named one already
-	// errored above). Erroring here too would make full builds impossible
-	// in any mixed-distro project — the evaluation-time failure, one
-	// level up — so skip it and say so. A silent skip would be exactly
-	// the silent failure we forbid. Runs after the filter so the notice
-	// only fires for images this invocation would actually have built.
-	order = skipUnbuildable(w, proj, effectiveDistro, order)
 
 	// Decide once per unit what this build intends to do with it. The
 	// cache check behind this is not cheap — on the apt path it globs
 	// three levels into the pool — and it was previously recomputed by
 	// the pre-scan, by each worker, and again by the dry-run.
-	plans := planUnits(proj, order, hashes, opts, force)
-
-	// Units this build needs from another distro's build come first:
-	// their output is staged into the consumers' sysroots. Runs before
-	// the dry-run report so that lists the nested builds too.
-	crossRebuilt, err := buildCrossDeps(proj, dag, order, crossNamed, opts, w, force, nested)
-	if err != nil {
-		return nil, err
+	force := forceScope{all: len(targets) == 0, keys: map[yoestar.UnitKey]bool{}}
+	for _, t := range targets {
+		force.keys[t] = true
 	}
+	plans := planUnits(proj, dag, order, hashes, opts, force)
+
+	// A build that holds units of more than one distro names each unit
+	// with its distro, since a bare name could then mean two units.
+	qualified := len(orderEnvironments(order)) > 1
+	label := func(key yoestar.UnitKey) string { return resolve.LabelFor(key, qualified) }
 
 	if opts.DryRun {
-		// The user named only units of another distro's build; the
-		// nested dry run above already listed everything.
-		if len(order) == 0 && len(crossNamed) > 0 {
-			return nil, nil
-		}
-		return nil, dryRun(w, effectiveDistro, nested, order, plans)
+		return dryRun(w, order, plans, label)
 	}
 
-	notify := func(unit, status string) {
+	notify := func(key yoestar.UnitKey, status string) {
 		if opts.OnEvent != nil {
-			opts.OnEvent(BuildEvent{Unit: unit, Status: status, Distro: effectiveDistro})
+			opts.OnEvent(BuildEvent{Key: key, Status: status})
 		}
 	}
 
 	// Pre-scan: emit cached/waiting status for all units so the TUI
 	// can show the full build queue before any work starts.
-	for _, name := range order {
-		if plans[name].reuseCache() {
-			notify(name, "cached")
+	for _, key := range order {
+		if plans[key].reuseCache() {
+			notify(key, "cached")
 		} else {
-			notify(name, "waiting")
+			notify(key, "waiting")
 		}
 	}
 
@@ -313,23 +270,23 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 
 	// orderSet bounds dependency accounting to units actually in this build
 	// (a filtered build only includes a unit and its transitive deps).
-	orderSet := make(map[string]bool, len(order))
-	for _, name := range order {
-		orderSet[name] = true
+	orderSet := make(map[yoestar.UnitKey]bool, len(order))
+	for _, key := range order {
+		orderSet[key] = true
 	}
 
 	// indeg[name] = number of not-yet-finished deps that are part of this
 	// build. A unit becomes schedulable when it reaches zero — that is the
 	// parallel analogue of the old topological for-loop.
-	indeg := make(map[string]int, len(order))
-	for _, name := range order {
+	indeg := make(map[yoestar.UnitKey]int, len(order))
+	for _, key := range order {
 		c := 0
-		for _, d := range dag.Nodes[name].Deps {
+		for _, d := range dag.Edges(key) {
 			if orderSet[d] {
 				c++
 			}
 		}
-		indeg[name] = c
+		indeg[key] = c
 	}
 
 	var (
@@ -337,17 +294,10 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		// rebuilt: units actually rebuilt this run, so dependents invalidate
 		// their cache even when input hashes are unchanged. Read/written by
 		// workers, so guarded by mu.
-		rebuilt = map[string]bool{}
-		started = map[string]bool{}
-		// publishedPkg: a non-image unit published a package into the repo
-		// this run. imageRefreshed: an image unit ran its own pre-assembly
-		// index regen. Together they decide whether a single end-of-build
-		// index refresh is needed (package published but no image rebuilt
-		// it). Guarded by mu.
-		publishedPkg   bool
-		imageRefreshed bool
-		firstErr       error
-		stop           bool // set on first failure or ctx cancel; no new work scheduled
+		rebuilt  = map[yoestar.UnitKey]bool{}
+		started  = map[yoestar.UnitKey]bool{}
+		firstErr error
+		stop     bool // set on first failure or ctx cancel; no new work scheduled
 		// progress counts units reached (cached or built) for the
 		// "[building 34/133]" position indicator in the build log.
 		progress atomic.Int64
@@ -358,7 +308,8 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	var wg sync.WaitGroup
 	var launchReady func() // declared first; recurses via worker completion
 
-	worker := func(name string) {
+	worker := func(key yoestar.UnitKey) {
+		name := label(key)
 		defer wg.Done()
 		// Bound concurrent *work* here, not goroutine creation, so the
 		// scheduler never blocks holding mu (which would deadlock).
@@ -370,22 +321,18 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 			mu.Unlock()
 			return
 		}
+		// A rebuilt dependency of either kind rebuilds this unit: its
+		// sysroot is staged from both.
 		depRebuilt := false
-		for _, d := range dag.Nodes[name].Deps {
+		for _, d := range dag.Edges(key) {
 			if rebuilt[d] {
-				depRebuilt = true
-				break
-			}
-		}
-		for _, c := range dag.Nodes[name].Cross {
-			if crossRebuilt[crossRebuiltKey(c.Distro, c.Unit)] {
 				depRebuilt = true
 				break
 			}
 		}
 		mu.Unlock()
 
-		plan := plans[name]
+		plan := plans[key]
 		unit, hash := plan.unit, plan.hash
 
 		if err := ctx.Err(); err != nil {
@@ -407,15 +354,15 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 			fmt.Fprintf(sw, "%-20s ⚡ [cached %d/%d units] %s\n", name, n, total, hash[:12])
 		} else {
 			fmt.Fprintf(sw, "%-20s 🔨 [building %d/%d units]\n", name, n, total)
-			notify(name, "building")
-			if err := buildOne(ctx, proj, dag, unit, hash, opts, sw); err != nil {
-				notify(name, "failed")
+			notify(key, "building")
+			if err := buildUnit(ctx, proj, dag, key, unit, hash, opts, sw); err != nil {
+				notify(key, "failed")
 				fmt.Fprintf(sw, "%-20s ❌ [failed] %v\n", name, err)
-				blocked := blockedUnits(dag, name, order)
+				blocked := blockedUnits(dag, key, order)
 				if len(blocked) > 0 {
 					fmt.Fprintf(sw, "  the following units depend on %s and cannot be built:\n", name)
 					for _, b := range blocked {
-						fmt.Fprintf(sw, "    - %s\n", b)
+						fmt.Fprintf(sw, "    - %s\n", label(b))
 					}
 				}
 				mu.Lock()
@@ -427,7 +374,7 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 				return
 			}
 			fmt.Fprintf(sw, "%-20s ✅ [done] %s\n", name, hash[:12])
-			notify(name, "done")
+			notify(key, "done")
 			built = true
 		}
 
@@ -435,19 +382,9 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		// unblocked. Done under mu so indeg/rebuilt stay consistent.
 		mu.Lock()
 		if built {
-			rebuilt[name] = true
-			switch unit.Class {
-			case "image":
-				// buildOne regenerated the index from the pool before
-				// assembly, so the on-disk index is already current.
-				imageRefreshed = true
-			case "container":
-				// containers don't publish packages
-			default:
-				publishedPkg = true
-			}
+			rebuilt[key] = true
 		}
-		for _, rd := range dag.Nodes[name].Rdeps {
+		for _, rd := range dag.Nodes[key].Rdeps {
 			if orderSet[rd] {
 				indeg[rd]--
 			}
@@ -463,11 +400,11 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 		if stop {
 			return
 		}
-		for _, name := range order {
-			if !started[name] && indeg[name] == 0 {
-				started[name] = true
+		for _, key := range order {
+			if !started[key] && indeg[key] == 0 {
+				started[key] = true
 				wg.Add(1)
-				go worker(name)
+				go worker(key)
 			}
 		}
 	}
@@ -480,20 +417,46 @@ func buildUnits(proj *yoestar.Project, names []string, opts Options, w io.Writer
 	if firstErr != nil {
 		// The failing unit and its blocked dependents were already
 		// reported to the writer by the worker that hit the error.
-		return nil, firstErr
+		return firstErr
 	}
 
-	// If packages were published but no image rebuilt this run, the on-disk
-	// index would otherwise lag the repo (an image refreshes it before
-	// assembly; a direct package build has no such step). Regenerate it once
-	// from what is on disk — O(repo), paid a single time, versus the former
-	// per-publish regen that was O(units²).
-	if publishedPkg && !imageRefreshed {
-		if err := refreshRepoIndex(proj, opts.ProjectDir, effectiveDistro, opts.Signer); err != nil {
-			return nil, err
+	// A unit that reads the repo (an image, or one that installs from
+	// it) regenerates the index before its own tasks run, and a package
+	// can be published after the last of those did. Regenerate once from
+	// what is on disk for each distro whose index is behind its repo —
+	// O(repo), paid a single time, versus a per-publish regeneration
+	// that would be O(units²). Each distro has its own repo and index.
+	for _, env := range orderEnvironments(order) {
+		if repo.IndexBehind(repo.RepoDistroDir(proj, opts.ProjectDir, env)) {
+			if err := refreshRepoIndex(proj, opts.ProjectDir, env, opts.Signer); err != nil {
+				return err
+			}
 		}
 	}
-	return rebuilt, nil
+	return nil
+}
+
+// forceScope is what --force and --clean apply to: everything when the
+// user named no target, otherwise the named units only. A unit pulled in
+// behind a target, for whichever distro, still uses the cache.
+type forceScope struct {
+	all  bool
+	keys map[yoestar.UnitKey]bool
+}
+
+func (f forceScope) covers(key yoestar.UnitKey) bool { return f.all || f.keys[key] }
+
+// unbuildableError is the error for a build of named targets whose graph
+// holds units that cannot be built. It names each cause; the units that
+// merely depend on one follow from those.
+func unbuildableError(unbuildable []resolve.Unbuildable) error {
+	var causes []string
+	for _, u := range unbuildable {
+		if u.Cause {
+			causes = append(causes, u.Reason)
+		}
+	}
+	return errors.New(strings.Join(causes, "\n"))
 }
 
 // unitPlan is what this build decided to do with one unit, computed once
@@ -529,21 +492,48 @@ func (p unitPlan) reuseCache() bool {
 }
 
 // planUnits computes the plan for every unit in the build order.
-func planUnits(proj *yoestar.Project, order []string, hashes map[string]string, opts Options, force forceScope) map[string]unitPlan {
-	plans := make(map[string]unitPlan, len(order))
-	for _, name := range order {
-		unit := proj.LookupUnit(opts.EffectiveDistro, name)
+func planUnits(proj *yoestar.Project, dag *resolve.DAG, order []yoestar.UnitKey, hashes map[yoestar.UnitKey]string, opts Options, force forceScope) map[yoestar.UnitKey]unitPlan {
+	plans := make(map[yoestar.UnitKey]unitPlan, len(order))
+	for _, key := range order {
+		unit := dag.Nodes[key].Unit
 		sd := ScopeDir(unit, opts.Arch, opts.Machine)
-		plans[name] = unitPlan{
+		plans[key] = unitPlan{
 			unit:     unit,
-			hash:     hashes[name],
+			hash:     hashes[key],
 			scopeDir: sd,
-			cached:   CacheValid(proj, opts.ProjectDir, unit, sd, opts.Arch, hashes[name], opts.EffectiveDistro),
-			forced:   (opts.Force || opts.Clean) && force.covers(name),
+			cached:   CacheValid(proj, opts.ProjectDir, unit, sd, opts.Arch, hashes[key], key.Environment),
+			forced:   (opts.Force || opts.Clean) && force.covers(key),
 			noCache:  opts.NoCache,
 		}
 	}
 	return plans
+}
+
+// orderEnvironments returns the distros the units in order are built
+// for, sorted.
+func orderEnvironments(order []yoestar.UnitKey) []yoestar.Environment {
+	seen := map[yoestar.Environment]bool{}
+	var envs []yoestar.Environment
+	for _, key := range order {
+		if !seen[key.Environment] {
+			seen[key.Environment] = true
+			envs = append(envs, key.Environment)
+		}
+	}
+	slices.Sort(envs)
+	return envs
+}
+
+// publishPublicKeys writes the project's public key into the repo of
+// every distro the units in order are built for.
+func publishPublicKeys(proj *yoestar.Project, opts Options, order []yoestar.UnitKey) error {
+	for _, env := range orderEnvironments(order) {
+		repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, env)
+		if err := repo.WritePublicKey(repoDir, opts.Signer); err != nil {
+			return fmt.Errorf("publishing project public key for %s: %w", env, err)
+		}
+	}
+	return nil
 }
 
 // refreshRepoIndex regenerates the project repo's package index for distro
@@ -551,9 +541,17 @@ func planUnits(proj *yoestar.Project, order []string, hashes map[string]string, 
 // out of the publish path, so this is what makes a freshly published package
 // visible to apk/apt; it runs at the end of a build and again before image
 // assembly consumes the repo.
-func refreshRepoIndex(proj *yoestar.Project, projectDir, distro string, signer *artifact.Signer) error {
+func refreshRepoIndex(proj *yoestar.Project, projectDir string, distro yoestar.Environment, signer *artifact.Signer) error {
+	format, err := distro.PackageFormat()
+	if err != nil {
+		return fmt.Errorf("refresh index: %w", err)
+	}
+	if format == yoestar.PackageNone {
+		return nil
+	}
 	repoDir := repo.RepoDistroDir(proj, projectDir, distro)
-	if yoestar.IsAptFamily(distro) {
+	switch format {
+	case yoestar.PackageDeb:
 		codename, err := proj.CodenameForDistro(distro)
 		if err != nil {
 			return fmt.Errorf("refresh %s index: %w", distro, err)
@@ -566,10 +564,12 @@ func refreshRepoIndex(proj *yoestar.Project, projectDir, distro string, signer *
 		}); err != nil {
 			return fmt.Errorf("refresh %s index: %w", distro, err)
 		}
-		return nil
-	}
-	if err := repo.GenerateAllIndexes(repoDir, signer); err != nil {
-		return fmt.Errorf("refresh %s index: %w", distro, err)
+	case yoestar.PackageAPK:
+		if err := repo.GenerateAllIndexes(repoDir, signer); err != nil {
+			return fmt.Errorf("refresh %s index: %w", distro, err)
+		}
+	default:
+		return fmt.Errorf("refresh %s index: no index generator for package format %q", distro, format)
 	}
 	return nil
 }
@@ -616,9 +616,18 @@ func reportBuildFailure(w io.Writer, unitName, taskName, logPath string, verbose
 	fmt.Fprintf(w, "  ──\n")
 }
 
-func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit *yoestar.Unit, hash string, opts Options, w io.Writer) (buildErr error) {
+// buildUnit is what the scheduler calls to build one unit. It is a
+// variable so tests can observe scheduling decisions without running
+// containers.
+var buildUnit = buildOne
+
+func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, key yoestar.UnitKey, unit *yoestar.Unit, hash string, opts Options, w io.Writer) (buildErr error) {
 	sd := ScopeDir(unit, opts.Arch, opts.Machine)
-	distro := opts.EffectiveDistro
+	// The unit is built for the environment its key names. opts is this
+	// call's own copy, so everything below reads the unit's environment
+	// from it.
+	opts.Environment = key.Environment
+	distro := key.Environment
 	buildDir := UnitBuildDir(opts.ProjectDir, sd, unit.Name, distro)
 	EnsureDir(buildDir)
 
@@ -706,7 +715,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 
 	// Resolve container image early so destdir cleanup can recover from
 	// root-owned files left by a previous failed image build.
-	containerImage := containerImageFor(proj, unit, unit.Container, opts.Arch, opts.EffectiveDistro)
+	containerImage := containerImageFor(proj, unit, unit.Container, opts.Arch, opts.Environment)
 
 	// No post-image chown-back-to-host defer. The image class deliberately
 	// preserves per-file ownership from each apk's tar headers so that
@@ -742,7 +751,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		if meta := ReadMeta(buildDir); meta != nil {
 			cachedSourceState = meta.SourceState
 		}
-		if _, err := source.Prepare(opts.ProjectDir, sd, opts.EffectiveDistro, unit, cachedSourceState, proj.SourceMirrors, w); err != nil {
+		if _, err := source.Prepare(opts.ProjectDir, sd, opts.Environment, unit, cachedSourceState, proj.SourceMirrors, w); err != nil {
 			return fmt.Errorf("preparing source: %w", err)
 		}
 	} else {
@@ -772,10 +781,10 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		if err := os.MkdirAll(sysroot, 0o755); err != nil {
 			return fmt.Errorf("creating sysroot: %w", err)
 		}
-	} else if err := AssembleSysroot(sysroot, dag, unit.Name, opts.ProjectDir, opts.Arch, opts.Machine, distro); err != nil {
+	} else if err := AssembleSysroot(sysroot, dag, key, opts.ProjectDir, opts.Arch, opts.Machine); err != nil {
 		return fmt.Errorf("assembling sysroot: %w", err)
 	}
-	projVars := proj.TemplateVars(opts.Machine, opts.EffectiveDistro)
+	projVars := proj.TemplateVars(opts.Machine, opts.Environment)
 
 	env := map[string]string{
 		"PREFIX":  "/usr",
@@ -788,7 +797,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		// bash login shell on Debian but the busybox /bin/sh on
 		// Alpine). Already a unit-hash input, so this only surfaces what
 		// the cache key already distinguishes.
-		"DISTRO":  opts.EffectiveDistro,
+		"DISTRO":  string(opts.Environment),
 		"CONSOLE": projVars["console"],
 		"HOME":    "/tmp",
 		"PATH":    "/build/sysroot/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -809,19 +818,23 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		"LDFLAGS":         fmt.Sprintf("-L/build/sysroot/usr/lib -L/build/sysroot/usr/lib/%s -L/build/sysroot/lib/%s", arch.Multiarch(opts.Arch), arch.Multiarch(opts.Arch)),
 		"LD_LIBRARY_PATH": fmt.Sprintf("/build/sysroot/usr/lib:/build/sysroot/usr/lib/%s:/build/sysroot/lib/%s", arch.Multiarch(opts.Arch), arch.Multiarch(opts.Arch)),
 		"PYTHONPATH":      "/build/sysroot/usr/lib/python3.12/site-packages",
-		"REPO":            filepath.Join("/project", repoRelPath(proj, opts.ProjectDir), opts.EffectiveDistro),
+		"REPO":            filepath.Join("/project", repoRelPath(proj, opts.ProjectDir), string(opts.Environment)),
 	}
 
 	// Expose the release codename to the build as $CODENAME so the image
 	// class's mmdebstrap invocation targets the same release the repo
 	// emitter stamps, both sourced from the project's apt_feed. Only
-	// meaningful for apt-family distros (Debian, Ubuntu); an alpine build
+	// meaningful for deb distros (Debian, Ubuntu); an alpine build
 	// has no apt_feed and skips it. Errors loudly if an apt build can't
 	// resolve a codename — the rootfs assembly can't proceed without one.
-	if yoestar.IsAptFamily(opts.EffectiveDistro) {
-		codename, serr := proj.CodenameForDistro(opts.EffectiveDistro)
+	format, err := opts.Environment.PackageFormat()
+	if err != nil {
+		return fmt.Errorf("building %s: %w", unit.Name, err)
+	}
+	if format == yoestar.PackageDeb {
+		codename, serr := proj.CodenameForDistro(opts.Environment)
 		if serr != nil {
-			return fmt.Errorf("resolving %s release: %w", opts.EffectiveDistro, serr)
+			return fmt.Errorf("resolving %s release: %w", opts.Environment, serr)
 		}
 		env["CODENAME"] = codename
 	}
@@ -832,12 +845,12 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// key file is YOE_KEY_NAME inside it. Both are unset when the build
 	// runs without a Signer (apk add then needs --allow-untrusted).
 	if opts.Signer != nil {
-		env["YOE_KEYS_DIR"] = filepath.Join("/project", repoRelPath(proj, opts.ProjectDir), opts.EffectiveDistro, "keys")
+		env["YOE_KEYS_DIR"] = filepath.Join("/project", repoRelPath(proj, opts.ProjectDir), string(opts.Environment), "keys")
 		env["YOE_KEY_NAME"] = opts.Signer.KeyName
 	}
 
 	// Merge unit-level environment variables (from classes like go_binary)
-	for k, v := range unit.Environment {
+	for k, v := range unit.EnvVars {
 		env[k] = v
 	}
 
@@ -863,7 +876,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// Build the template context data map for install_file / install_template.
 	// Unit identity fields + auto-populated machine/arch/console/project,
 	// with unit.Extra kwargs overriding on collision.
-	tctxData := BuildTemplateContext(unit, opts.Arch, opts.Machine, projVars["console"], projVars["project"], projVars["project_version"], opts.EffectiveDistro, projVars["base_version"])
+	tctxData := BuildTemplateContext(unit, opts.Arch, opts.Machine, projVars["console"], projVars["project"], projVars["project_version"], string(opts.Environment), projVars["base_version"])
 
 	// Image assembly reads the project repo's package index (apt's
 	// Packages, apk's APKINDEX). Regenerate it from what is on disk
@@ -877,7 +890,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// always matches what is actually on disk.
 	// A unit that sets needs_repo installs from the repo the same way.
 	if unit.Class == "image" || unit.NeedsRepo {
-		if err := refreshRepoIndex(proj, opts.ProjectDir, opts.EffectiveDistro, opts.Signer); err != nil {
+		if err := refreshRepoIndex(proj, opts.ProjectDir, opts.Environment, opts.Signer); err != nil {
 			return err
 		}
 	}
@@ -898,7 +911,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// first so the "[n/N] task:" counter reflects what actually runs.
 	tasks := make([]yoestar.Task, 0, len(unit.Tasks))
 	for _, t := range unit.Tasks {
-		if t.AppliesToDistro(opts.EffectiveDistro) {
+		if t.AppliesToDistro(opts.Environment) {
 			tasks = append(tasks, t)
 		}
 	}
@@ -915,7 +928,7 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 		// Per-task container override
 		taskContainer := containerImage
 		if t.Container != "" {
-			taskContainer = containerImageFor(proj, unit, t.Container, opts.Arch, opts.EffectiveDistro)
+			taskContainer = containerImageFor(proj, unit, t.Container, opts.Arch, opts.Environment)
 		}
 
 		for i, step := range t.Steps {
@@ -1001,18 +1014,22 @@ func buildOne(ctx context.Context, proj *yoestar.Project, dag *resolve.DAG, unit
 	// Debian image, .apk otherwise — so module-core's bash becomes a
 	// .deb in a Debian closure and a .apk in an Alpine closure. Feed
 	// passthrough units only ever appear in their own distro's closure,
-	// so EffectiveDistro matches their tag and the branch is unchanged
+	// so the build environment matches their tag and the branch is unchanged
 	// for them.
 	if unit.Class != "image" && unit.Class != "container" {
-		switch {
-		case yoestar.IsAptFamily(opts.EffectiveDistro):
+		switch format {
+		case yoestar.PackageDeb:
 			if err := packageDeb(unit, destDir, srcDir, buildDir, opts, proj, w); err != nil {
 				return fmt.Errorf("packaging deb: %w", err)
 			}
-		default:
+		case yoestar.PackageAPK:
 			if err := packageAPK(unit, destDir, sysroot, srcDir, buildDir, opts, proj, w); err != nil {
 				return err
 			}
+		case yoestar.PackageNone:
+			// Nothing to publish; the staged output below is the result.
+		default:
+			return fmt.Errorf("packaging %s: no packager for package format %q", unit.Name, format)
 		}
 
 		if err := StageSysroot(destDir, buildDir); err != nil {
@@ -1049,7 +1066,7 @@ func packageAPK(unit *yoestar.Unit, destDir, sysroot, srcDir, buildDir string, o
 	}
 	fmt.Fprintf(w, "  📦 %s\n", filepath.Base(apkPath))
 
-	repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, opts.EffectiveDistro)
+	repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, opts.Environment)
 	if err := repo.Publish(apkPath, repoDir, archDir, opts.Signer); err != nil {
 		return fmt.Errorf("publishing to repo: %w", err)
 	}
@@ -1118,11 +1135,11 @@ func packageDeb(unit *yoestar.Unit, destDir, srcDir, buildDir string, opts Optio
 	// Publish into the project pool. The per-arch Packages + Release +
 	// InRelease are regenerated once the build finishes, or just before an
 	// image consumes the repo.
-	codename, err := proj.CodenameForDistro(opts.EffectiveDistro)
+	codename, err := proj.CodenameForDistro(opts.Environment)
 	if err != nil {
 		return fmt.Errorf("packaging deb: %w", err)
 	}
-	repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, opts.EffectiveDistro)
+	repoDir := repo.RepoDistroDir(proj, opts.ProjectDir, opts.Environment)
 	publishOpts := repo.DebRepoOptions{
 		RepoDir:    repoDir,
 		Codename:   codename,
@@ -1182,157 +1199,62 @@ func copyDebFile(src, dst string) error {
 	return out.Close()
 }
 
-func filterBuildOrder(dag *resolve.DAG, fullOrder []string, names []string) ([]string, error) {
-	needed := make(map[string]bool)
-	for _, name := range names {
-		if _, ok := dag.Nodes[name]; !ok {
-			return nil, fmt.Errorf("unit %q not found", name)
-		}
-		needed[name] = true
-		deps, _ := dag.DepsOf(name)
-		for _, d := range deps {
-			needed[d] = true
-		}
-	}
-
-	var filtered []string
-	for _, name := range fullOrder {
-		if needed[name] {
-			filtered = append(filtered, name)
-		}
-	}
-	return filtered, nil
-}
-
-// splitCrossTargets separates the named targets this distro's graph has
-// from those that exist only in another distro's graph that this one
-// depends on, keyed by that distro. A name found in neither stays with
-// the first group, so the usual "not found" error reports it.
-func splitCrossTargets(dag *resolve.DAG, names []string) (mainNames []string, crossNamed map[string][]string) {
-	crossNamed = map[string][]string{}
-	for _, name := range names {
-		if _, ok := dag.Nodes[name]; ok {
-			mainNames = append(mainNames, name)
-			continue
-		}
-		found := false
-		for _, d := range dag.CrossDistros(nil) {
-			cdag, err := dag.CrossDAG(d)
-			if err != nil {
-				continue
-			}
-			if _, ok := cdag.Nodes[name]; ok {
-				crossNamed[d] = append(crossNamed[d], name)
-				found = true
-				break
-			}
-		}
-		if !found {
-			mainNames = append(mainNames, name)
-		}
-	}
-	return mainNames, crossNamed
-}
-
-func crossRebuiltKey(distro, unit string) string { return distro + ":" + unit }
-
-// buildCrossDeps builds what the units in order need from other distros'
-// builds, plus any target the user named in those builds, as one nested
-// build per distro. It returns the units those builds rebuilt, keyed by
-// crossRebuiltKey, so a consumer rebuilds when its dependency did even
-// if no input hash changed.
+// skipUnbuildable drops the units that cannot be built from the order of
+// a build of every unit visible to env, printing one notice per skipped
+// unit.
 //
-// The nested build uses the same signer, machine, arch, context, and
-// parallelism, and writes to its own distro's build tree and repo —
-// including the public key and index a unit that installs from the repo
-// needs, which buildUnits sets up for whichever distro it runs.
-func buildCrossDeps(proj *yoestar.Project, dag *resolve.DAG, order []string, crossNamed map[string][]string, opts Options, w io.Writer, force forceScope, nested bool) (map[string]bool, error) {
-	targets := map[string][]string{}
-	seen := map[string]bool{}
-	add := func(distro, unit string) {
-		if k := crossRebuiltKey(distro, unit); !seen[k] {
-			seen[k] = true
-			targets[distro] = append(targets[distro], unit)
-		}
-	}
-	for _, name := range order {
-		node := dag.Nodes[name]
-		if len(node.Cross) == 0 {
-			continue
-		}
-		if nested {
-			return nil, fmt.Errorf("%s needs %s from %s in turn; cross-distro dependencies go one level deep",
-				name, node.Cross[0].Unit, node.Cross[0].Distro)
-		}
-		if err := dag.CheckCross(name); err != nil {
-			return nil, err
-		}
-		for _, c := range node.Cross {
-			add(c.Distro, c.Unit)
-		}
-	}
-	for d, names := range crossNamed {
-		for _, n := range names {
-			add(d, n)
-		}
-	}
-	if len(targets) == 0 {
-		return nil, nil
-	}
-
-	distros := make([]string, 0, len(targets))
-	for d := range targets {
-		distros = append(distros, d)
-	}
-	sort.Strings(distros)
-
-	rebuilt := map[string]bool{}
-	for _, d := range distros {
-		sub := opts
-		sub.EffectiveDistro = d
-		if !opts.DryRun {
-			fmt.Fprintf(w, "building %s for %s, needed by this %s build\n",
-				strings.Join(targets[d], ", "), d, opts.EffectiveDistro)
-		}
-		rb, err := buildUnits(proj, targets[d], sub, w, force, true)
-		if err != nil {
-			return nil, fmt.Errorf("%s build: %w", d, err)
-		}
-		for n := range rb {
-			rebuilt[crossRebuiltKey(d, n)] = true
-		}
-	}
-	return rebuilt, nil
-}
-
-// skipUnbuildable drops images the selected machine cannot boot from the
-// build order, printing one notice per skipped image.
-func skipUnbuildable(w io.Writer, proj *yoestar.Project, effectiveDistro string, order []string) []string {
-	kept := make([]string, 0, len(order))
-	for _, name := range order {
-		if u := proj.LookupUnit(effectiveDistro, name); u.NotBuildable() {
+// A unit of another distro is in such a build only because a unit of env
+// needs it. One that was needed only by skipped units is dropped as well,
+// without a notice: nobody asked for it, and nothing is missing from it.
+func skipUnbuildable(w io.Writer, dag *resolve.DAG, order []yoestar.UnitKey, unbuildable []resolve.Unbuildable, env yoestar.Environment) []yoestar.UnitKey {
+	skip := make(map[yoestar.UnitKey]bool, len(unbuildable))
+	for _, u := range unbuildable {
+		skip[u.Key] = true
+		if unit := dag.Nodes[u.Key].Unit; unit.NotBuildable() {
 			fmt.Fprintf(w, "note: skipping image %q (distro %q) — not buildable on %s\n",
-				u.Name, u.Distro, u.UnbuildableMachineClause())
+				unit.Name, unit.Environment.Tag(), unit.UnbuildableMachineClause())
 			continue
 		}
-		kept = append(kept, name)
+		fmt.Fprintf(w, "note: skipping %s\n", u.Reason)
+	}
+	needed := map[yoestar.UnitKey]bool{}
+	var need func(key yoestar.UnitKey)
+	need = func(key yoestar.UnitKey) {
+		if needed[key] {
+			return
+		}
+		needed[key] = true
+		for _, dep := range dag.Edges(key) {
+			need(dep)
+		}
+	}
+	for _, key := range order {
+		if key.Environment == env && !skip[key] {
+			need(key)
+		}
+	}
+	kept := make([]yoestar.UnitKey, 0, len(order))
+	for _, key := range order {
+		if needed[key] {
+			kept = append(kept, key)
+		}
 	}
 	return kept
 }
 
 // blockedUnits returns units remaining in the build order that transitively
 // depend on the failed unit.
-func blockedUnits(dag *resolve.DAG, failed string, order []string) []string {
+func blockedUnits(dag *resolve.DAG, failed yoestar.UnitKey, order []yoestar.UnitKey) []yoestar.UnitKey {
 	rdeps, err := dag.RdepsOf(failed)
 	if err != nil {
 		return nil
 	}
-	rdepSet := make(map[string]bool, len(rdeps))
+	rdepSet := make(map[yoestar.UnitKey]bool, len(rdeps))
 	for _, r := range rdeps {
 		rdepSet[r] = true
 	}
 	// Return in build order for clarity
-	var blocked []string
+	var blocked []yoestar.UnitKey
 	for _, name := range order {
 		if rdepSet[name] {
 			blocked = append(blocked, name)
@@ -1344,19 +1266,15 @@ func blockedUnits(dag *resolve.DAG, failed string, order []string) []string {
 // dryRun formats the plan the executor would carry out. It decides
 // nothing: everything it prints was settled by planUnits, so what the
 // user is shown cannot disagree with what a real build would do.
-func dryRun(w io.Writer, distro string, nested bool, order []string, plans map[string]unitPlan) error {
-	if nested {
-		fmt.Fprintf(w, "Dry run — would first build for %s, for units that depend on that build:\n", distro)
-	} else {
-		fmt.Fprintln(w, "Dry run — would build in this order:")
-	}
-	for _, name := range order {
-		p := plans[name]
+func dryRun(w io.Writer, order []yoestar.UnitKey, plans map[yoestar.UnitKey]unitPlan, label func(yoestar.UnitKey) string) error {
+	fmt.Fprintln(w, "Dry run — would build in this order:")
+	for _, key := range order {
+		p := plans[key]
 		cached := ""
 		if p.reuseCache() {
 			cached = " [cached, skip]"
 		}
-		fmt.Fprintf(w, "  %-20s [%s] %s%s\n", name, p.unit.Class, p.hash[:12], cached)
+		fmt.Fprintf(w, "  %-20s [%s] %s%s\n", label(key), p.unit.Class, p.hash[:12], cached)
 	}
 	return nil
 }
@@ -1368,8 +1286,8 @@ func dryRun(w io.Writer, distro string, nested bool, order []string, plans map[s
 // A project container unit becomes yoe/<name>:<version>-<arch>. An
 // external reference, or a name this project does not define, is used
 // verbatim.
-func containerImageFor(proj *yoestar.Project, unit *yoestar.Unit, ref, targetArch, effectiveDistro string) string {
-	r := resolve.ResolveContainer(proj, unit, ref, effectiveDistro)
+func containerImageFor(proj *yoestar.Project, unit *yoestar.Unit, ref, targetArch string, effectiveDistro yoestar.Environment) string {
+	r := resolve.ResolveContainer(proj, ref, effectiveDistro)
 	if r.Name == "" || r.External || r.Unit == nil {
 		return r.Name
 	}
@@ -1397,7 +1315,7 @@ func containerImageFor(proj *yoestar.Project, unit *yoestar.Unit, ref, targetArc
 // This checks the marker only. A unit that also publishes a package
 // needs CacheValid, which additionally confirms the package is still
 // there.
-func IsBuildCached(projectDir, arch, name, hash, distro string) bool {
+func IsBuildCached(projectDir, arch, name, hash string, distro yoestar.Environment) bool {
 	meta := ReadMeta(UnitBuildDir(projectDir, arch, name, distro))
 	return meta != nil && meta.Status == "complete" && meta.Hash == hash
 }
@@ -1415,11 +1333,21 @@ func IsBuildCached(projectDir, arch, name, hash, distro string) bool {
 // and arch (the actual target architecture) because they diverge for
 // machine-scoped units: the build cache lives under build/<machine>/, but
 // the apk lives under repo/.../<arch>/.
-func CacheValid(proj *yoestar.Project, projectDir string, unit *yoestar.Unit, scopeDir, a, hash, distro string) bool {
+func CacheValid(proj *yoestar.Project, projectDir string, unit *yoestar.Unit, scopeDir, a, hash string, distro yoestar.Environment) bool {
 	if !IsBuildCached(projectDir, scopeDir, unit.Name, hash, distro) {
 		return false
 	}
 	if unit.Class == "image" || unit.Class == "container" {
+		return true
+	}
+	// An environment with no declared package format has no published
+	// package to confirm; report the unit as not cached so the build runs
+	// and reports the missing declaration.
+	format, err := distro.PackageFormat()
+	if err != nil {
+		return false
+	}
+	if format == yoestar.PackageNone {
 		return true
 	}
 	repoBase := repo.RepoDistroDir(proj, projectDir, distro)
@@ -1432,13 +1360,20 @@ func CacheValid(proj *yoestar.Project, projectDir string, unit *yoestar.Unit, sc
 	// the apt-family set let every Ubuntu package rebuild each run. The
 	// pool layout is pool/<component>/<initial>/<source>/<file>, so glob
 	// three levels deep for the package filename.
-	if yoestar.IsAptFamily(distro) {
+	switch format {
+	case yoestar.PackageDeb:
 		debName := filepath.Base(unit.PassthroughDeb)
 		if debName == "." || debName == "" {
 			debName = fmt.Sprintf("%s_%s_%s.deb", unit.Name, unit.Version, arch.Deb(a))
 		}
 		matches, _ := filepath.Glob(filepath.Join(repoBase, "pool", "*", "*", "*", debName))
 		return len(matches) > 0
+	case yoestar.PackageAPK:
+		// Checked below.
+	default:
+		// A package format with no check here cannot be confirmed
+		// published, so the unit is built again.
+		return false
 	}
 
 	archDir := RepoArchDir(unit, a)
@@ -1471,7 +1406,7 @@ func CacheValid(proj *yoestar.Project, projectDir string, unit *yoestar.Unit, sc
 // A build killed outright leaves this reporting "in progress", since
 // nothing ran to record the outcome. That only affects what a status
 // display shows: the unit is not cached, so the next build rebuilds it.
-func IsBuildInProgress(projectDir, arch, name, distro string) bool {
+func IsBuildInProgress(projectDir, arch, name string, distro yoestar.Environment) bool {
 	meta := ReadMeta(UnitBuildDir(projectDir, arch, name, distro))
 	return meta != nil && meta.Status == "building"
 }
@@ -1517,10 +1452,9 @@ func repoRelPath(proj *yoestar.Project, projectDir string) string {
 //
 // The callback takes the distro the unit is being hashed for, which
 // drives the build-dir path: BuildMeta's pin-vs-dev state is per distro,
-// and a unit with cross-distro dependencies has part of its hash
-// computed for another distro than the build's own.
+// and one graph can hold units of several distros.
 func SrcInputsFn(projectDir, arch, machine string) resolve.SrcInputs {
-	return func(u *yoestar.Unit, distro string) string {
+	return func(u *yoestar.Unit, distro yoestar.Environment) string {
 		sd := ScopeDir(u, arch, machine)
 		buildDir := UnitBuildDir(projectDir, sd, u.Name, distro)
 		persisted := source.StateEmpty

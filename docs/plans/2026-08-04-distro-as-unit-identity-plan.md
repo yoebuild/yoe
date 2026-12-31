@@ -19,8 +19,8 @@ The work has three parts:
 - **Foundation (steps 1–4):** a typed environment, decided once per target, with
   its packaging properties in one place.
 - **Single graph (steps 5–8):** a build is one graph whose nodes are identified
-  by distro and name. Replaces the nested build behind `cross_distro_deps`, then
-  lets one command build targets of several distros.
+  by distro and name. Replaces the nested build behind `output_deps`, then lets
+  one command build targets of several distros.
 - **Keyed catalog (steps 9–10):** the original core of this plan. One unit
   catalog identified the same way, with the flat model deleted.
 
@@ -52,12 +52,13 @@ so the rule against cycles has to apply to units.
 
 ## What has changed since August
 
-- **`cross_distro_deps` exists.** A unit can name units built for another
-  distro. It works through a second graph (`DAG.CrossDAG`) and a nested build
-  (`buildCrossDeps`) that finishes before the main build starts any unit.
+- **`output_deps` exists** (named `cross_distro_deps` until step 1). A unit can
+  name units built for another distro. It works through a second graph
+  (`DAG.CrossDAG`) and a nested build (`buildCrossDeps`) that finishes before
+  the main build starts any unit.
 - **Ubuntu is a third distro** in the CI matrix and in the e2e project.
-- **The build-dependency fixpoint also covers distros named by
-  `cross_distro_deps`.** Step 10 has to preserve that.
+- **The build-dependency fixpoint also covers distros named by `output_deps`.**
+  Step 10 has to preserve that.
 - **Unit counts have grown,** and now depend on the machine. See Verification.
 
 Three catalog findings from
@@ -122,9 +123,9 @@ given and never splits or assembles a string.
 | **Sysroot** | The dependency and everything it depends on | No                      |
 | **Output**  | Only the files the named unit produced      | Yes                     |
 
-Ordinary `deps` are sysroot dependencies. `cross_distro_deps` are output
-dependencies. Both order the build, both contribute the dependency's hash, and
-both cause a rebuild. They differ only in what is staged.
+Ordinary `deps` are sysroot dependencies. `output_deps` are output dependencies.
+Both order the build, both contribute the dependency's hash, and both cause a
+rebuild. They differ only in what is staged.
 
 ### Rules
 
@@ -229,6 +230,13 @@ world would declare "none" as its package format.
   and the "not found" error suggests the qualified name when another loaded
   distro has a unit of that name.
 
+- **`output_deps` is the kwarg name,** renamed from `cross_distro_deps` in step
+  1, since after step 6 it also covers output dependencies within one distro.
+- **A Go table declares each distro's properties** for now. The declaration
+  moves to the feed module when a second release of one distro is wanted.
+- **`--distro` replaces the project default only.** A named image keeps its own
+  distro and a qualified name keeps the one it states.
+
 **Open**
 
 - **How far the name reaches in this plan.** The Go symbols are renamed in
@@ -241,17 +249,6 @@ world would declare "none" as its package format.
   touches every module repo and moves cache paths, so it should not ride along
   with a change that is checked by comparing hashes.
 
-- **Who declares a distro's properties.** A table in Go, or the feed module
-  (`alpine_feed` / `apt_feed`). _Recommendation:_ start with the Go table in
-  step 3 and move the declaration to the feed module when a second release of
-  one distro is wanted.
-- **The name `cross_distro_deps`.** After step 6 it also covers output
-  dependencies within one distro. _Recommendation:_ rename it (for example
-  `output_deps`) in step 1, so the docs and units change once.
-- **`--distro` with several targets.** _Recommendation:_ it replaces the project
-  default only. A named image keeps its own distro and a qualified name keeps
-  the one it states.
-
 ## Steps
 
 Each step builds, vets, and passes the full suite on its own, and is verified as
@@ -259,14 +256,14 @@ described under Verification.
 
 ### Foundation
 
-#### Step 1: Target-state docs
+#### Step 1: Target-state docs (done)
 
 Per the project convention, describe the finished behavior first:
 
 - `docs/distro.md`: unit identity, the two kinds of dependency, the rules above,
   and mixing distros in one build.
 - `docs/naming-and-resolution.md`: the keyed catalog.
-- `docs/metadata-format.md`: `cross_distro_deps` without the depth limit.
+- `docs/metadata-format.md`: `output_deps` without the depth limit.
 - `CLAUDE.md`: code may use a distro it was given anywhere, and may decide one
   only at the enumerated boundaries (the spec's R8).
 
@@ -279,7 +276,7 @@ An image's hash covers the hashes of the packages it installs. This landed ahead
 of the rest on 2026-12-29 and changed the hash of every image once. The payload
 of a container needs the same treatment when that class is added.
 
-#### Step 3: Typed `Environment` with declared properties
+#### Step 3: Typed `Environment` with declared properties (done)
 
 Name the type and everything derived from it for the axis: `Environment`,
 `AnyEnvironment`, `EffectiveEnvironment`, `DefaultEnvironment`, and the
@@ -302,7 +299,7 @@ Then replace `IsAptFamily` and its copies with one table of declared properties,
 starting with the package format. Expose it to Starlark so `image.star` reads
 the same table. An undeclared distro is an error everywhere.
 
-#### Step 4: Decide the distro once per target
+#### Step 4: Decide the distro once per target (done)
 
 Reduce `EffectiveDistro`, `EffectiveDistroForImage`, and the inline copies of
 that logic to one owner of precedence, and add `PeekImageEnvironment`. The
@@ -321,7 +318,7 @@ own, such as `alpine:yoe-initramfs`, is one distro and builds.
 
 ### Single graph
 
-#### Step 5: Key the graph by environment and name
+#### Step 5: Key the graph by environment and name (done)
 
 Change `DAG.Nodes`, the hash map, build plans, `rebuilt`, and `BuildEvent` to
 use `UnitKey`. Pass each unit's distro to `buildOne` from its key instead of
@@ -338,10 +335,10 @@ every distro in the graph:
 `CrossDAG` and the nested build stay in place, so the graph still holds one
 distro and behavior does not change.
 
-#### Step 6: Cross-distro dependencies become edges
+#### Step 6: Cross-distro dependencies become edges (done)
 
 - Build the graph outward from the target keys. A unit reached through
-  `cross_distro_deps` becomes an ordinary node with its own distro, joined by an
+  `output_deps` becomes an ordinary node with its own distro, joined by an
   output edge. The scheduler runs it like any other node, under the one
   parallelism limit.
 - Delete `buildCrossDeps`, `CrossDAG`, `crossHashes`, and `splitCrossTargets` in
@@ -357,25 +354,31 @@ distro and behavior does not change.
 - Detect cycles between keys and remove the depth limit.
 - Keep today's hash input lines for both kinds of dependency, so existing hashes
   do not change.
-- Treat a `cross_distro_deps` entry that names the distro being built as an
-  output dependency too, instead of an ordinary one. This changes what the
-  Alpine kernel's sysroot holds, so write it to the hash as a cross-distro
-  dependency. Those kernels rebuild once.
+- Treat a `output_deps` entry that names the distro being built as an output
+  dependency too, instead of an ordinary one. This changes what the Alpine
+  kernel's sysroot holds, so write it to the hash as a cross-distro dependency.
+  Those kernels rebuild once.
 
-#### Step 7: Targets of several distros in one command
+#### Step 7: Targets of several distros in one command (done)
 
-Remove step 4's error. `yoe build debian:dev-image alpine:dev-image` builds one
-graph with both closures, each target for its own distro.
+Remove step 4's error. `yoe build edge-image gateway-image`, where each image
+sets its own distro, builds one graph with both closures, each target for its
+own distro.
+
+An image that sets no `distro` is evaluated for the project's effective distro
+only, so `alpine:dev-image` names no unit in a Debian project. Building such an
+image for two distros still takes two commands; the reference docs say so.
 
 Units such as `yoe-initramfs` install from their own distro's repo while other
-units are publishing. Check that index reads and writes stay consistent when two
-distros build at once. The publish locks (`apkPublishMu`, `debPublishMu`) are
-process-wide, one per package format, so they already serialize copies across
-distros. What needs checking is an index refresh for one distro running while
-another unit of that distro publishes, which a build with more nodes in flight
-makes more likely.
+units are publishing, so index reads and writes have to stay consistent when two
+distros build at once. Publishing a package and regenerating the index take one
+lock per repo directory, which replaces the process-wide lock per package
+format: an index scan never sees the tree change, two regenerations never write
+the same files at once, and builds for two distros do not wait on each other.
+Index files are replaced atomically, and the end of a build regenerates the
+index of any repo that received a package after its last regeneration.
 
-#### Step 8: Show every distro in the tools
+#### Step 8: Show every distro in the tools (done)
 
 - **TUI:** key rows and per-unit state by `UnitKey`, list foreign units that the
   selected image needs, and show a DISTRO column when more than one is present.
@@ -400,7 +403,7 @@ the all-distros view, where both rows are on screen at once.
 
 ### Keyed catalog
 
-#### Step 9: One keyed catalog
+#### Step 9: One keyed catalog (done)
 
 Collapse `Engine.units`, `Engine.unitsByModule`, `Project.UnitsByModule`, and
 `Project.DistroViews` into one structure keyed by `UnitKey` and owned by the
@@ -418,7 +421,7 @@ Some `AnyUnit` callers have no distro to pass, such as
 `container.DefaultContainerImage`, which names `toolchain-musl` directly. Each
 one needs a decided distro or a narrower function.
 
-#### Step 10: Simplify the build-dependency fixpoint
+#### Step 10: Simplify the build-dependency fixpoint (done)
 
 Read [the fixpoint warning](#the-fixpoint-warning) first. With `UnitKey`, the
 fixpoint no longer has to work out which variant a name means. Derive it again
@@ -427,7 +430,7 @@ dependencies.
 
 ### Finish
 
-#### Step 11: Tests
+#### Step 11: Tests (done)
 
 Tests land with the step they cover. This step confirms that each case below is
 covered and adds any that are missing:
@@ -441,10 +444,48 @@ covered and adds any that are missing:
 - a dependency that cannot be resolved, and a distro with no declared
   properties.
 
-#### Step 12: Compare docs and code
+#### Step 12: Compare docs and code (done)
 
 Read what step 1 wrote against what shipped, fix whichever is wrong, and record
 the measured numbers.
+
+## Results
+
+Measured on 2026-12-29 with the e2e project, after step 12.
+
+Unit counts from `yoe build --dry-run`, against the baseline taken before step
+1:
+
+| Machine                | Alpine    | Debian                          | Ubuntu                          |
+| ---------------------- | --------- | ------------------------------- | ------------------------------- |
+| `qemu-x86_64`          | 413 (413) | 702 (710), 8 skipped            | 759 (768), 9 skipped            |
+| `qemu-x86_64-yoe-init` | 415 (415) | 718 (726), 8 skipped; 24 Alpine | 754 (763), 9 skipped; 24 Alpine |
+
+- **Hashes.** Every hash matches the baseline except 13 on Alpine
+  `qemu-x86_64-yoe-init`: `linux`, `linux-rpi5`, and the 11 images above them,
+  from step 6's change to what the kernel's sysroot holds.
+- **Skipped units.** A build with no targets now skips units whose dependencies
+  the distro does not provide, with a notice each. These had their missing
+  dependency dropped silently before. On Debian and Ubuntu: `docker-enable`,
+  `navidrome-enable`, `sshd-enable`, `python-hello`, `jetson-extlinux`,
+  `linux-tegra`, `nvidia-kernel-oot-dtb`, `tegra-bsp`; on Ubuntu also
+  `u-boot-beagleplay-r5`. None is in any image's closure.
+- **Load time.** A Debian `qemu-x86_64-yoe-init` dry run takes about 2.0 s,
+  against 2.1 s before the catalog change.
+- **Still to run.** The real builds and the boot and update runs under
+  Verification have not been run against the finished code. The Debian index
+  concurrency test needs `dpkg-deb` and did not run on the development host.
+
+Left for later work:
+
+- An image that sets no `distro` is evaluated for the project's effective distro
+  only, so `alpine:dev-image` does not exist in a Debian-default project.
+- A lower-priority definition that registers after a higher-priority one of the
+  same name is still not stored in the catalog.
+- The Debian index is several files, so an apt reader can see a new `Packages`
+  with an old `Release` while another unit of that distro refreshes the index.
+- The Starlark kwargs, `--distro`, `$DISTRO`, and directory names keep the word
+  "distro" (see Decisions).
 
 ## The fixpoint warning
 
@@ -511,9 +552,18 @@ initramfs. After step 6, also build and boot the Alpine `dev-image` for that
 machine: its kernel's sysroot is the one thing step 6 changes on purpose, and it
 should now hold the initramfs without the initramfs's own dependencies.
 
-**Boot.** After steps 7, 9, and 12, boot one image per distro in QEMU and
-confirm SSH. On `qemu-x86_64-yoe-init`, also install an update. This is by hand
-until [#315](https://github.com/yoebuild/yoe/issues/315) automates it.
+**Boot.** The nightly `e2e-build.yaml` run is the gate after steps 6, 7, 9,
+and 12. It builds `dev-image` for each distro on `qemu-x86_64`, `qemu-arm64`,
+and `qemu-x86_64-yoe-init`, boots each one in QEMU, and confirms SSH. Start it
+by hand for these steps instead of waiting for the schedule, and expect every
+cell to pass.
+
+**Update.** `update-test.yaml` runs with the same steps. It boots the Alpine
+`dev-image` on `qemu-x86_64-yoe-init`, installs the next version's bundle, and
+confirms the new version is running. After steps 6 and 7, also run
+`scripts/update-test.sh` for Debian by hand: that image's kernel embeds the
+Alpine initramfs through an output dependency, which is the path those steps
+change.
 
 ## Risks
 

@@ -126,7 +126,7 @@ participates in the cache hash) rather than mapping to a typed field.
 | `runtime_deps`        | list[str]            | Runtime dependencies recorded in package metadata and resolved by apk/apt at install time. |
 | `distro_deps`         | dict[str, list[str]] | Per-distro additions to `deps`, keyed by distro name; merged in during the closure walk.   |
 | `distro_runtime_deps` | dict[str, list[str]] | Per-distro additions to `runtime_deps`, same shape as `distro_deps`.                       |
-| `cross_distro_deps`   | dict[str, list[str]] | Units whose output comes from the keyed distro's build, staged at build time.              |
+| `output_deps`         | dict[str, list[str]] | Units whose own output, without their dependencies, is staged at build time, by distro.    |
 
 ### Build execution
 
@@ -231,4 +231,5 @@ These return a struct for use as an argument to one of the declarations above.
 | `install_host_file(src, dest, mode)`     | Copy a host file, named by absolute path, into the destdir; callable only inside a task function.         |
 | `splash_logo(src, dest)`                 | Convert a PNG file to yoe-init's splash logo format; callable only inside a task function.                |
 | `update_public_key(signing_key, dest)`   | Write the public half of the update signing key for yoe-init; callable only inside a task function.       |
+| `package_format(distro)`                 | The package format a distro declares: `"apk"`, `"deb"`, or `"none"`. An undeclared distro is an error.    |
 | `resolve_closure(artifacts, distro=...)` | Walk the runtime-dependency graph and return the topologically ordered closure; used by image classes.    |

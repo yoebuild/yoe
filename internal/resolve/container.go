@@ -23,8 +23,9 @@ type ContainerRef struct {
 	Unit *yoestar.Unit
 }
 
-// ResolveContainer resolves the container reference `ref` as seen by
-// `consumer`, a unit whose build (or one of whose tasks) runs inside it.
+// ResolveContainer resolves the container reference `ref` of a unit
+// being built for distro, whose build (or one of whose tasks) runs
+// inside it.
 //
 // Two things ask this question and they have to give the same answer:
 // the DAG decides which container unit gets *built*, and the executor
@@ -34,18 +35,13 @@ type ContainerRef struct {
 //
 // A bare name may be virtual: `container = "toolchain"` resolves through
 // the provides table to the concrete per-distro unit (toolchain-musl on
-// Alpine, toolchain-debian-13 on Debian). Resolution is distro-aware,
-// and the distro context is the consuming closure's — an untagged source
-// unit pulled into a Debian image must get Debian's toolchain, not
-// whichever one the distro-blind provides table happens to list first.
-// A unit carrying its own distro tag is only ever reached by that
-// distro's closure, so the two agree; the consumer's distro is used
-// because it is the one that is always meaningful.
+// Alpine, toolchain-debian-13 on Debian). The distro is the one the
+// consuming unit is built for — an untagged source unit pulled into a
+// Debian image gets Debian's toolchain.
 //
-// A reference that resolves to nothing is returned as-is with a nil
-// Unit: `container = "toolchain-musl"` written literally still works,
-// and dep validation is left to decide whether the name exists.
-func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref, effectiveDistro string) ContainerRef {
+// A reference that names no container unit of that distro is returned
+// as-is with a nil Unit; it is neither scheduled nor given a yoe tag.
+func ResolveContainer(proj *yoestar.Project, ref string, distro yoestar.Environment) ContainerRef {
 	if ref == "" {
 		return ContainerRef{}
 	}
@@ -55,22 +51,11 @@ func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref, effect
 		return ContainerRef{Name: ref, External: true}
 	}
 
-	distro := effectiveDistro
-	if distro == "" && consumer != nil {
-		distro = consumer.Distro
-	}
-
 	name := ref
 	if resolved := proj.ResolveProvidesForDistro(name, distro); resolved != "" {
 		name = resolved
 	}
-
 	u := proj.LookupUnit(distro, name)
-	if u == nil {
-		// Fall back across modules so a literal reference finds its
-		// container whichever distro registered it.
-		u = proj.AnyUnit(name)
-	}
 	return ContainerRef{Name: name, Unit: u}
 }
 
@@ -81,10 +66,10 @@ func ResolveContainer(proj *yoestar.Project, consumer *yoestar.Unit, ref, effect
 // A reference that resolves back to the consuming unit is included —
 // whether that is a self-edge to drop or a real image name to run is the
 // caller's call, and the two callers answer it differently.
-func ContainerRefsOf(proj *yoestar.Project, unit *yoestar.Unit, effectiveDistro string) []ContainerRef {
+func ContainerRefsOf(proj *yoestar.Project, unit *yoestar.Unit, effectiveDistro yoestar.Environment) []ContainerRef {
 	var out []ContainerRef
 	add := func(ref string) {
-		if r := ResolveContainer(proj, unit, ref, effectiveDistro); r.Name != "" {
+		if r := ResolveContainer(proj, ref, effectiveDistro); r.Name != "" {
 			out = append(out, r)
 		}
 	}

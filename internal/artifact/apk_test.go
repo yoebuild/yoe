@@ -24,6 +24,7 @@ func TestCreateAPK(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "output")
 
 	unit := &yoestar.Unit{
+		Environment: yoestar.AnyEnvironment,
 		Name:        "hello",
 		Version:     "1.0.0",
 		Description: "Hello world",
@@ -121,8 +122,9 @@ func TestCreateAPK_EmptyDestDir(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "output")
 
 	unit := &yoestar.Unit{
-		Name:    "empty",
-		Version: "1.0.0",
+		Environment: yoestar.AnyEnvironment,
+		Name:        "empty",
+		Version:     "1.0.0",
 	}
 
 	apkPath, err := CreateAPK(unit, destDir, "", outputDir, "x86_64", "", nil)
@@ -157,9 +159,10 @@ func TestCreateAPK_ServiceOnlyCompanion(t *testing.T) {
 	}
 
 	unit := &yoestar.Unit{
-		Name:     "docker-enable",
-		Version:  "1.0.0",
-		Services: []string{"docker"},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "docker-enable",
+		Version:     "1.0.0",
+		Services:    []string{"docker"},
 	}
 
 	apkPath, err := CreateAPK(unit, destDir, sysroot, outputDir, "x86_64", "", nil)
@@ -189,9 +192,10 @@ func TestCreateAPK_ServiceMissingInitScript(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "output")
 
 	unit := &yoestar.Unit{
-		Name:     "ghost-enable",
-		Version:  "1.0.0",
-		Services: []string{"ghost"},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "ghost-enable",
+		Version:     "1.0.0",
+		Services:    []string{"ghost"},
 	}
 
 	_, err := CreateAPK(unit, destDir, "", outputDir, "x86_64", "", nil)
@@ -225,6 +229,7 @@ func TestAPKHash(t *testing.T) {
 
 func TestGeneratePKGINFO(t *testing.T) {
 	unit := &yoestar.Unit{
+		Environment: yoestar.AnyEnvironment,
 		Name:        "test",
 		Version:     "2.0",
 		Description: "Test package",

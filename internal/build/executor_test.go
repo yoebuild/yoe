@@ -8,18 +8,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yoebuild/yoe/internal/resolve"
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 func TestDryRun(t *testing.T) {
 	proj := &yoestar.Project{
-		Name:          "test",
-		DefaultDistro: "alpine",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-			"zlib":    {Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
-			"openssh": {Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
-		}},
+		Name:               "test",
+		DefaultEnvironment: "alpine",
+		Catalog: startest.Named(map[string]*yoestar.Unit{
+			"zlib":    {Environment: yoestar.AnyEnvironment, Name: "zlib", Version: "1.3", Class: "unit", Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+			"openssh": {Environment: yoestar.AnyEnvironment, Name: "openssh", Version: "9.6", Class: "unit", Deps: []string{"zlib"}, Tasks: []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "make"}}}}},
+		}),
 	}
 
 	var buf bytes.Buffer
@@ -51,7 +51,7 @@ func TestIsBuildCached(t *testing.T) {
 	hash := "abc123def456"
 
 	arch := "x86_64"
-	distro := "alpine"
+	distro := yoestar.Environment("alpine")
 	buildDir := UnitBuildDir(dir, arch, name, distro)
 
 	if IsBuildCached(dir, arch, name, hash, distro) {
@@ -85,41 +85,6 @@ func TestIsBuildCached(t *testing.T) {
 	}
 }
 
-func TestFilterBuildOrder(t *testing.T) {
-	proj := &yoestar.Project{
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
-			"a": {Name: "a"},
-			"b": {Name: "b", Deps: []string{"a"}},
-			"c": {Name: "c", Deps: []string{"b"}},
-			"d": {Name: "d"},
-		}},
-	}
-
-	dag, _ := resolve.BuildDAG(proj, "")
-	order, _ := dag.TopologicalSort()
-
-	filtered, err := filterBuildOrder(dag, order, []string{"c"})
-	if err != nil {
-		t.Fatalf("filterBuildOrder: %v", err)
-	}
-
-	// c depends on b depends on a — should include all three but not d
-	if len(filtered) != 3 {
-		t.Errorf("got %d units, want 3 (a, b, c)", len(filtered))
-	}
-
-	has := make(map[string]bool)
-	for _, n := range filtered {
-		has[n] = true
-	}
-	if !has["a"] || !has["b"] || !has["c"] {
-		t.Errorf("filtered = %v, should contain a, b, c", filtered)
-	}
-	if has["d"] {
-		t.Error("filtered should not contain d")
-	}
-}
-
 func TestBuildUnits_WithDeps(t *testing.T) {
 	if os.Getenv("CI") != "" {
 		t.Skip("requires --privileged container with user namespace support")
@@ -142,10 +107,11 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 	projectDir := t.TempDir()
 
 	proj := &yoestar.Project{
-		Name:          "test",
-		DefaultDistro: "alpine",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
+		Name:               "test",
+		DefaultEnvironment: "alpine",
+		Catalog: startest.Named(map[string]*yoestar.Unit{
 			"hello": {
+				Environment:   yoestar.AnyEnvironment,
 				Name:          "hello",
 				Version:       "1.0",
 				Class:         "package",
@@ -153,7 +119,7 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 				ContainerArch: "target",
 				Tasks:         []yoestar.Task{{Name: "build", Steps: []yoestar.Step{{Command: "echo built > built.txt"}}}},
 			},
-		}},
+		}),
 	}
 
 	// Create source directory with a file (simulating prepared source)
@@ -179,7 +145,7 @@ func TestBuildUnits_WithDeps(t *testing.T) {
 		Arch:       "x86_64",
 	}
 
-	if err := BuildUnits(proj, []string{"hello"}, opts, &buf); err != nil {
+	if err := BuildUnits(proj, []yoestar.UnitKey{{Environment: "alpine", Name: "hello"}}, opts, &buf); err != nil {
 		t.Fatalf("BuildUnits: %v", err)
 	}
 
@@ -240,6 +206,7 @@ func TestBuildUnits_ParallelRespectsDAG(t *testing.T) {
 	units := map[string]*yoestar.Unit{}
 	for _, n := range names {
 		units[n] = &yoestar.Unit{
+			Environment:   yoestar.AnyEnvironment,
 			Name:          n,
 			Version:       "1.0",
 			Class:         "package",
@@ -258,8 +225,7 @@ func TestBuildUnits_ParallelRespectsDAG(t *testing.T) {
 		run(t, srcDir, "git", "commit", "-m", "upstream")
 		run(t, srcDir, "git", "tag", "yoe/pin")
 	}
-	proj := &yoestar.Project{Name: "test", DefaultDistro: "alpine"}
-	proj.SetFlatUnits(units)
+	proj := &yoestar.Project{Name: "test", DefaultEnvironment: "alpine", Catalog: startest.Named(units)}
 
 	var buf bytes.Buffer
 	opts := Options{ProjectDir: projectDir, Arch: "x86_64", Parallel: 3}

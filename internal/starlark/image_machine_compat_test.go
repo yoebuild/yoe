@@ -223,6 +223,11 @@ func TestImage_SupportedDistroResolvesAsBefore(t *testing.T) {
 // kernel(unit = ...) form asserts its kernel works on every distro, so
 // nothing is ever skipped for it — images of any distro resolve.
 func TestImage_FlatKernelUnitUnchanged(t *testing.T) {
+	// The image below names a distro no module provides, so declare its
+	// package format for this test; an undeclared distro is an error.
+	environmentProperties["otherdistro"] = environmentProperties["alpine"]
+	t.Cleanup(func() { delete(environmentProperties, "otherdistro") })
+
 	root := compatFixture{
 		kernel: `kernel(unit = "linux-board", provides = "linux", cmdline = "console=ttyS0")`,
 		images: map[string]string{
@@ -230,7 +235,7 @@ func TestImage_FlatKernelUnitUnchanged(t *testing.T) {
 			// A distro the machine never named. Under distro_unit this
 			// would be skipped; under the flat form it must resolve.
 			// ("otherdistro" rather than debian only to stay off the
-			// apt-family path, which seeds Debian's Essential set.)
+			// deb path, which seeds Debian's Essential set.)
 			"other.star": `image(name = "other-image", distro = "otherdistro", artifacts = ["busybox"])`,
 		},
 	}.write(t)
@@ -240,7 +245,7 @@ func TestImage_FlatKernelUnitUnchanged(t *testing.T) {
 		t.Fatalf("LoadProjectFromRoot: %v", err)
 	}
 	for _, tc := range []struct{ distro, name string }{{"alpine", "alp-image"}, {"otherdistro", "other-image"}} {
-		u := proj.LookupUnit(tc.distro, tc.name)
+		u := proj.LookupUnit(Environment(tc.distro), tc.name)
 		if u == nil {
 			t.Fatalf("%s not registered", tc.name)
 		}

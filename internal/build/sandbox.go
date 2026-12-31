@@ -12,6 +12,7 @@ import (
 	"github.com/yoebuild/yoe/internal/arch"
 	"github.com/yoebuild/yoe/internal/container"
 	"github.com/yoebuild/yoe/internal/resolve"
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 )
 
 // SandboxConfig defines the build sandbox for a unit build.
@@ -232,65 +233,68 @@ func StageSysroot(destDir, buildDir string) error {
 	return nil
 }
 
-// AssembleSysroot merges the sysroot-stage dirs of all transitive deps
-// into a unit's private sysroot. distro is the consuming image's
-// effective distro — it locates each dep's UnitBuildDir under
-// build/<distro>/. The DAG already expands a build-time dep's runtime
-// closure into additional build edges (per BuildDAG's
-// appendRuntimeClosureOfDeps), so split feed packages like Debian's
-// python3.11 → python3.11-minimal → libpython3.11-stdlib all appear
-// in TransitiveDeps without an extra runtime walk here.
+// AssembleSysroot merges the sysroot-stage dirs of a unit's dependencies
+// into its private sysroot. Each one is read from the build tree of the
+// distro its key names, under build/<distro>/.
+//
+// Sysroot dependencies are staged with everything they depend on in
+// turn. The graph already expands a build-time dep's runtime closure
+// into additional edges (appendRuntimeClosureOfDeps), so split feed
+// packages like Debian's python3.11 → python3.11-minimal →
+// libpython3.11-stdlib all appear in TransitiveDeps without an extra
+// runtime walk here.
 //
 // Each dep is looked up in its own scope directory: a machine-scoped dep
 // (an initramfs, say) lives under the machine name, not the arch.
-func AssembleSysroot(sysrootDir string, dag *resolve.DAG, unit string, projectDir string, arch, machine, distro string) error {
+func AssembleSysroot(sysrootDir string, dag *resolve.DAG, key yoestar.UnitKey, projectDir string, arch, machine string) error {
 	os.RemoveAll(sysrootDir)
 	if err := os.MkdirAll(sysrootDir, 0755); err != nil {
 		return err
 	}
-	for _, dep := range dag.TransitiveDeps(unit) {
-		scopeDir := arch
-		if node, ok := dag.Nodes[dep]; ok && node.Unit != nil {
-			scopeDir = ScopeDir(node.Unit, arch, machine)
+	node, ok := dag.Nodes[key]
+	if !ok {
+		return fmt.Errorf("assembling the sysroot of %s (%s): the unit is not in the build graph", key.Name, key.Environment)
+	}
+	stageDirOf := func(dep yoestar.UnitKey) string {
+		return filepath.Join(UnitBuildDir(projectDir, ScopeDir(dag.Nodes[dep].Unit, arch, machine), dep.Name, dep.Environment), "sysroot-stage")
+	}
+	merge := func(dep yoestar.UnitKey, stageDir string) error {
+		if err := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
+			// Fall back to regular copy
+			if err := exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
+				return fmt.Errorf("merging sysroot from %s (%s): %w", dep.Name, dep.Environment, err)
+			}
 		}
-		stageDir := filepath.Join(UnitBuildDir(projectDir, scopeDir, dep, distro), "sysroot-stage")
+		return nil
+	}
+	staged := map[yoestar.UnitKey]bool{}
+	for _, dep := range dag.TransitiveDeps(key) {
+		stageDir := stageDirOf(dep)
 		if _, err := os.Stat(stageDir); err != nil {
 			continue // dep has no staged output (e.g., image)
 		}
-		cmd := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/")
-		if err := cmd.Run(); err != nil {
-			// Fall back to regular copy
-			cmd = exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/")
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("merging sysroot from %s: %w", dep, err)
-			}
+		if err := merge(dep, stageDir); err != nil {
+			return err
 		}
+		staged[dep] = true
 	}
-	// Cross-distro dependencies: stage the named unit's own output from
-	// the other distro's build tree, and nothing it depends on, so no
-	// library or header from that distro's libc reaches this sysroot.
-	// The nested build ran before this unit was scheduled, so a missing
-	// stage directory means the target staged nothing — an error, since
-	// the consumer asked for its output.
-	if node, ok := dag.Nodes[unit]; ok {
-		for _, c := range node.Cross {
-			cdag, err := dag.CrossDAG(c.Distro)
-			if err != nil {
-				return fmt.Errorf("resolving %s from %s: %w", c.Unit, c.Distro, err)
-			}
-			cnode, ok := cdag.Nodes[c.Unit]
-			if !ok {
-				return fmt.Errorf("%s needs %s from %s, which has no unit of that name", unit, c.Unit, c.Distro)
-			}
-			stageDir := filepath.Join(UnitBuildDir(projectDir, ScopeDir(cnode.Unit, arch, machine), c.Unit, c.Distro), "sysroot-stage")
-			if _, err := os.Stat(stageDir); err != nil {
-				return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", unit, c.Unit, c.Distro, err)
-			}
-			if err := exec.Command("cp", "-al", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
-				if err := exec.Command("cp", "-a", stageDir+"/.", sysrootDir+"/").Run(); err != nil {
-					return fmt.Errorf("merging sysroot from %s (%s): %w", c.Unit, c.Distro, err)
-				}
-			}
+	// Output dependencies: stage the named unit's own output and nothing
+	// it depends on. For a unit of another distro that keeps that
+	// distro's libraries and headers out of this sysroot; for one of the
+	// same distro it keeps the unit's build tools out. The scheduler
+	// built the unit before this one, so a missing stage directory means
+	// it staged nothing — an error, since the consumer asked for its
+	// output.
+	for _, dep := range node.Outputs {
+		if staged[dep] {
+			continue
+		}
+		stageDir := stageDirOf(dep)
+		if _, err := os.Stat(stageDir); err != nil {
+			return fmt.Errorf("%s needs %s from %s, but that build staged no output: %w", key.Name, dep.Name, dep.Environment, err)
+		}
+		if err := merge(dep, stageDir); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -328,12 +332,36 @@ func Arch() string { return arch.Host() }
 //
 // An empty distro is a programmer error and panics. Every caller in
 // the build path knows the consuming distro — either from
-// opts.EffectiveDistro, proj.EffectiveDistro(), or
-// proj.EffectiveDistroForImage(name) — and must thread it through
+// opts.Environment, proj.EffectiveEnvironment(), or
+// a key from proj.ResolveTarget(name) — and must thread it through
 // rather than silently writing to a legacy distro-less directory.
-func UnitBuildDir(projectDir, scopeDir, unitName, distro string) string {
+func UnitBuildDir(projectDir, scopeDir, unitName string, distro yoestar.Environment) string {
 	if distro == "" {
 		panic("UnitBuildDir: distro must not be empty (R14a)")
 	}
-	return filepath.Join(projectDir, "build", distro, unitName+"."+scopeDir)
+	return filepath.Join(projectDir, "build", string(distro), unitName+"."+scopeDir)
+}
+
+// TargetBuildDir resolves a unit named on the command line to its key
+// and that key's build directory. The target is resolved the way a build
+// resolves it: "alpine:busybox" names the distro outright, an image name
+// follows the image's own distro, and any other bare name is the
+// project's effective distro. Commands that read or remove a unit's
+// build state go through here, so a qualified name reaches the named
+// distro's directory and nothing derives a distro on its own.
+func TargetBuildDir(proj *yoestar.Project, projectDir, arch, machine, target string) (yoestar.UnitKey, string, error) {
+	key, err := proj.ResolveTarget(target)
+	if err != nil {
+		return yoestar.UnitKey{}, "", err
+	}
+	return key, UnitBuildDir(projectDir, KeyScopeDir(proj, key, arch, machine), key.Name, key.Environment), nil
+}
+
+// KeyScopeDir returns the scope directory of the unit key names: the
+// arch for an arch-scoped unit, the machine for a machine-scoped one.
+func KeyScopeDir(proj *yoestar.Project, key yoestar.UnitKey, arch, machine string) string {
+	if u := proj.LookupUnit(key.Environment, key.Name); u != nil {
+		return ScopeDir(u, arch, machine)
+	}
+	return arch
 }

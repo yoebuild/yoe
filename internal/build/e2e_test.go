@@ -41,16 +41,16 @@ func TestE2E_DryRun(t *testing.T) {
 	}
 
 	// Should have units from module-core module
-	if proj.AnyUnit("busybox") == nil {
+	if len(proj.Definitions("busybox")) == 0 {
 		t.Error("expected busybox unit from module-core module")
 	}
-	if proj.AnyUnit("linux") == nil {
+	if len(proj.Definitions("linux")) == 0 {
 		t.Error("expected linux unit from module-core module")
 	}
-	if proj.AnyUnit("base-image") == nil {
+	if len(proj.Definitions("base-image")) == 0 {
 		t.Error("expected base-image from module-core module")
 	}
-	if proj.AnyUnit("syslinux") == nil {
+	if len(proj.Definitions("syslinux")) == 0 {
 		t.Error("expected syslinux unit from module-core module")
 	}
 
@@ -104,9 +104,9 @@ func TestE2E_DistroArtifactsConsolidatedImage(t *testing.T) {
 	// exists only in that distro's view. Resolve against whichever distro this
 	// project's config selects, rather than hardcoding one — keeps the test
 	// robust to a developer's local.star override.
-	effective := proj.DefaultDistroOverride
+	effective := proj.DefaultEnvironmentOverride
 	if effective == "" {
-		effective = proj.DefaultDistro
+		effective = proj.DefaultEnvironment
 	}
 	img := proj.LookupUnit(effective, "ssh-image")
 	if img == nil {
@@ -171,7 +171,7 @@ func TestE2E_CodenameResolvesWithVendorFeed(t *testing.T) {
 	// under more than one suite, or this test proves nothing.
 	suites := map[string]bool{}
 	for _, sm := range proj.SyntheticModules {
-		if sm != nil && sm.Distro == "debian" && sm.Suite != "" {
+		if sm != nil && sm.Environment == "debian" && sm.Suite != "" {
 			suites[sm.Suite] = true
 		}
 	}

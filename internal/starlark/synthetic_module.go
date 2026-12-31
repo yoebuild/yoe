@@ -60,7 +60,7 @@ type SyntheticModule struct {
 	// Distro tag stamped on the feed's materialized units;
 	// CodenameForDistro uses it to pick this feed's codename for a
 	// given distro's build.
-	Distro string
+	Environment Environment
 
 	// Release is the upstream release identifier when the feed declares
 	// one as something other than an apt codename — alpine_feed's
@@ -70,11 +70,10 @@ type SyntheticModule struct {
 	// /etc/os-release.
 	Release string
 
-	// Priority is the resolver-priority index of this synthetic module.
-	// Synthetic modules rank below every non-feed module per R5; the
-	// loader assigns each registered synthetic an index that is
-	// guaranteed lower than any real module's index under the current
-	// "higher index wins" convention.
+	// Priority is the resolver-priority index of this synthetic module,
+	// assigned when it is registered. Synthetic modules rank below every
+	// non-feed module: real modules use 1..N, the first registered feed
+	// gets 0, and each later feed a lower value.
 	Priority int
 
 	// Lookup materializes a *Unit for name when the resolver references
@@ -114,24 +113,14 @@ func (e *Engine) RegisterSyntheticModule(sm *SyntheticModule) error {
 	if sm.Lookup == nil || sm.Names == nil {
 		return errSyntheticModuleMissingCallbacks
 	}
-	for _, existing := range e.syntheticModules {
-		if existing.Name == sm.Name {
-			return &duplicateSyntheticModuleError{Name: sm.Name}
-		}
-	}
-	e.syntheticModules = append(e.syntheticModules, sm)
-	return nil
+	return e.catalog.addSynthetic(sm)
 }
 
 // SyntheticModules returns the registered synthetic modules in
 // registration order. The loader uses this after evaluating MODULE.star
 // files to assign Priority values and attach the list to the project.
 func (e *Engine) SyntheticModules() []*SyntheticModule {
-	// Return a copy so callers iterating during further evaluation
-	// don't race with concurrent registrations.
-	out := make([]*SyntheticModule, len(e.syntheticModules))
-	copy(out, e.syntheticModules)
-	return out
+	return e.catalog.Synthetic()
 }
 
 // Error sentinels — exported via the dedicated types below so callers can

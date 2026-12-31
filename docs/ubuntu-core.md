@@ -192,7 +192,7 @@ is usually the better match.
 `[yoe]` does not reimplement `dpkg` to build a Debian rootfs — it shells out to
 [`mmdebstrap`](https://gitlab.mister-muffin.de/josch/mmdebstrap), which drives
 apt and dpkg in a single pass. The image assembler picks the rootfs builder by
-distro family: `_is_apt_distro(effective_distro)` selects
+the distro's package format: `package_format(effective_distro) == "deb"` selects
 `_assemble_debian_rootfs()` (mmdebstrap) over `_assemble_rootfs()` (apk), and
 `_create_disk_image_debian()` over `_create_disk_image()`
 (`modules/module-core/classes/image.star`).

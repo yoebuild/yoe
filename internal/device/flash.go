@@ -21,13 +21,12 @@ func Flash(proj *yoestar.Project, unitName, devicePath, projectDir string, dryRu
 		return fmt.Errorf("flash currently supports Linux only")
 	}
 
-	// Flash reads the image's class to validate the request, then
-	// drives device-level I/O. AnyUnit suffices: an image registered
-	// under any module identifies as an image regardless of distro.
-	unit := proj.AnyUnit(unitName)
-	if unit == nil {
-		return fmt.Errorf("unit %q not found", unitName)
+	key, err := proj.ResolveTarget(unitName)
+	if err != nil {
+		return err
 	}
+	distro, unitName := key.Environment, key.Name
+	unit := proj.LookupUnit(distro, unitName)
 	if unit.Class != "image" {
 		return fmt.Errorf("unit %q is not an image (class=%q)", unitName, unit.Class)
 	}
@@ -37,10 +36,6 @@ func Flash(proj *yoestar.Project, unitName, devicePath, projectDir string, dryRu
 		return fmt.Errorf("default machine %q not found", proj.Defaults.Machine)
 	}
 
-	distro, err := proj.EffectiveDistroForImage(unitName)
-	if err != nil {
-		return fmt.Errorf("resolving distro for %q: %w", unitName, err)
-	}
 	imgPath := findImage(projectDir, machine.Name, unitName, distro)
 	if imgPath == "" {
 		return fmt.Errorf("no built image found for %q on machine %q — run yoe build %s first", unitName, machine.Name, unitName)
@@ -155,8 +150,8 @@ func newCLIProgress(w io.Writer) func(written, total int64) {
 	}
 }
 
-func findImage(projectDir, scopeDir, unitName, distro string) string {
-	dir := filepath.Join(projectDir, "build", distro, unitName+"."+scopeDir, "destdir")
+func findImage(projectDir, scopeDir, unitName string, distro yoestar.Environment) string {
+	dir := filepath.Join(projectDir, "build", string(distro), unitName+"."+scopeDir, "destdir")
 	imgPath := filepath.Join(dir, unitName+".img")
 	if _, err := os.Stat(imgPath); err == nil {
 		return imgPath

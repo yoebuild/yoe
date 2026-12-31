@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 func TestRepoDir_IncludesProjectName(t *testing.T) {
@@ -45,11 +46,11 @@ func TestCleanDebPool_DropsPackagesNoUnitProduces(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	proj := &yoestar.Project{UnitsByModule: map[string]map[string]*yoestar.Unit{
-		"ubuntu.main": {"bash": {Name: "bash", Version: "5.3-3ubuntu1", PassthroughDeb: "bash_5.3-3ubuntu1_amd64.deb"}},
-		"core":        {"simpleiot": {Name: "simpleiot", Version: "0.37.0"}},
-		"alpine.main": {"less": {Name: "less", Version: "710", PassthroughAPK: "less-710-r0.apk"}},
-	}}
+	proj := &yoestar.Project{Catalog: startest.ByModule(map[string]map[string]*yoestar.Unit{
+		"ubuntu.main": {"bash": {Environment: yoestar.AnyEnvironment, Name: "bash", Version: "5.3-3ubuntu1", PassthroughDeb: "bash_5.3-3ubuntu1_amd64.deb"}},
+		"core":        {"simpleiot": {Environment: yoestar.AnyEnvironment, Name: "simpleiot", Version: "0.37.0"}},
+		"alpine.main": {"less": {Environment: yoestar.AnyEnvironment, Name: "less", Version: "710", PassthroughAPK: "less-710-r0.apk"}},
+	})}
 
 	keep, err := KeepSet(proj)
 	if err != nil {

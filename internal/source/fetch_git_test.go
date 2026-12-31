@@ -31,7 +31,7 @@ func gitSource(t *testing.T) string {
 func fetchTagged(t *testing.T, src, tag string) (string, string, error) {
 	t.Helper()
 	var log strings.Builder
-	p, err := Fetch(&yoestar.Unit{Name: "t", Source: src, Tag: tag}, nil, &log)
+	p, err := Fetch(&yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "t", Source: src, Tag: tag}, nil, &log)
 	return p, log.String(), err
 }
 
@@ -122,7 +122,7 @@ func TestPrepareGitCommitPin(t *testing.T) {
 	bare := filepath.Join(t.TempDir(), "upstream.git")
 	run(t, work, "git", "clone", "-q", "--bare", work, bare)
 
-	unit := &yoestar.Unit{Name: "t", Version: "1", Source: bare, Tag: pin}
+	unit := &yoestar.Unit{Environment: yoestar.AnyEnvironment, Name: "t", Version: "1", Source: bare, Tag: pin}
 	var log strings.Builder
 	srcDir, err := Prepare(projectDir, "x86_64", "alpine", unit, "", nil, &log)
 	if err != nil {

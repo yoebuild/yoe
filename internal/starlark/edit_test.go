@@ -189,7 +189,7 @@ func TestRewriteUnitField_ParsesAfterRewrite(t *testing.T) {
 	if err := eng.ExecString(path, string(src)); err != nil {
 		t.Fatalf("rewritten .star failed to parse: %v\n%s", err, src)
 	}
-	r := eng.Units()["foo"]
+	r := eng.testUnits()["foo"]
 	if r == nil {
 		t.Fatal("unit 'foo' not registered after parse")
 	}

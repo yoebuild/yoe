@@ -7,7 +7,7 @@ import (
 
 func TestValidatePreferModules_KnownNamePasses(t *testing.T) {
 	proj := &Project{
-		PreferModules: map[string]map[string]string{
+		PreferModules: map[Environment]map[string]string{
 			"alpine": {"xz": "alpine"},
 		},
 		ResolvedModules: []ResolvedModule{
@@ -22,7 +22,7 @@ func TestValidatePreferModules_KnownNamePasses(t *testing.T) {
 
 func TestValidatePreferModules_SyntheticNamePasses(t *testing.T) {
 	proj := &Project{
-		PreferModules: map[string]map[string]string{
+		PreferModules: map[Environment]map[string]string{
 			"alpine": {"openssh": "alpine.main"},
 		},
 		SyntheticModules: []*SyntheticModule{
@@ -45,7 +45,7 @@ func TestValidatePreferModules_UnknownSuggestsQualifiedFeed(t *testing.T) {
 			{Name: "alpine.main"},
 			{Name: "alpine.community"},
 		},
-		PreferModules: map[string]map[string]string{
+		PreferModules: map[Environment]map[string]string{
 			"alpine": {"xz": "alpine"},
 		},
 	}
@@ -67,7 +67,7 @@ func TestValidatePreferModules_UnknownSuggestsQualifiedFeed(t *testing.T) {
 
 func TestValidatePreferModules_UnknownNoCandidates(t *testing.T) {
 	proj := &Project{
-		PreferModules: map[string]map[string]string{
+		PreferModules: map[Environment]map[string]string{
 			"alpine": {"foo": "completely-unrelated"},
 		},
 		ResolvedModules:  []ResolvedModule{{Name: "module-core"}},

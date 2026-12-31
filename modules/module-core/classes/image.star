@@ -51,14 +51,11 @@ _DEBIAN_ESSENTIAL = [
     "util-linux",
 ]
 
-# Distros that use the apt/dpkg/glibc backend (mmdebstrap rootfs
-# assembly, .deb packaging). Ubuntu rides Debian's machinery, so both
-# resolve the same Essential base and assembly path; only the feed,
-# suite, and mirror differ. Mirrors yoestar.IsAptFamily on the Go side.
-_APT_DISTROS = ["debian", "ubuntu"]
-
-def _is_apt_distro(d):
-    return d in _APT_DISTROS
+# How an image is assembled follows the package format its distro
+# declares, read through package_format(): "deb" is the apt/dpkg/glibc
+# backend (mmdebstrap rootfs assembly), which Debian and Ubuntu share,
+# and "apk" is the Alpine one. The feed, suite, and mirror are what
+# differ between distros of one format.
 
 def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", locale="",
           partitions=[], scope="machine",
@@ -95,7 +92,7 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
         hostname = ctx.machine
 
     # Effective-distro cascade: image's own distro -> local override ->
-    # project default -> error. Matches Project.EffectiveDistroForImage
+    # project default -> error. Matches Project.ResolveTarget
     # on the Go side. resolve_closure() requires the effective distro so
     # the R21a per-unit visibility filter can drop tagged units that
     # don't match this image's distro.
@@ -188,7 +185,10 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
     distro_packages = getattr(ctx.machine_config, "distro_packages", None)
     if distro_packages != None:
         all_artifacts = all_artifacts + list(distro_packages.get(effective_distro, []))
-    if _is_apt_distro(effective_distro):
+    pkg_format = package_format(effective_distro)
+    if pkg_format not in ("apk", "deb"):
+        fail("image %s: distro %s has package format %s, which no image can be assembled from" % (name, effective_distro, pkg_format))
+    if pkg_format == "deb":
         all_artifacts = all_artifacts + _DEBIAN_ESSENTIAL
 
     # Resolve provides (e.g., "linux" → "linux-rpi4"). kernel_unit was
@@ -226,7 +226,7 @@ def image(name, artifacts=[], distro_artifacts={}, hostname=None, timezone="", l
     # then run dpkg --configure -a in the glibc toolchain container.
     # The disk image is built the same way for both; the few places the
     # bootloader files differ are choices inside _create_disk_image.
-    apt = _is_apt_distro(effective_distro)
+    apt = pkg_format == "deb"
     if apt:
         rootfs_fn = lambda: _assemble_debian_rootfs(resolved, hostname, timezone, locale)
     else:

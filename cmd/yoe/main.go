@@ -364,24 +364,12 @@ func cmdBuild(args []string) {
 		Machine:    resolvedMachine,
 	}
 
-	// Derive the consuming distro from the requested target. When the
-	// user names an image, use that image's effective distro so the
-	// per-distro view picks the right variants for cross-distro
-	// same-name collisions. When the user names a non-image unit (or
-	// no name — build everything), fall back to the project default.
-	//
-	// AnyUnit rather than a lookup in the default distro's view: an image
-	// may be registered under a non-default distro (debian.dev-image in a
-	// project whose default is alpine), and naming it should still select
-	// its own distro.
-	for _, n := range units {
-		if u := proj.AnyUnit(n); u == nil || u.Class != "image" {
-			continue
-		}
-		if d, err := proj.EffectiveDistroForImage(n); err == nil {
-			opts.EffectiveDistro = d
-			break
-		}
+	// Decide once which distro each target builds for. No code below
+	// this point chooses one.
+	keys, err := proj.ResolveTargets(units)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 
 	// Parallelism precedence: -j flag > local.star parallel_builds >
@@ -399,7 +387,7 @@ func cmdBuild(args []string) {
 		})
 	}
 
-	if err := build.BuildUnits(proj, units, opts, os.Stdout); err != nil {
+	if err := build.BuildUnits(proj, keys, opts, os.Stdout); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -608,7 +596,21 @@ func cmdClean(args []string) {
 		dir = "."
 	}
 
-	if err := yoe.RunClean(dir, build.Arch(), *all, *force, fs.Args()); err != nil {
+	// Named units are resolved against the project, so a qualified name
+	// (alpine:busybox) cleans that distro's build and a bare name cleans
+	// the one `yoe build` would write. Cleaning everything needs no
+	// project, and so still works when the project does not load.
+	var keys []yoestar.UnitKey
+	if fs.NArg() > 0 {
+		proj, _, _, err := loadProjectForTargets(dir)
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		if keys, err = proj.ResolveTargets(fs.Args()); err != nil {
+			fail("Error: %v", err)
+		}
+	}
+	if err := yoe.RunClean(dir, *all, *force, keys); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -708,7 +710,7 @@ func loadProjectWithMachineDistro(machineName, distroOverride string) *yoestar.P
 		opts = append(opts, yoestar.WithMachine(machineName))
 	}
 	if distroOverride != "" {
-		opts = append(opts, yoestar.WithDistroOverride(distroOverride))
+		opts = append(opts, yoestar.WithDistroOverride(yoestar.Environment(distroOverride)))
 	}
 	proj, err := yoestar.LoadProject(dir, opts...)
 	if err != nil {
@@ -718,7 +720,7 @@ func loadProjectWithMachineDistro(machineName, distroOverride string) *yoestar.P
 	// check here is only to say so when the name has gone stale, which
 	// the loader stays quiet about so a TUI reload never writes over
 	// the screen.
-	if ov.Image != "" && proj.AnyUnit(ov.Image) == nil {
+	if ov.Image != "" && len(proj.Definitions(ov.Image)) == 0 {
 		fmt.Fprintf(os.Stderr, "Warning: local.star image %q not found in project; ignoring\n", ov.Image)
 	}
 	return proj
@@ -777,9 +779,52 @@ func readOverrides() yoestar.LocalOverrides {
 // log, and loading the project without projectLoadOpts() crashed with
 // "undefined: alpine_feed" on any project whose modules declare a feed.
 func unitBuildDirForCWD(dir, unitName string) (string, error) {
+	t, err := resolveUnitForCWD(dir, unitName)
+	if err != nil {
+		return "", err
+	}
+	return t.buildDir, nil
+}
+
+// unitTarget is a unit named on the command line, resolved against the
+// project: its key, the scope directory it builds in, and its build
+// directory.
+type unitTarget struct {
+	proj     *yoestar.Project
+	key      yoestar.UnitKey
+	scopeDir string
+	buildDir string
+}
+
+// resolveUnitForCWD loads the project in dir and resolves a command-line
+// target against it. The target may be qualified ("alpine:busybox"); a
+// bare name follows an image's own distro, or the project's effective
+// distro for anything else. Every subcommand that acts on one unit's
+// build directory resolves it here, so they all agree with `yoe build`
+// about which directory a name means.
+func resolveUnitForCWD(dir, target string) (unitTarget, error) {
+	proj, arch, machine, err := loadProjectForTargets(dir)
+	if err != nil {
+		return unitTarget{}, err
+	}
+	key, buildDir, err := build.TargetBuildDir(proj, dir, arch, machine, target)
+	if err != nil {
+		return unitTarget{}, err
+	}
+	return unitTarget{
+		proj:     proj,
+		key:      key,
+		scopeDir: build.KeyScopeDir(proj, key, arch, machine),
+		buildDir: buildDir,
+	}, nil
+}
+
+// loadProjectForTargets loads the project in dir the way `yoe build`
+// does — honoring the developer's local.star machine and distro
+// overrides — and returns it with the target arch and machine, which is
+// what resolving a unit's build directory needs.
+func loadProjectForTargets(dir string) (*yoestar.Project, string, string, error) {
 	opts := projectLoadOpts()
-	// Honor the developer's local.star machine/distro override so we navigate
-	// the same build/<distro>/<name>.<scope>/ subtree `yoe build` wrote to.
 	ov := readOverrides()
 	machine := ov.Machine
 	if machine != "" {
@@ -787,31 +832,19 @@ func unitBuildDirForCWD(dir, unitName string) (string, error) {
 	}
 	proj, err := yoestar.LoadProject(dir, opts...)
 	if err != nil {
-		return "", fmt.Errorf("loading project to resolve distro: %w", err)
+		return nil, "", "", fmt.Errorf("loading project to resolve distro: %w", err)
 	}
-	if ov.DefaultDistroOverride != "" {
-		proj.DefaultDistroOverride = ov.DefaultDistroOverride
+	if ov.DefaultEnvironmentOverride != "" {
+		proj.DefaultEnvironmentOverride = ov.DefaultEnvironmentOverride
 	}
 	if machine == "" {
 		machine = proj.Defaults.Machine
 	}
 	arch, err := resolveTargetArch(proj, machine)
 	if err != nil {
-		return "", err
+		return nil, "", "", err
 	}
-	// An image may pin its own distro; fall back to the project-level
-	// effective distro for non-image units.
-	distro, err := proj.EffectiveDistroForImage(unitName)
-	if err != nil {
-		if distro, err = proj.EffectiveDistro(); err != nil {
-			return "", err
-		}
-	}
-	scopeDir := arch
-	if u := proj.LookupUnit(distro, unitName); u != nil {
-		scopeDir = build.ScopeDir(u, arch, machine)
-	}
-	return build.UnitBuildDir(dir, scopeDir, unitName, distro), nil
+	return proj, arch, machine, nil
 }
 
 func defaultArch(proj *yoestar.Project) string {
@@ -831,16 +864,15 @@ func cmdDesc(args []string) {
 	}
 	proj := loadProject()
 	arch := defaultArch(proj)
-	distro, err := proj.EffectiveDistro()
+	key, err := proj.ResolveTarget(args[0])
 	if err != nil {
-		fail("Error: resolving effective distro: %v", err)
+		fail("Error: %v", err)
 	}
 	dir := projectDir()
 	machine := proj.Defaults.Machine
-	if err := resolve.Describe(os.Stdout, proj, args[0], resolve.DescribeOptions{
+	if err := resolve.Describe(os.Stdout, proj, key, resolve.DescribeOptions{
 		Arch:      arch,
 		Machine:   machine,
-		Distro:    distro,
 		SrcInputs: build.SrcInputsFn(dir, arch, machine),
 	}); err != nil {
 		fail("Error: %v", err)
@@ -857,7 +889,11 @@ func cmdRefs(args []string) {
 	}
 
 	proj := loadProject()
-	if err := resolve.Refs(os.Stdout, proj, fs.Arg(0), *direct); err != nil {
+	key, err := proj.ResolveTarget(fs.Arg(0))
+	if err != nil {
+		fail("Error: %v", err)
+	}
+	if err := resolve.Refs(os.Stdout, proj, key, *direct); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -867,10 +903,20 @@ func cmdGraph(args []string) {
 	format := fs.String("format", "text", "output format (text, dot)")
 	fs.Parse(args)
 
-	filter := fs.Arg(0)
-
 	proj := loadProject()
-	if err := resolve.Graph(os.Stdout, proj, *format, filter); err != nil {
+	env, err := proj.EffectiveEnvironment()
+	if err != nil {
+		fail("Error: resolving effective distro: %v", err)
+	}
+	var filter *yoestar.UnitKey
+	if fs.NArg() > 0 {
+		key, err := proj.ResolveTarget(fs.Arg(0))
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		filter = &key
+	}
+	if err := resolve.Graph(os.Stdout, proj, env, *format, filter); err != nil {
 		fail("Error: %v", err)
 	}
 }
@@ -890,14 +936,22 @@ func cmdDev(args []string) {
 		if len(args) < 2 {
 			fail("Usage: %s dev extract <unit>", os.Args[0])
 		}
-		if err := yoe.DevExtract(loadProject(), dir, args[1], os.Stdout); err != nil {
+		t, err := resolveUnitForCWD(dir, args[1])
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		if err := yoe.DevExtract(t.proj, dir, t.scopeDir, t.key, os.Stdout); err != nil {
 			fail("Error: %v", err)
 		}
 	case "diff":
 		if len(args) < 2 {
 			fail("Usage: %s dev diff <unit>", os.Args[0])
 		}
-		if err := yoe.DevDiff(dir, args[1], os.Stdout); err != nil {
+		t, err := resolveUnitForCWD(dir, args[1])
+		if err != nil {
+			fail("Error: %v", err)
+		}
+		if err := yoe.DevDiff(dir, t.scopeDir, t.key, os.Stdout); err != nil {
 			fail("Error: %v", err)
 		}
 	case "status":
@@ -1262,7 +1316,7 @@ func cmdRepo(args []string) {
 	// subtree at repo/<project>/<distro>/. Use the project's
 	// effective distro; cross-distro queries would walk each distro
 	// subtree separately.
-	distro, err := proj.EffectiveDistro()
+	distro, err := proj.EffectiveEnvironment()
 	if err != nil {
 		fail("Error: %v", err)
 	}
@@ -1315,7 +1369,7 @@ func cmdRepo(args []string) {
 		}
 		for _, d := range distroDirs {
 			fmt.Printf("== %s\n", d)
-			if err := repo.Clean(keep, repo.RepoDistroDir(proj, projectDir(), d), signer, os.Stdout); err != nil {
+			if err := repo.Clean(keep, repo.RepoDistroDir(proj, projectDir(), yoestar.Environment(d)), signer, os.Stdout); err != nil {
 				fail("Error: %v", err)
 			}
 		}

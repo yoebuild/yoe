@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestEffectiveDistroForImage_Cascade(t *testing.T) {
+func TestResolveTarget_ImageCascade(t *testing.T) {
 	cases := []struct {
 		name            string
 		imageDistro     string
@@ -33,19 +33,19 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 		{
 			name:            "no distro anywhere is an error",
 			wantErr:         true,
-			wantErrContains: "no distro",
+			wantErrContains: "no defaults.distro",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			p := &Project{
-				DefaultDistro:         tc.projectDistro,
-				DefaultDistroOverride: tc.overrideDistro,
-				UnitsByModule: map[string]map[string]*Unit{"": {
-					"img": {Name: "img", Class: "image", Distro: tc.imageDistro},
-				}},
+				DefaultEnvironment:         Environment(tc.projectDistro),
+				DefaultEnvironmentOverride: Environment(tc.overrideDistro),
+				Catalog: moduleCatalog(map[string]map[string]*Unit{"": {
+					"img": {Name: "img", Class: "image", Environment: TagEnvironment(tc.imageDistro)},
+				}}),
 			}
-			got, err := p.EffectiveDistroForImage("img")
+			got, err := targetEnvironment(p, "img")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("expected error; got distro %q", got)
@@ -58,51 +58,50 @@ func TestEffectiveDistroForImage_Cascade(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			if got != tc.wantDistro {
+			if string(got) != tc.wantDistro {
 				t.Errorf("got %q, want %q", got, tc.wantDistro)
 			}
 		})
 	}
 }
 
-func TestEffectiveDistroForImage_NotAnImage(t *testing.T) {
+func TestResolveTarget_ImageNotAnImage(t *testing.T) {
 	p := &Project{
-		UnitsByModule: map[string]map[string]*Unit{"": {
-			"foo": {Name: "foo", Class: "unit"},
-		}},
+		Catalog: moduleCatalog(map[string]map[string]*Unit{"": {
+			"foo": {Environment: AnyEnvironment, Name: "foo", Class: "unit"},
+		}}),
 	}
-	if _, err := p.EffectiveDistroForImage("foo"); err == nil {
+	if _, err := targetEnvironment(p, "foo"); err == nil {
 		t.Fatal("expected error for non-image unit")
 	}
 }
 
-func TestEffectiveDistroForImage_Missing(t *testing.T) {
-	p := &Project{UnitsByModule: map[string]map[string]*Unit{"": {}}}
-	if _, err := p.EffectiveDistroForImage("absent"); err == nil {
+func TestResolveTarget_ImageMissing(t *testing.T) {
+	p := &Project{Catalog: moduleCatalog(map[string]map[string]*Unit{"": {}})}
+	if _, err := targetEnvironment(p, "absent"); err == nil {
 		t.Fatal("expected error for missing image")
 	}
 }
 
-// TestEffectiveDistroForImage_PrefersProjectDistroVariant: when two
+// TestResolveTarget_ImagePrefersProjectDistroVariant: when two
 // modules ship same-named images, the variant matching the project's
 // effective distro wins over module priority. Without this, an alpine
 // project with module-debian also loaded would resolve `dev-image` to
 // debian.dev-image (higher module index) and `yoe build dev-image`
 // would silently build the wrong backend.
-func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
+func TestResolveTarget_ImagePrefersProjectDistroVariant(t *testing.T) {
 	p := &Project{
-		DefaultDistro: "alpine",
-		UnitsByModule: map[string]map[string]*Unit{
+		DefaultEnvironment: "alpine",
+		Catalog: moduleCatalog(map[string]map[string]*Unit{
 			"alpine.main": {
-				"dev-image": {Name: "dev-image", Class: "image", Distro: "alpine", Module: "alpine.main", ModuleIndex: 1},
+				"dev-image": {Name: "dev-image", Class: "image", Environment: "alpine", Module: "alpine.main", ModuleIndex: 1},
 			},
 			"debian.main": {
-				"dev-image": {Name: "dev-image", Class: "image", Distro: "debian", Module: "debian.main", ModuleIndex: 2},
+				"dev-image": {Name: "dev-image", Class: "image", Environment: "debian", Module: "debian.main", ModuleIndex: 2},
 			},
-		},
+		}),
 	}
-	p.DistroViews = buildDistroViews(p)
-	got, err := p.EffectiveDistroForImage("dev-image")
+	got, err := targetEnvironment(p, "dev-image")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -112,8 +111,8 @@ func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 
 	// Override flips it: debian project with same modules now picks
 	// debian.dev-image even though module-alpine still ships its own.
-	p.DefaultDistroOverride = "debian"
-	got, err = p.EffectiveDistroForImage("dev-image")
+	p.DefaultEnvironmentOverride = "debian"
+	got, err = targetEnvironment(p, "dev-image")
 	if err != nil {
 		t.Fatalf("unexpected error after override: %v", err)
 	}
@@ -122,26 +121,107 @@ func TestEffectiveDistroForImage_PrefersProjectDistroVariant(t *testing.T) {
 	}
 }
 
-// TestEffectiveDistroForImage_CrossDistroFallback: a project default
+// TestResolveTarget_ImageCrossDistroFallback: a project default
 // of "alpine" with no alpine variant of the named image (only debian
-// ships it) falls back to AnyUnit's pick. The user named a
+// ships it) falls back to the highest-priority image of that name. The user named a
 // debian-only image deliberately; the cascade should land on its
 // distro instead of erroring.
-func TestEffectiveDistroForImage_CrossDistroFallback(t *testing.T) {
+func TestResolveTarget_ImageCrossDistroFallback(t *testing.T) {
 	p := &Project{
-		DefaultDistro: "alpine",
-		UnitsByModule: map[string]map[string]*Unit{
+		DefaultEnvironment: "alpine",
+		Catalog: moduleCatalog(map[string]map[string]*Unit{
 			"debian.main": {
-				"debian-only-image": {Name: "debian-only-image", Class: "image", Distro: "debian", Module: "debian.main", ModuleIndex: 2},
+				"debian-only-image": {Name: "debian-only-image", Class: "image", Environment: "debian", Module: "debian.main", ModuleIndex: 2},
 			},
-		},
+		}),
 	}
-	p.DistroViews = buildDistroViews(p)
-	got, err := p.EffectiveDistroForImage("debian-only-image")
+	got, err := targetEnvironment(p, "debian-only-image")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got != "debian" {
-		t.Errorf("cross-distro image should resolve via AnyUnit fallback; got %q", got)
+		t.Errorf("cross-distro image should resolve to its own distro; got %q", got)
+	}
+}
+
+// targetEnvironment is the distro ResolveTarget decides for a bare name.
+func targetEnvironment(p *Project, name string) (Environment, error) {
+	k, err := p.ResolveTarget(name)
+	return k.Environment, err
+}
+
+func targetTestProject() *Project {
+	p := &Project{
+		DefaultEnvironment: "debian",
+		Catalog: moduleCatalog(map[string]map[string]*Unit{
+			"core": {
+				"busybox":       {Name: "busybox", Class: "unit", Environment: AnyEnvironment, Module: "core", ModuleIndex: 3},
+				"yoe-initramfs": {Name: "yoe-initramfs", Class: "unit", Environment: "alpine", Module: "core", ModuleIndex: 3},
+				"edge-image":    {Name: "edge-image", Class: "image", Environment: "alpine", Module: "core", ModuleIndex: 3},
+				"dev-image":     {Name: "dev-image", Class: "image", Environment: AnyEnvironment, Module: "core", ModuleIndex: 3},
+			},
+		}),
+	}
+	return p
+}
+
+func TestResolveTarget(t *testing.T) {
+	p := targetTestProject()
+	cases := []struct {
+		arg  string
+		want UnitKey
+	}{
+		{"busybox", UnitKey{"debian", "busybox"}},
+		{"alpine:busybox", UnitKey{"alpine", "busybox"}},
+		{"alpine:yoe-initramfs", UnitKey{"alpine", "yoe-initramfs"}},
+		{"edge-image", UnitKey{"alpine", "edge-image"}},
+		{"dev-image", UnitKey{"debian", "dev-image"}},
+		{"alpine:dev-image", UnitKey{"alpine", "dev-image"}},
+	}
+	for _, tc := range cases {
+		got, err := p.ResolveTarget(tc.arg)
+		if err != nil {
+			t.Errorf("ResolveTarget(%q): %v", tc.arg, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ResolveTarget(%q) = %v, want %v", tc.arg, got, tc.want)
+		}
+	}
+}
+
+// A bare name is looked up only in the distro it resolves to; the error
+// names the qualified form when another distro has the unit.
+func TestResolveTarget_NotFoundNamesQualifiedForm(t *testing.T) {
+	p := targetTestProject()
+	_, err := p.ResolveTarget("yoe-initramfs")
+	if err == nil {
+		t.Fatal("expected an error: yoe-initramfs is an Alpine unit and the project builds for Debian")
+	}
+	if !strings.Contains(err.Error(), "alpine:yoe-initramfs") {
+		t.Errorf("error should name alpine:yoe-initramfs; got %q", err)
+	}
+	if _, err := p.ResolveTarget("absent"); err == nil || strings.Contains(err.Error(), ":absent") {
+		t.Errorf("a name no distro has should fail without a suggestion; got %v", err)
+	}
+	if _, err := p.ResolveTarget("any:busybox"); err == nil {
+		t.Error("\"any\" is not a distro a target can name")
+	}
+}
+
+// Targets resolve one by one, so a command can name targets that build
+// for different distros.
+func TestResolveTargets_SeveralDistros(t *testing.T) {
+	p := targetTestProject()
+	keys, err := p.ResolveTargets([]string{"edge-image", "dev-image", "alpine:busybox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[Environment]bool{}
+	for _, k := range keys {
+		seen[k.Environment] = true
+	}
+	if len(keys) != 3 || len(seen) < 2 {
+		t.Errorf("want three targets across more than one distro, got %v", keys)
 	}
 }

@@ -121,7 +121,7 @@ unit(
 	if err := eng.ExecString("units/openssh.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	units := eng.Units()
+	units := eng.testUnits()
 	r, ok := units["openssh"]
 	if !ok {
 		t.Fatal("unit 'openssh' not found")
@@ -164,7 +164,7 @@ unit(
 	if err := eng.ExecString("units/zlib.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	r := eng.Units()["zlib"]
+	r := eng.testUnits()["zlib"]
 	if r.Class != "unit" {
 		t.Errorf("Class = %q, want %q", r.Class, "unit")
 	}
@@ -197,7 +197,7 @@ unit(
 	if err := eng.ExecString("units/myapp.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	r := eng.Units()["myapp"]
+	r := eng.testUnits()["myapp"]
 	if r.Class != "unit" {
 		t.Errorf("Class = %q, want %q", r.Class, "unit")
 	}
@@ -230,7 +230,7 @@ image(
 	if err := eng.ExecString("units/base-image.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	units := eng.Units()
+	units := eng.testUnits()
 	r, ok := units["base-image"]
 	if !ok {
 		t.Fatal("unit 'base-image' not found")
@@ -372,7 +372,7 @@ unit(
 	if err := eng.ExecString("units/busybox.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	r := eng.Units()["busybox"]
+	r := eng.testUnits()["busybox"]
 	if len(r.Patches) != 2 {
 		t.Errorf("Patches = %v, want 2 entries", r.Patches)
 	}
@@ -388,7 +388,7 @@ func TestEvalUnitNoTasks(t *testing.T) {
 	if err := eng.ExecString("units/minimal.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	r := eng.Units()["minimal"]
+	r := eng.testUnits()["minimal"]
 	if len(r.Tasks) != 0 {
 		t.Errorf("Tasks = %v, want empty", r.Tasks)
 	}
@@ -418,7 +418,7 @@ unit(
 	if err := eng.ExecString("units/mygo.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	u := eng.Units()["mygo"]
+	u := eng.testUnits()["mygo"]
 	if u == nil {
 		t.Fatal("unit 'mygo' not found")
 	}
@@ -461,7 +461,7 @@ unit(
 	if err := eng.ExecString("test.star", src); err != nil {
 		t.Fatalf("ExecString: %v", err)
 	}
-	u := eng.Units()["my-app"]
+	u := eng.testUnits()["my-app"]
 	if u == nil {
 		t.Fatal("unit not registered")
 	}

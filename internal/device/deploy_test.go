@@ -12,12 +12,12 @@ func TestDeployAlpineScriptInstallsUnit(t *testing.T) {
 	sshRecs, ssh := newSSHRecorder("", nil)
 	out := &bytes.Buffer{}
 	err := Deploy(context.Background(), DeployInput{
-		Target:  SSHTarget{Host: "dev-pi", User: "root"},
-		Unit:    "myapp",
-		Distro:  "alpine",
-		FeedURL: "http://laptop.local:8765/myproj",
-		Out:     out,
-		SSH:     ssh,
+		Target:      SSHTarget{Host: "dev-pi", User: "root"},
+		Unit:        "myapp",
+		Environment: "alpine",
+		FeedURL:     "http://laptop.local:8765/myproj",
+		Out:         out,
+		SSH:         ssh,
 	})
 	if err != nil {
 		t.Fatalf("Deploy: %v", err)
@@ -45,13 +45,13 @@ func TestDeployAlpineScriptInstallsUnit(t *testing.T) {
 func TestDeployDebianScriptInstallsUnit(t *testing.T) {
 	sshRecs, ssh := newSSHRecorder("", nil)
 	err := Deploy(context.Background(), DeployInput{
-		Target:   SSHTarget{Host: "dev-pi", User: "root"},
-		Unit:     "myapp",
-		Distro:   "debian",
-		Codename: "bookworm",
-		FeedURL:  "http://laptop.local:8765/myproj",
-		Out:      &bytes.Buffer{},
-		SSH:      ssh,
+		Target:      SSHTarget{Host: "dev-pi", User: "root"},
+		Unit:        "myapp",
+		Environment: "debian",
+		Codename:    "bookworm",
+		FeedURL:     "http://laptop.local:8765/myproj",
+		Out:         &bytes.Buffer{},
+		SSH:         ssh,
 	})
 	if err != nil {
 		t.Fatalf("Deploy: %v", err)
@@ -86,12 +86,12 @@ func TestDeployDebianScriptInstallsUnit(t *testing.T) {
 func TestDeployDebianRequiresSuite(t *testing.T) {
 	_, ssh := newSSHRecorder("", nil)
 	err := Deploy(context.Background(), DeployInput{
-		Target:  SSHTarget{Host: "dev-pi"},
-		Unit:    "myapp",
-		Distro:  "debian",
-		FeedURL: "http://laptop.local:8765/p",
-		Out:     &bytes.Buffer{},
-		SSH:     ssh,
+		Target:      SSHTarget{Host: "dev-pi"},
+		Unit:        "myapp",
+		Environment: "debian",
+		FeedURL:     "http://laptop.local:8765/p",
+		Out:         &bytes.Buffer{},
+		SSH:         ssh,
 	})
 	if err == nil {
 		t.Fatal("expected error for missing suite on debian deploy")
@@ -101,12 +101,12 @@ func TestDeployDebianRequiresSuite(t *testing.T) {
 func TestDeployRejectsUnknownDistro(t *testing.T) {
 	_, ssh := newSSHRecorder("", nil)
 	err := Deploy(context.Background(), DeployInput{
-		Target:  SSHTarget{Host: "dev-pi"},
-		Unit:    "myapp",
-		Distro:  "gentoo",
-		FeedURL: "http://laptop.local:8765/p",
-		Out:     &bytes.Buffer{},
-		SSH:     ssh,
+		Target:      SSHTarget{Host: "dev-pi"},
+		Unit:        "myapp",
+		Environment: "gentoo",
+		FeedURL:     "http://laptop.local:8765/p",
+		Out:         &bytes.Buffer{},
+		SSH:         ssh,
 	})
 	if err == nil {
 		t.Fatal("expected error for unsupported distro")
@@ -116,12 +116,12 @@ func TestDeployRejectsUnknownDistro(t *testing.T) {
 func TestDeployPropagatesInstallError(t *testing.T) {
 	_, ssh := newSSHRecorder("", errors.New("apk: package not found"))
 	err := Deploy(context.Background(), DeployInput{
-		Target:  SSHTarget{Host: "dev-pi"},
-		Unit:    "ghost",
-		Distro:  "alpine",
-		FeedURL: "http://laptop.local:8765/p",
-		Out:     &bytes.Buffer{},
-		SSH:     ssh,
+		Target:      SSHTarget{Host: "dev-pi"},
+		Unit:        "ghost",
+		Environment: "alpine",
+		FeedURL:     "http://laptop.local:8765/p",
+		Out:         &bytes.Buffer{},
+		SSH:         ssh,
 	})
 	if err == nil {
 		t.Fatal("expected error")
@@ -129,10 +129,10 @@ func TestDeployPropagatesInstallError(t *testing.T) {
 }
 
 func TestDeployRequiresUnitURLAndDistro(t *testing.T) {
-	if err := Deploy(context.Background(), DeployInput{Unit: "x", Distro: "alpine"}); err == nil {
+	if err := Deploy(context.Background(), DeployInput{Unit: "x", Environment: "alpine"}); err == nil {
 		t.Error("expected error for empty FeedURL")
 	}
-	if err := Deploy(context.Background(), DeployInput{FeedURL: "http://x", Distro: "alpine"}); err == nil {
+	if err := Deploy(context.Background(), DeployInput{FeedURL: "http://x", Environment: "alpine"}); err == nil {
 		t.Error("expected error for empty Unit")
 	}
 	if err := Deploy(context.Background(), DeployInput{Unit: "x", FeedURL: "http://x"}); err == nil {

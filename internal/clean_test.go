@@ -1,6 +1,7 @@
 package internal
 
 import (
+	yoestar "github.com/yoebuild/yoe/internal/starlark"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,7 +23,7 @@ func TestRunClean_Default(t *testing.T) {
 	}
 
 	// Default clean removes build but preserves repo.
-	if err := RunClean(proj, "x86_64", false, true, nil); err != nil {
+	if err := RunClean(proj, false, true, nil); err != nil {
 		t.Fatalf("RunClean default: %v", err)
 	}
 
@@ -45,7 +46,7 @@ func TestRunClean_All(t *testing.T) {
 		}
 	}
 
-	if err := RunClean(proj, "x86_64", true, true, nil); err != nil {
+	if err := RunClean(proj, true, true, nil); err != nil {
 		t.Fatalf("RunClean all: %v", err)
 	}
 
@@ -60,29 +61,33 @@ func TestRunClean_Units(t *testing.T) {
 	proj := t.TempDir()
 	buildDir := filepath.Join(proj, "build")
 
-	// Create build dirs for two units across two distros — per-R14a
-	// layout puts each variant under build/<distro>/<unit>.<scope>/.
-	// Cleaning by unit name should remove every distro's copy at once.
-	for _, distro := range []string{"alpine", "debian"} {
-		for _, r := range []string{"openssl", "busybox"} {
-			if err := os.MkdirAll(filepath.Join(buildDir, distro, r+".x86_64"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+	// Two units, each built for two distros, and openssl built in two
+	// scopes of Alpine: build/<distro>/<unit>.<scope>/.
+	for _, dir := range []string{
+		"alpine/openssl.x86_64", "alpine/openssl.arm64", "alpine/busybox.x86_64",
+		"debian/openssl.x86_64", "debian/busybox.x86_64",
+	} {
+		if err := os.MkdirAll(filepath.Join(buildDir, dir), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
 
-	// Clean only openssl. The arch arg is ignored under the new layout
-	// (left in the signature for backward compat with the CLI handler).
-	if err := RunClean(proj, "x86_64", false, true, []string{"openssl"}); err != nil {
+	// Cleaning the Alpine openssl removes every scope of that distro's
+	// build and nothing else: not the Debian build of the same name, and
+	// not another unit.
+	key := yoestar.UnitKey{Environment: "alpine", Name: "openssl"}
+	if err := RunClean(proj, false, true, []yoestar.UnitKey{key}); err != nil {
 		t.Fatalf("RunClean units: %v", err)
 	}
 
-	for _, distro := range []string{"alpine", "debian"} {
-		if _, err := os.Stat(filepath.Join(buildDir, distro, "openssl.x86_64")); !os.IsNotExist(err) {
-			t.Errorf("expected %s/openssl build dir to be removed", distro)
+	for _, gone := range []string{"alpine/openssl.x86_64", "alpine/openssl.arm64"} {
+		if _, err := os.Stat(filepath.Join(buildDir, gone)); !os.IsNotExist(err) {
+			t.Errorf("expected %s to be removed", gone)
 		}
-		if _, err := os.Stat(filepath.Join(buildDir, distro, "busybox.x86_64")); err != nil {
-			t.Errorf("expected %s/busybox build dir to still exist", distro)
+	}
+	for _, kept := range []string{"alpine/busybox.x86_64", "debian/openssl.x86_64", "debian/busybox.x86_64"} {
+		if _, err := os.Stat(filepath.Join(buildDir, kept)); err != nil {
+			t.Errorf("expected %s to still exist", kept)
 		}
 	}
 }
@@ -91,7 +96,7 @@ func TestRunClean_NoBuildDir(t *testing.T) {
 	proj := t.TempDir()
 
 	// Should succeed even when build dir does not exist.
-	if err := RunClean(proj, "x86_64", false, true, nil); err != nil {
+	if err := RunClean(proj, false, true, nil); err != nil {
 		t.Fatalf("RunClean on missing build dir: %v", err)
 	}
 }
@@ -110,7 +115,7 @@ func TestRunClean_RemovesSerialCapture(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := RunClean(proj, "x86_64", false, true, nil); err != nil {
+	if err := RunClean(proj, false, true, nil); err != nil {
 		t.Fatalf("RunClean: %v", err)
 	}
 	if _, err := os.Stat(serialDir); !os.IsNotExist(err) {

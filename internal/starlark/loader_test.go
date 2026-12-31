@@ -124,20 +124,20 @@ func TestLoadProject(t *testing.T) {
 	if countAllUnits(proj) != 7 {
 		t.Errorf("got %d units, want 7", countAllUnits(proj))
 	}
-	if proj.AnyUnit("testlib") == nil {
+	if anyDefinition(proj, "testlib") == nil {
 		t.Error("expected unit 'testlib' from units/libs/ subdirectory")
 	}
-	if r := proj.AnyUnit("openssh"); r == nil {
+	if r := anyDefinition(proj, "openssh"); r == nil {
 		t.Error("expected unit 'openssh'")
 	} else if r.Class != "unit" {
 		t.Errorf("openssh class = %q, want %q", r.Class, "unit")
 	}
-	if r := proj.AnyUnit("myapp"); r == nil {
+	if r := anyDefinition(proj, "myapp"); r == nil {
 		t.Error("expected unit 'myapp'")
 	} else if r.Class != "unit" {
 		t.Errorf("myapp class = %q, want %q", r.Class, "unit")
 	}
-	if r := proj.AnyUnit("base-image"); r == nil {
+	if r := anyDefinition(proj, "base-image"); r == nil {
 		t.Error("expected unit 'base-image'")
 	} else {
 		if r.Class != "image" {
@@ -208,15 +208,15 @@ func TestLoadProject_ProvidesOverride(t *testing.T) {
 		t.Fatalf("LoadProject: %v", err)
 	}
 	// Both units should exist
-	if proj.AnyUnit("base-files") == nil {
+	if anyDefinition(proj, "base-files") == nil {
 		t.Error("expected unit 'base-files'")
 	}
-	if proj.AnyUnit("base-files-custom") == nil {
+	if anyDefinition(proj, "base-files-custom") == nil {
 		t.Error("expected unit 'base-files-custom'")
 	}
 	// base-files-custom should have higher module index than base-files
-	bf := proj.AnyUnit("base-files")
-	bfc := proj.AnyUnit("base-files-custom")
+	bf := anyDefinition(proj, "base-files")
+	bfc := anyDefinition(proj, "base-files-custom")
 	if bfc.ModuleIndex <= bf.ModuleIndex {
 		t.Errorf("base-files-custom ModuleIndex=%d should be > base-files ModuleIndex=%d",
 			bfc.ModuleIndex, bf.ModuleIndex)
@@ -231,7 +231,7 @@ func TestLoadProject_NameShadowing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	u := proj.AnyUnit("musl")
+	u := anyDefinition(proj, "musl")
 	if u == nil {
 		t.Fatal("expected unit 'musl'")
 	}
@@ -252,7 +252,7 @@ func TestLoadProject_ProjectShadowsModules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadProject: %v", err)
 	}
-	u := proj.AnyUnit("musl")
+	u := anyDefinition(proj, "musl")
 	if u == nil {
 		t.Fatal("expected unit 'musl'")
 	}

@@ -116,6 +116,20 @@ jobs:
         working-directory: testdata/e2e-project
         run: ../../yoe build -j "$(nproc)" --distro ${{ matrix.distro }} --machine ${{ matrix.machine }} dev-image
 
+      # A failed unit prints only the last lines of its log, and a parallel
+      # make can print the error well before those. Keep the full logs, since
+      # the runner's disk is discarded with the job.
+      - name: Upload build logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.arch }}-${{ matrix.distro }}-${{ github.run_attempt }}
+          path: |
+            testdata/e2e-project/build/*/*/build.log
+            testdata/e2e-project/build/*/*/executor.log
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Verify image artifact
         working-directory: testdata/e2e-project
         run: |

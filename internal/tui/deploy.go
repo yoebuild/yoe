@@ -69,7 +69,8 @@ func (m model) startDeployCmd() tea.Cmd {
 	proj := m.proj
 	projectDir := m.projectDir
 	machine := proj.Defaults.Machine
-	unitName := m.deployUnit
+	key := m.deployUnit
+	unitName := key.Name
 	hostSpec := strings.TrimSpace(m.deployHost)
 	arch := m.arch
 
@@ -86,17 +87,15 @@ func (m model) startDeployCmd() tea.Cmd {
 		defer cancel()
 		// Build the runtime closure, not just the leaf unit, so the device's
 		// apk add can resolve every dep against the feed.
-		distro, err := proj.EffectiveDistro()
-		if err != nil {
-			return deployDoneMsg{err: fmt.Errorf("deploy: %w", err)}
-		}
+		// The row being deployed says which distro's package goes to the
+		// device.
+		distro := key.Environment
 		closure := resolve.RuntimeClosure(proj, []string{unitName}, distro)
-		if err := build.BuildUnits(proj, closure, build.Options{
-			Ctx:             ctx,
-			ProjectDir:      projectDir,
-			Arch:            arch,
-			Machine:         machine,
-			EffectiveDistro: distro,
+		if err := build.BuildUnits(proj, yoestar.KeysFor(distro, closure), build.Options{
+			Ctx:        ctx,
+			ProjectDir: projectDir,
+			Arch:       arch,
+			Machine:    machine,
 		}, buildOut); err != nil {
 			return deployDoneMsg{err: fmt.Errorf("build %s: %w", unitName, err)}
 		}
@@ -116,25 +115,34 @@ func (m model) startDeployCmd() tea.Cmd {
 			return deployDoneMsg{err: err}
 		}
 
-		installVerb := "apk del + apk add"
+		format, err := distro.PackageFormat()
+		if err != nil {
+			return deployDoneMsg{err: fmt.Errorf("deploy: %w", err)}
+		}
+		installVerb := ""
 		codename := ""
-		if yoestar.IsAptFamily(distro) {
+		switch format {
+		case yoestar.PackageAPK:
+			installVerb = "apk del + apk add"
+		case yoestar.PackageDeb:
 			installVerb = "apt-get install --reinstall"
 			// The codename stamps the apt sources.list line; read it from
-			// the project's apt_feed for this distro. Only for apt-family
+			// the project's apt_feed for this distro. Only for deb
 			// distros — an alpine project has no apt_feed and ignores it.
 			if codename, err = proj.CodenameForDistro(distro); err != nil {
 				return deployDoneMsg{err: err}
 			}
+		default:
+			return deployDoneMsg{err: fmt.Errorf("deploy: distro %q has no packages to install (package format %q)", distro, format)}
 		}
 		emit(fmt.Sprintf("→ ssh %s — %s %s", target.Host, installVerb, unitName))
 		err = device.Deploy(ctx, device.DeployInput{
-			Target:   target,
-			Unit:     unitName,
-			Distro:   distro,
-			Codename: codename,
-			FeedURL:  feedURL,
-			Out:      lineWriter{emit: emit},
+			Target:      target,
+			Unit:        unitName,
+			Environment: distro,
+			Codename:    codename,
+			FeedURL:     feedURL,
+			Out:         lineWriter{emit: emit},
 		})
 		return deployDoneMsg{err: err}
 	}
@@ -178,7 +186,7 @@ func (w lineWriter) Write(p []byte) (int, error) {
 // viewDeploy renders the deploy view.
 func (m model) viewDeploy() string {
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(fmt.Sprintf(" yoe deploy — %s ", m.deployUnit)))
+	b.WriteString(titleStyle.Render(fmt.Sprintf(" yoe deploy — %s ", m.label(m.deployUnit))))
 	b.WriteString("\n\n")
 
 	switch m.deployStage {
@@ -188,7 +196,7 @@ func (m model) viewDeploy() string {
 		b.WriteString("\n\n")
 		b.WriteString(helpStyle.Render("enter: deploy • esc: cancel • ctrl+u: clear"))
 	case deployRunning:
-		b.WriteString(buildingStyle.Render(fmt.Sprintf("Deploying %s → %s", m.deployUnit, m.deployHost)))
+		b.WriteString(buildingStyle.Render(fmt.Sprintf("Deploying %s → %s", m.label(m.deployUnit), m.deployHost)))
 		b.WriteString("\n\n")
 		// Show the last N output lines so the view doesn't scroll
 		// indefinitely.

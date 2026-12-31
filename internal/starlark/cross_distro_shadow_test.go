@@ -25,16 +25,16 @@ func TestRegisterUnit_CrossDistroSameNameCoexists(t *testing.T) {
 		t.Fatalf("registering ubuntu dev-image: %v", err)
 	}
 
-	byModule := eng.UnitsByModule()
+	byModule := eng.testByModule()
 	for _, mod := range []string{"module-debian", "module-ubuntu"} {
 		u, ok := byModule[mod]["dev-image"]
 		if !ok || u == nil {
 			t.Errorf("%s's dev-image is missing from the per-module catalog", mod)
 			continue
 		}
-		want := map[string]string{"module-debian": "debian", "module-ubuntu": "ubuntu"}[mod]
-		if u.Distro != want {
-			t.Errorf("%s's dev-image has distro %q, want %q", mod, u.Distro, want)
+		want := map[string]Environment{"module-debian": "debian", "module-ubuntu": "ubuntu"}[mod]
+		if u.Environment != want {
+			t.Errorf("%s's dev-image has distro %q, want %q", mod, u.Environment, want)
 		}
 	}
 
@@ -61,7 +61,7 @@ func TestRegisterUnit_CrossDistroSameNameCoexists_LowPriorityLast(t *testing.T) 
 		t.Fatalf("registering debian dev-image: %v", err)
 	}
 
-	byModule := eng.UnitsByModule()
+	byModule := eng.testByModule()
 	if u, ok := byModule["module-debian"]["dev-image"]; !ok || u == nil {
 		t.Error("debian's dev-image was dropped from the per-module catalog")
 	}

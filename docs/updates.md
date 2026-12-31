@@ -29,8 +29,8 @@ root filesystem's libc, and every distro gets the same boot and update behavior.
 A Debian or Ubuntu project therefore also loads `module-alpine`. When it builds
 the kernel, `yoe` first builds the initramfs as an Alpine build, then embeds
 that archive in the Debian or Ubuntu kernel. The kernel unit states this with
-[`cross_distro_deps`](distro.md#cross-distro-build-dependencies). Without
-`module-alpine` the build stops with a message that names it.
+[`output_deps`](distro.md#output-dependencies). Without `module-alpine` the
+build stops with a message that names it.
 
 Alpine images carry the `yoe-init` program in the root filesystem too, so an
 application can run `yoe-init verify <bundle>` before it reboots into an update.

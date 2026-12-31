@@ -43,20 +43,19 @@ func cmdDeploy(args []string) {
 	hostArg := pos[1]
 
 	proj := loadProjectWithMachine(*machineName)
-	// AnyUnit suffices to read the unit's class — we only need to
-	// know whether it's an image (flash, not deploy) before driving
-	// the build/ship/install pipeline. The build path itself uses
-	// per-distro views via opts.EffectiveDistro.
-	unit := proj.AnyUnit(unitName)
-	if unit == nil {
-		fail("Error: unit %q not found", unitName)
+	// The target is resolved once, and its key decides the distro for
+	// the build, the package feed path, and the install on the device.
+	key, err := proj.ResolveTarget(pos[0])
+	if err != nil {
+		fail("Error: %v", err)
 	}
-	if unit.Class == "image" {
-		fail("Error: image targets are flashed, not deployed; use `yoe flash %s`", unitName)
+	unitName = key.Name
+	if unit := proj.LookupUnit(key.Environment, key.Name); unit.Class == "image" {
+		fail("Error: image targets are flashed, not deployed; use `yoe flash %s`", pos[0])
 	}
 
 	// 1. Build.
-	if err := buildUnitForDeploy(proj, unitName, *machineName); err != nil {
+	if err := buildUnitForDeploy(proj, key, *machineName); err != nil {
 		fail("Error: build %s: %v", unitName, err)
 	}
 
@@ -71,27 +70,28 @@ func cmdDeploy(args []string) {
 	if err != nil {
 		fail("Error: %v", err)
 	}
-	deployDistro, err := proj.EffectiveDistro()
-	if err != nil {
-		fail("Error: resolve effective distro: %v", err)
-	}
-	// The codename is only meaningful for apt-family targets (it stamps
-	// the apt sources.list line); alpine deploys ignore it. Read it from
-	// the project's apt_feed only when deploying an apt distro, so an
+	deployDistro := key.Environment
+	// The codename is only meaningful for deb targets (it stamps the apt
+	// sources.list line); alpine deploys ignore it. Read it from the
+	// project's apt_feed only when deploying a deb distro, so an
 	// alpine-only project — which has no apt_feed — doesn't error.
+	format, err := deployDistro.PackageFormat()
+	if err != nil {
+		fail("Error: %v", err)
+	}
 	codename := ""
-	if yoestar.IsAptFamily(deployDistro) {
+	if format == yoestar.PackageDeb {
 		if codename, err = proj.CodenameForDistro(deployDistro); err != nil {
 			fail("Error: %v", err)
 		}
 	}
 	err = device.Deploy(context.Background(), device.DeployInput{
-		Target:   target,
-		Unit:     unitName,
-		Distro:   deployDistro,
-		Codename: codename,
-		FeedURL:  feedURL,
-		Out:      os.Stdout,
+		Target:      target,
+		Unit:        unitName,
+		Environment: deployDistro,
+		Codename:    codename,
+		FeedURL:     feedURL,
+		Out:         os.Stdout,
 	})
 	if err != nil {
 		fail("Error: %v", err)
@@ -104,7 +104,7 @@ func cmdDeploy(args []string) {
 // is built — apk on the target will refuse to install a package whose
 // runtime deps are missing from the feed, and the deploy path bypasses
 // image()'s Starlark-side closure walk that handles this for image builds.
-func buildUnitForDeploy(proj *yoestar.Project, unit, machineName string) error {
+func buildUnitForDeploy(proj *yoestar.Project, key yoestar.UnitKey, machineName string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
@@ -116,19 +116,15 @@ func buildUnitForDeploy(proj *yoestar.Project, unit, machineName string) error {
 	if resolvedMachine == "" {
 		resolvedMachine = proj.Defaults.Machine
 	}
-	distro, err := proj.EffectiveDistro()
-	if err != nil {
-		return fmt.Errorf("deploy: %w", err)
-	}
+	distro := key.Environment
 	opts := build.Options{
-		Ctx:             ctx,
-		ProjectDir:      projectDir(),
-		Arch:            targetArch,
-		Machine:         resolvedMachine,
-		EffectiveDistro: distro,
+		Ctx:        ctx,
+		ProjectDir: projectDir(),
+		Arch:       targetArch,
+		Machine:    resolvedMachine,
 	}
-	closure := resolve.RuntimeClosure(proj, []string{unit}, distro)
-	return build.BuildUnits(proj, closure, opts, os.Stdout)
+	closure := resolve.RuntimeClosure(proj, []string{key.Name}, distro)
+	return build.BuildUnits(proj, yoestar.KeysFor(distro, closure), opts, os.Stdout)
 }
 
 // resolveOrStartFeed returns a feed URL and a teardown func. If a yoe

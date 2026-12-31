@@ -141,10 +141,10 @@ func buildSyntheticModule(eng *yoestar.Engine, composedName, parent, indexRoot s
 	registerFeedState(eng, s)
 
 	return &yoestar.SyntheticModule{
-		Name:    composedName,
-		Parent:  parent,
-		Distro:  "alpine",
-		Release: args.branch,
+		Name:        composedName,
+		Parent:      parent,
+		Environment: "alpine",
+		Release:     args.branch,
 		Lookup: func(name string) (*yoestar.Unit, error) {
 			return s.lookup(composedName, name)
 		},
@@ -254,7 +254,7 @@ func (s *archState) populateBuildFields(u *yoestar.Unit, entry *apkindex.Entry, 
 	// Synthesized units carry their feed's distro automatically so the
 	// closure-walk visibility filter (R21a) keeps them inside alpine
 	// closures only.
-	u.Distro = "alpine"
+	u.Environment = "alpine"
 	u.Tasks = []yoestar.Task{
 		{
 			Name: "install",

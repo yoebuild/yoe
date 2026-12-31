@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	yoestar "github.com/yoebuild/yoe/internal/starlark"
+	"github.com/yoebuild/yoe/internal/starlark/startest"
 )
 
 // writeCompatProject writes a project whose machine can boot alpine only,
@@ -100,14 +101,14 @@ func resolveAlpImage(t *testing.T, skipped []string) (*yoestar.Unit, string) {
 	if err != nil {
 		t.Fatalf("BuildDAG: %v", err)
 	}
-	hashes, err := ComputeAllHashes(dag, "arm64", "board", nil, "alpine")
+	hashes, err := hashesByName(dag, "arm64", "board", nil)
 	if err != nil {
 		t.Fatalf("ComputeAllHashes: %v", err)
 	}
 	// A skipped image must contribute no build edges — it can never
 	// build, so an edge from it would schedule work for nothing.
 	for _, name := range skipped {
-		node, ok := dag.Nodes[name]
+		node, ok := dag.Nodes[key(name)]
 		if !ok {
 			continue // registered under another distro's view; fine
 		}
@@ -155,10 +156,11 @@ func TestSkippedImagesDoNotPerturbResolution(t *testing.T) {
 // the moment it landed and force a full rebuild.
 func TestUnbuildableMarkerIsCacheNeutral(t *testing.T) {
 	base := &yoestar.Unit{
-		Name:    "some-image",
-		Version: "1.0",
-		Class:   "image",
-		Tasks:   []yoestar.Task{{Name: "rootfs", Steps: []yoestar.Step{{Command: "true"}}}},
+		Environment: yoestar.AnyEnvironment,
+		Name:        "some-image",
+		Version:     "1.0",
+		Class:       "image",
+		Tasks:       []yoestar.Task{{Name: "rootfs", Steps: []yoestar.Step{{Command: "true"}}}},
 	}
 	before := UnitHash(base, "arm64", nil, "", "alpine", nil)
 
@@ -179,17 +181,17 @@ func TestUnbuildableMarkerIsCacheNeutral(t *testing.T) {
 func TestDescribe_UnbuildableImage(t *testing.T) {
 	proj := &yoestar.Project{
 		Name: "compat",
-		UnitsByModule: map[string]map[string]*yoestar.Unit{"": {
+		Catalog: startest.Named(map[string]*yoestar.Unit{
 			"bun-image": {
-				Name: "bun-image", Version: "1.0", Class: "image", Distro: "alpine",
+				Name: "bun-image", Version: "1.0", Class: "image", Environment: "alpine",
 				UnbuildableMachine:   "arduino-uno-q",
 				MachineKernelDistros: []string{"debian"},
 			},
-		}},
+		}),
 	}
 
 	var buf strings.Builder
-	if err := Describe(&buf, proj, "bun-image", DescribeOptions{Arch: "arm64", Distro: "alpine"}); err != nil {
+	if err := Describe(&buf, proj, key("bun-image"), DescribeOptions{Arch: "arm64"}); err != nil {
 		t.Fatalf("Describe: %v", err)
 	}
 	out := buf.String()
