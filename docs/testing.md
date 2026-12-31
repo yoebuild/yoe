@@ -114,8 +114,9 @@ Four workflows run under `.github/workflows/`:
   are covered by yoe-init's
   [boot tests](https://github.com/yoebuild/yoe-init/blob/main/docs/testing.md).
 
-When an image build fails in `e2e-build.yaml` or `machine-build.yaml`, the job
-uploads the full unit build logs as a `build-logs-*` artifact, kept for 7 days.
+When an image build fails in `e2e-build.yaml` or `machine-build.yaml`, or any
+part of the test fails in `update-test.yaml`, the job uploads the full unit
+build logs as a `build-logs-*` artifact, kept for 7 days.
 
 The nightly workflows reuse the content-addressed cache via `actions/cache`, so
 an unchanged graph rebuilds incrementally.

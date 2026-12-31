@@ -102,6 +102,20 @@ jobs:
           YOE_INIT_REF: ${{ inputs.yoe_init_ref }}
         run: scripts/update-test.sh ${SIGNED} ${YOE_INIT_REF:+--yoe-init "$YOE_INIT_REF"} alpine
 
+      # A failed unit prints only the last lines of its log, and a parallel
+      # make can print the error well before those. Keep the full logs, since
+      # the runner's disk is discarded with the job.
+      - name: Upload build logs
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-update-test-alpine-${{ matrix.bundle }}-${{ github.run_attempt }}
+          path: |
+            testdata/e2e-project/build/*/*/build.log
+            testdata/e2e-project/build/*/*/executor.log
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload console log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
