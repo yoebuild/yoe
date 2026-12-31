@@ -10,21 +10,37 @@ name: Update Test
 # distro, and the E2E build boot-tests each distro's image. The script accepts
 # the other distros for a manual run.
 #
+# The signed cell builds both versions with an update signing key, and also
+# checks that the unit refuses the bundle once its signature is removed.
+#
+# To test a yoe-init change before it is released, start the workflow by hand
+# and enter the yoe-init branch, tag, or full commit hash.
+#
 # It runs nightly and on demand, like the E2E build, because it needs the same
 # from-source image build.
 on:
   schedule:
     - cron: "0 9 * * *"
   workflow_dispatch:
+    inputs:
+      yoe_init_ref:
+        description: "yoe-init branch, tag, or full commit hash (empty: the release the unit names)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   update-test:
-    name: Update Test (alpine)
+    name: Update Test (alpine, ${{ matrix.bundle }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+
+    strategy:
+      fail-fast: false
+      matrix:
+        bundle: [unsigned, signed]
 
     steps:
       - name: Checkout code
@@ -81,13 +97,16 @@ jobs:
           [ -e /dev/kvm ] && sudo chmod 666 /dev/kvm || true
 
       - name: Install an update and verify the version
-        run: scripts/update-test.sh alpine
+        env:
+          SIGNED: ${{ matrix.bundle == 'signed' && '--signed' || '' }}
+          YOE_INIT_REF: ${{ inputs.yoe_init_ref }}
+        run: scripts/update-test.sh ${SIGNED} ${YOE_INIT_REF:+--yoe-init "$YOE_INIT_REF"} alpine
 
       - name: Upload console log
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: update-test-console-alpine
+          name: update-test-console-alpine-${{ matrix.bundle }}
           path: testdata/e2e-project/build/update-test-alpine.log
           if-no-files-found: ignore
           retention-days: 7

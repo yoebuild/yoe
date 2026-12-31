@@ -102,10 +102,17 @@ Four workflows run under `.github/workflows/`:
   only, since yoe-init installs updates from the same initramfs on every distro.
   It boots `dev-image`, builds the next version, copies that bundle to
   `/data/update/` with `scp`, reboots, and confirms over SSH that the new
-  version is running. Runs nightly and on manual dispatch, starting from the
-  cache `e2e-build.yaml` saved, and uploads the console log. To run it locally
-  after building `yoe`, use `scripts/update-test.sh <distro>`; it replaces the
-  image's QEMU run disk.
+  version is running. A second cell builds both versions with an update signing
+  key, and also checks that the unit refuses the bundle once its signature is
+  removed. Runs nightly and on manual dispatch, starting from the cache
+  `e2e-build.yaml` saved, and uploads the console log. A manual run can name a
+  yoe-init branch, tag, or commit to test before it is released. To run it
+  locally after building `yoe`, use
+  `scripts/update-test.sh [--signed] [--yoe-init <ref>] <distro>`; it replaces
+  the image's QEMU run disk. Set `YOE_INIT_REPO` to a local checkout to test
+  commits that are not pushed. Interrupted installs and other refused bundles
+  are covered by yoe-init's
+  [boot tests](https://github.com/yoebuild/yoe-init/blob/main/docs/testing.md).
 
 When an image build fails in `e2e-build.yaml` or `machine-build.yaml`, the job
 uploads the full unit build logs as a `build-logs-*` artifact, kept for 7 days.
@@ -282,8 +289,8 @@ CI tiers, in order of cost:
    board, so `machine-build.yaml` stops at verifying the image artifact.
    _Implemented._
 4. **Image update test** — `scripts/update-test.sh` installs the next version of
-   an image through yoe-init in QEMU and checks that it is running
-   (`update-test.yaml`). _Implemented._
+   an image through yoe-init in QEMU and checks that it is running, with
+   unsigned and with signed bundles (`update-test.yaml`). _Implemented._
 5. **Image smoke tests** — richer per-image assertions over SSH (the
    `yoe test <image>` driver below). _Planned;_ once it lands, `e2e-build.yaml`
    gains a `yoe test dev-image` step after the boot test.
