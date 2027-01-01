@@ -8,6 +8,9 @@ and this project adheres to
 
 ## [Unreleased]
 
+- **Alpine kernels build on more x86_64 machines.** The kernel build no longer
+  stops with "sigaltstack failed: Out of memory" on some newer Intel CPUs.
+
 ## [0.18.0] - 2026-12-31
 
 - **Build for several distros in one command.** `yoe build` accepts targets of

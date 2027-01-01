@@ -16,6 +16,9 @@ unit(
     version = "7.3.11",
     source = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git",
     tag = "v7.3.11",
+    # objtool's fixed-size signal stack is too small under musl on x86_64
+    # CPUs with a large register state (AMX), which stops the build there.
+    patches = ["linux/0001-objtool-size-the-signal-stack-at-runtime.patch"],
     license = "GPL-2.0",
     description = "Linux kernel",
     deps = ["toolchain"],

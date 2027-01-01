@@ -1,0 +1,58 @@
+From 2544befa2fa6dbe7136f84f193f4fcdce59491cb Mon Sep 17 00:00:00 2001
+From: yoe build <yoe@build>
+Date: Fri, 1 Jan 2027 13:41:37 -0500
+Subject: [PATCH] objtool: size the signal stack at runtime
+
+objtool registers a signal stack of SIGSTKSZ bytes, which is a constant
+8192 on musl. musl's sigaltstack() returns ENOMEM for a stack smaller
+than sysconf(_SC_MINSIGSTKSZ), and that minimum depends on the register
+state of the CPU. On x86_64 CPUs with a large register state, such as
+those with AMX, it can exceed 8192, and objtool then stops the kernel
+build:
+
+  error: objtool [signal.c:118]: init_signal_handler: sigaltstack failed: Out of memory
+
+Ask for the size with sysconf(_SC_SIGSTKSZ), and keep SIGSTKSZ as the
+lower bound.
+
+Signed-off-by: yoe build <yoe@build>
+---
+ tools/objtool/signal.c | 13 +++++++++++--
+ 1 file changed, 11 insertions(+), 2 deletions(-)
+
+diff --git a/tools/objtool/signal.c b/tools/objtool/signal.c
+index af5c65c..f77ba28 100644
+--- a/tools/objtool/signal.c
++++ b/tools/objtool/signal.c
+@@ -101,17 +101,26 @@ int init_signal_handler(void)
+ {
+ 	int signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGABRT};
+ 	struct sigaction sa;
++	long stack_size;
+ 	stack_t ss;
+ 
+ 	if (read_stack_limit())
+ 		return -1;
+ 
+-	ss.ss_sp = malloc(SIGSTKSZ);
++	/*
++	 * The minimum signal stack size depends on the CPU's register state,
++	 * and can exceed a constant SIGSTKSZ on CPUs with AMX.
++	 */
++	stack_size = sysconf(_SC_SIGSTKSZ);
++	if (stack_size < SIGSTKSZ)
++		stack_size = SIGSTKSZ;
++
++	ss.ss_sp = malloc(stack_size);
+ 	if (!ss.ss_sp) {
+ 		ERROR_GLIBC("malloc");
+ 		return -1;
+ 	}
+-	ss.ss_size = SIGSTKSZ;
++	ss.ss_size = stack_size;
+ 	ss.ss_flags = 0;
+ 
+ 	if (sigaltstack(&ss, NULL) == -1) {
+-- 
+2.56.1
+
